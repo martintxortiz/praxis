@@ -9,7 +9,7 @@ import {
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_OPEN_KEY,
   SIDEBAR_WIDTH_KEY,
-} from "@/lib/storage-keys";
+} from "@/lib/preferences";
 import "./globals.css";
 
 export const metadata: Metadata = {

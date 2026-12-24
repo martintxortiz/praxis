@@ -2,12 +2,10 @@
 
 import { ChevronRight, Folder } from "@carbon/icons-react";
 import { useMemo } from "react";
+import { TreeBranch, treeRowPadding } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { ancestorsOf, indexTree, type FolderNode } from "@/lib/tree";
 import { FOCUS_RING } from "@/lib/ui";
-
-const BASE_PADDING = 4;
-const INDENT_STEP = 23;
 
 function FolderRows({
   nodes,
@@ -26,7 +24,7 @@ function FolderRows({
   onSelect: (id: string) => void;
   depth?: number;
 }) {
-  const paddingLeft = BASE_PADDING + depth * INDENT_STEP;
+  const paddingLeft = treeRowPadding(depth, 4);
   const guideLeft = paddingLeft + 8;
 
   return nodes.map((node) => {
@@ -34,6 +32,7 @@ function FolderRows({
     const hasChildren = node.children.length > 0;
     const selected = selectedId === node.id;
     const hasSelected = activeAncestors.has(node.id);
+    const highlighted = selected || hasSelected;
 
     return (
       <div key={node.id} className="flex flex-col gap-px">
@@ -57,7 +56,7 @@ function FolderRows({
               className={cn(
                 "flex h-full w-4 shrink-0 cursor-pointer items-center justify-center",
                 FOCUS_RING,
-                selected || hasSelected
+                highlighted
                   ? "text-white"
                   : "text-neutral-500 hover:text-neutral-200",
               )}
@@ -84,7 +83,7 @@ function FolderRows({
               size={16}
               className={cn(
                 "shrink-0",
-                selected || hasSelected ? "text-white" : "text-neutral-400",
+                highlighted ? "text-white" : "text-neutral-400",
               )}
             />
             <span className="truncate">{node.name}</span>
@@ -92,12 +91,7 @@ function FolderRows({
         </div>
 
         {hasChildren && isOpen && (
-          <div className="relative flex flex-col gap-px">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0 w-px bg-line-subtle"
-              style={{ left: guideLeft }}
-            />
+          <TreeBranch guideLeft={guideLeft}>
             <FolderRows
               nodes={node.children}
               openIds={openIds}
@@ -107,7 +101,7 @@ function FolderRows({
               onSelect={onSelect}
               depth={depth + 1}
             />
-          </div>
+          </TreeBranch>
         )}
       </div>
     );

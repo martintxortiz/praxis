@@ -1,10 +1,12 @@
 import type { CarbonIconType } from "@carbon/icons-react";
+import type { FlatNodeRow } from "./nodes";
 
 export const ROOT_ID = "__root__";
 
 export type TreeItem = {
   id: string;
   name: string;
+  key?: string;
   icon?: CarbonIconType;
   mono?: boolean;
 };
@@ -18,20 +20,17 @@ export interface TreeGroup<T = TreeNode> {
 export type FolderNode = TreeGroup<FolderNode>;
 export type TreeNode = TreeGroup | TreeItem;
 
-export type TreeLayout = {
-  /** nodeId -> overridden parent folder ID (or ROOT_ID for root) */
-  parents: Record<string, string>;
-  /** parentId (or ROOT_ID) -> ordered array of child node IDs */
+export type TreePrefs = {
+  collapsed: string[];
+  /** parentId (or ROOT_ID) -> ordered child IDs */
   order: Record<string, string[]>;
+  /** Local parent overrides (static trees without a backend). */
+  parents?: Record<string, string>;
 };
 
-export const EMPTY_TREE_LAYOUT: TreeLayout = {
-  parents: {},
-  order: {},
-};
+export const EMPTY_TREE_PREFS: TreePrefs = { collapsed: [], order: {} };
 
 export type DropPosition = "before" | "inside" | "after";
-
 export type DropTarget =
   | { kind: "node"; id: string; position: DropPosition }
   | { kind: "root" };
@@ -44,18 +43,10 @@ export type TreeIndex = {
   groupIds: readonly string[];
 };
 
-export type FlatNodeRow<T extends string = string> = {
-  id: string;
-  parent_id: string | null;
-  name: string;
-  type: "ROOT" | "GROUP" | T;
-};
-
 export function isGroup(node: TreeNode | undefined): node is TreeGroup {
   return !!node && "children" in node;
 }
 
-/** Build a single normalized index for O(1) lookups across layout, selection, and drag-and-drop. */
 export function indexTree(nodes: readonly TreeNode[]): TreeIndex {
   const nodeMap = new Map<string, TreeNode>();
   const parentOf = new Map<string, string>();
@@ -82,29 +73,21 @@ export function indexTree(nodes: readonly TreeNode[]): TreeIndex {
   return { nodes: nodeMap, parentOf, childrenOf, flatOrder, groupIds };
 }
 
-/** Ancestor groups from root down to the node's immediate parent. */
 export function ancestorsOf(index: TreeIndex, id: string): TreeGroup[] {
   const result: TreeGroup[] = [];
-  let current = index.parentOf.get(id);
-  while (current && current !== ROOT_ID) {
-    const parent = index.nodes.get(current);
+  for (let cur = index.parentOf.get(id); cur && cur !== ROOT_ID; cur = index.parentOf.get(cur)) {
+    const parent = index.nodes.get(cur);
     if (isGroup(parent)) result.push(parent);
-    current = index.parentOf.get(current);
   }
   return result.reverse();
 }
 
-export function getVisibleIds(
-  nodes: readonly TreeNode[],
-  openIds: ReadonlySet<string>,
-): string[] {
+export function getVisibleIds(nodes: readonly TreeNode[], openIds: ReadonlySet<string>): string[] {
   const ids: string[] = [];
   const visit = (list: readonly TreeNode[]) => {
     for (const node of list) {
       ids.push(node.id);
-      if (isGroup(node) && openIds.has(node.id)) {
-        visit(node.children);
-      }
+      if (isGroup(node) && openIds.has(node.id)) visit(node.children);
     }
   };
   visit(nodes);
@@ -120,130 +103,116 @@ export function toFolderTree(nodes: readonly TreeNode[]): FolderNode[] {
 }
 
 export function hasFolder(node: FolderNode | null, id: string): boolean {
-  return (
-    !!node &&
-    (node.id === id || node.children.some((child) => hasFolder(child, id)))
-  );
+  return !!node && (node.id === id || node.children.some((child) => hasFolder(child, id)));
 }
 
-export function findTreeItem(
-  nodes: readonly TreeNode[],
-  id: string,
-): TreeItem | null {
-  for (const node of nodes) {
-    if (isGroup(node)) {
-      const found = findTreeItem(node.children, id);
-      if (found) return found;
-    } else if (node.id === id) {
-      return node;
-    }
-  }
-  return null;
+export function pruneFolder(root: FolderNode, excludeId: string): FolderNode {
+  return {
+    ...root,
+    children: root.children
+      .filter((child) => child.id !== excludeId)
+      .map((child) => pruneFolder(child, excludeId)),
+  };
 }
 
 export function filterTree<T extends TreeNode>(
   nodes: readonly T[],
   query: string,
+  rootLabel?: string,
 ): T[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...nodes];
 
-  const visit = (list: readonly T[]): T[] =>
+  const isPathQuery = q.includes("/");
+  const rootPrefix = rootLabel ? `/${rootLabel}` : "";
+
+  const visit = (list: readonly T[], prefix: string): T[] =>
     list.flatMap((node) => {
-      if (node.name.toLowerCase().includes(q)) return [node];
+      const path = prefix ? `${prefix}/${node.name}` : node.name;
+      const matches =
+        node.name.toLowerCase().includes(q) ||
+        (!isGroup(node) && Boolean(node.key?.toLowerCase().includes(q))) ||
+        (isPathQuery && path.toLowerCase().includes(q)) ||
+        (isPathQuery && !isGroup(node) && Boolean(node.key) && `${prefix}/${node.key}`.toLowerCase().includes(q));
+
+      if (matches) return [node];
       if (!isGroup(node)) return [];
-      const children = visit(node.children as readonly T[]);
+      const children = visit(node.children as readonly T[], path);
       return children.length > 0 ? [{ ...node, children } as T] : [];
     });
 
-  return visit(nodes);
+  return visit(nodes, rootPrefix);
 }
 
-/** Build a tree from flat API rows, preserving sibling order. */
 export function buildTreeFromFlat<T extends string>(
   rows: readonly FlatNodeRow<T>[],
   iconForType: (type: T) => CarbonIconType | undefined,
+  options?: { mono?: boolean; defaultRootLabel?: string },
 ): { rootId: string | null; rootLabel: string; tree: TreeNode[] } {
   const byParent = new Map<string, TreeNode[]>();
   const root = rows.find((row) => row.type === "ROOT");
-  const childrenOf = (id: string) => {
+  const listFor = (id: string) => {
     let list = byParent.get(id);
     if (!list) byParent.set(id, (list = []));
     return list;
   };
 
-  for (const { id, parent_id, name, type } of rows) {
+  for (const { id, parent_id, name, key, type } of rows) {
     if (!parent_id || type === "ROOT") continue;
-    childrenOf(parent_id).push(
+    listFor(parent_id).push(
       type === "GROUP"
-        ? { id, name, children: childrenOf(id) }
-        : { id, name, icon: iconForType(type) },
+        ? { id, name, children: listFor(id) }
+        : {
+            id,
+            name,
+            ...(key && { key }),
+            icon: iconForType(type),
+            ...(options?.mono && { mono: true }),
+          },
     );
   }
 
   return {
     rootId: root?.id ?? null,
-    rootLabel: root?.name ?? "Workspaces",
-    tree: root ? childrenOf(root.id) : [],
+    rootLabel: root?.name ?? options?.defaultRootLabel ?? "Workspaces",
+    tree: root ? listFor(root.id) : [],
   };
 }
 
-export function normalizeTreeLayout(value: unknown): TreeLayout {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return EMPTY_TREE_LAYOUT;
-  }
-  const raw = value as { parents?: unknown; order?: unknown };
-  const parents: Record<string, string> = {};
-  if (raw.parents && typeof raw.parents === "object" && !Array.isArray(raw.parents)) {
-    for (const [k, v] of Object.entries(raw.parents)) {
-      if (typeof v === "string") parents[k] = v;
-    }
-  }
+export function normalizeTreePrefs(value: unknown): TreePrefs {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return EMPTY_TREE_PREFS;
+  const raw = value as Record<string, unknown>;
+
+  const collapsed = Array.isArray(raw.collapsed)
+    ? [...new Set(raw.collapsed.filter((id): id is string => typeof id === "string"))]
+    : [];
+
   const order: Record<string, string[]> = {};
   if (raw.order && typeof raw.order === "object" && !Array.isArray(raw.order)) {
     for (const [k, v] of Object.entries(raw.order)) {
       if (Array.isArray(v)) {
-        order[k] = v.filter((item): item is string => typeof item === "string");
+        const valid = v.filter((id): id is string => typeof id === "string");
+        if (valid.length > 0) order[k] = valid;
       }
     }
   }
-  return { parents, order };
-}
 
-function hasCycle(nodeId: string, parentOf: ReadonlyMap<string, string>) {
-  const seen = new Set<string>([nodeId]);
-  let current = parentOf.get(nodeId);
-  while (current && current !== ROOT_ID) {
-    if (seen.has(current)) return true;
-    seen.add(current);
-    current = parentOf.get(current);
+  let parents: Record<string, string> | undefined;
+  if (raw.parents && typeof raw.parents === "object" && !Array.isArray(raw.parents)) {
+    for (const [k, v] of Object.entries(raw.parents)) {
+      if (typeof v === "string") (parents ??= {})[k] = v;
+    }
   }
-  return false;
+
+  return parents ? { collapsed, order, parents } : { collapsed, order };
 }
 
-function isDescendant(
-  candidateId: string,
-  ancestorIds: ReadonlySet<string>,
-  parentOf: ReadonlyMap<string, string>,
-) {
-  let current: string | undefined = candidateId;
-  while (current && current !== ROOT_ID) {
-    if (ancestorIds.has(current)) return true;
-    current = parentOf.get(current);
-  }
-  return false;
-}
-
-function orderIds(
-  ids: readonly string[],
-  savedOrder: readonly string[] | undefined,
-): string[] {
-  if (!savedOrder || savedOrder.length === 0) return [...ids];
+function orderIds(ids: readonly string[], saved: readonly string[] | undefined): string[] {
+  if (!saved?.length) return [...ids];
   const present = new Set(ids);
   const placed = new Set<string>();
   const result: string[] = [];
-
-  for (const id of savedOrder) {
+  for (const id of saved) {
     if (present.has(id) && !placed.has(id)) {
       placed.add(id);
       result.push(id);
@@ -255,211 +224,212 @@ function orderIds(
   return result;
 }
 
-/** Apply local parent overrides and sibling ordering on top of a base tree. */
-export function applyTreeLayout(
+function hasCycle(id: string, parentOf: ReadonlyMap<string, string>) {
+  const seen = new Set([id]);
+  for (let cur = parentOf.get(id); cur && cur !== ROOT_ID; cur = parentOf.get(cur)) {
+    if (seen.has(cur)) return true;
+    seen.add(cur);
+  }
+  return false;
+}
+
+function isDescendant(
+  id: string,
+  ancestors: ReadonlySet<string>,
+  parentOf: ReadonlyMap<string, string>,
+) {
+  for (let cur: string | undefined = id; cur && cur !== ROOT_ID; cur = parentOf.get(cur)) {
+    if (ancestors.has(cur)) return true;
+  }
+  return false;
+}
+
+/** Apply saved sibling ordering (and optional local parent overrides) on top of a base tree. */
+export function applyTreePrefs(
   baseTree: readonly TreeNode[],
-  layout: TreeLayout,
-  baseIndex?: TreeIndex,
+  prefs: TreePrefs,
+  allowParentOverrides = false,
 ): TreeNode[] {
-  if (
-    Object.keys(layout.parents).length === 0 &&
-    Object.keys(layout.order).length === 0
-  ) {
-    return [...baseTree];
-  }
+  const hasOrder = Object.keys(prefs.order).length > 0;
+  const hasParents = allowParentOverrides && Boolean(prefs.parents && Object.keys(prefs.parents).length);
+  if (!hasOrder && !hasParents) return [...baseTree];
 
-  const base = baseIndex ?? indexTree(baseTree);
-  const effectiveParents = new Map<string, string>();
+  const base = indexTree(baseTree);
+  const parents = new Map<string, string>(base.parentOf);
 
-  for (const [id, defaultParent] of base.parentOf) {
-    const override = layout.parents[id];
-    const validOverride =
-      override === ROOT_ID ||
-      (override !== undefined && isGroup(base.nodes.get(override)));
-    effectiveParents.set(id, validOverride ? override : defaultParent);
-  }
-
-  // Break any cycle defensively if localStorage was edited or the backend changed.
-  for (const [id, defaultParent] of base.parentOf) {
-    if (hasCycle(id, effectiveParents)) {
-      effectiveParents.set(id, defaultParent);
-      if (hasCycle(id, effectiveParents)) {
-        effectiveParents.set(id, ROOT_ID);
+  if (hasParents && prefs.parents) {
+    for (const [id, defaultParent] of base.parentOf) {
+      const override = prefs.parents[id];
+      if (override === ROOT_ID || (override !== undefined && isGroup(base.nodes.get(override)))) {
+        parents.set(id, override);
+      }
+      if (hasCycle(id, parents)) {
+        parents.set(id, defaultParent);
+        if (hasCycle(id, parents)) parents.set(id, ROOT_ID);
       }
     }
   }
 
   const grouped = new Map<string, string[]>();
   for (const id of base.flatOrder) {
-    const parentId = effectiveParents.get(id) ?? ROOT_ID;
+    const parentId = parents.get(id) ?? ROOT_ID;
     let list = grouped.get(parentId);
     if (!list) grouped.set(parentId, (list = []));
     list.push(id);
   }
 
-  const build = (parentId: string): TreeNode[] => {
-    const rawIds = grouped.get(parentId);
-    if (!rawIds || rawIds.length === 0) return [];
-    return orderIds(rawIds, layout.order[parentId]).map((id) => {
+  const build = (parentId: string): TreeNode[] =>
+    orderIds(grouped.get(parentId) ?? [], prefs.order[parentId]).map((id) => {
       const node = base.nodes.get(id)!;
       return isGroup(node) ? { ...node, children: build(id) } : node;
     });
-  };
 
   return build(ROOT_ID);
 }
 
-function resolveDraggedIds(draggedIds: readonly string[], current: TreeIndex) {
-  const requested = new Set(draggedIds.filter((id) => current.nodes.has(id)));
-  if (requested.size === 0) return [];
-
-  // Preserve visual order and drop descendants whose ancestor is also dragged.
-  return current.flatOrder.filter((id) => {
-    if (!requested.has(id)) return false;
-    let parent = current.parentOf.get(id);
-    while (parent && parent !== ROOT_ID) {
-      if (requested.has(parent)) return false;
-      parent = current.parentOf.get(parent);
-    }
-    return true;
-  });
-}
-
-function resolveDestinationParent(target: DropTarget, current: TreeIndex) {
-  if (target.kind === "root") return ROOT_ID;
-  const targetNode = current.nodes.get(target.id);
-  if (!targetNode) return null;
-  if (target.position === "inside") {
-    return isGroup(targetNode) ? target.id : null;
-  }
-  return current.parentOf.get(target.id) ?? ROOT_ID;
-}
-
-type ResolvedMove = {
-  moving: string[];
-  movingSet: Set<string>;
+export type ResolvedDrop = {
+  movingIds: string[];
+  reparentedIds: string[];
   destParentId: string;
-  newDestOrder: string[];
+  nextOrder: Record<string, string[]>;
+  nextParents?: Record<string, string>;
 };
 
-function resolveMove(
+export function resolveDrop(
   current: TreeIndex,
+  prefs: TreePrefs,
   draggedIds: readonly string[],
   target: DropTarget,
-): ResolvedMove | null {
-  const moving = resolveDraggedIds(draggedIds, current);
-  if (moving.length === 0) return null;
+  options?: { baseIndex?: TreeIndex; localReparent?: boolean },
+): ResolvedDrop | null {
+  const requested = new Set(draggedIds.filter((id) => current.nodes.has(id)));
+  const movingIds = current.flatOrder.filter(
+    (id) => requested.has(id) && !isDescendant(current.parentOf.get(id) ?? ROOT_ID, requested, current.parentOf),
+  );
+  if (movingIds.length === 0) return null;
 
-  const movingSet = new Set(moving);
-  const destParentId = resolveDestinationParent(target, current);
+  const destParentId =
+    target.kind === "root"
+      ? ROOT_ID
+      : target.position === "inside"
+        ? isGroup(current.nodes.get(target.id)) ? target.id : null
+        : current.nodes.has(target.id) ? (current.parentOf.get(target.id) ?? ROOT_ID) : null;
   if (!destParentId) return null;
 
+  const movingSet = new Set(movingIds);
   if (
-    destParentId !== ROOT_ID &&
-    isDescendant(destParentId, movingSet, current.parentOf)
-  ) {
-    return null;
-  }
-  if (
-    target.kind === "node" &&
-    isDescendant(target.id, movingSet, current.parentOf)
+    (destParentId !== ROOT_ID && isDescendant(destParentId, movingSet, current.parentOf)) ||
+    (target.kind === "node" && isDescendant(target.id, movingSet, current.parentOf))
   ) {
     return null;
   }
 
   const currentSiblings = current.childrenOf.get(destParentId) ?? [];
-  const remainingSiblings = currentSiblings.filter((id) => !movingSet.has(id));
-
-  let insertIndex = remainingSiblings.length;
+  const remaining = currentSiblings.filter((id) => !movingSet.has(id));
+  let insertIdx = remaining.length;
   if (target.kind === "node" && target.position !== "inside") {
-    const targetIdx = remainingSiblings.indexOf(target.id);
-    if (targetIdx !== -1) {
-      insertIndex = target.position === "before" ? targetIdx : targetIdx + 1;
-    }
+    const idx = remaining.indexOf(target.id);
+    if (idx !== -1) insertIdx = target.position === "before" ? idx : idx + 1;
   }
+  const newDestOrder = [...remaining.slice(0, insertIdx), ...movingIds, ...remaining.slice(insertIdx)];
+  const reparentedIds = movingIds.filter((id) => (current.parentOf.get(id) ?? ROOT_ID) !== destParentId);
 
-  const newDestOrder = [
-    ...remainingSiblings.slice(0, insertIndex),
-    ...moving,
-    ...remainingSiblings.slice(insertIndex),
-  ];
-
-  // Reject no-op drops where parents and sibling order stay identical.
-  const sameParent = moving.every(
-    (id) => (current.parentOf.get(id) ?? ROOT_ID) === destParentId,
-  );
   if (
-    sameParent &&
+    reparentedIds.length === 0 &&
     newDestOrder.length === currentSiblings.length &&
     newDestOrder.every((id, i) => id === currentSiblings[i])
   ) {
     return null;
   }
 
-  return { moving, movingSet, destParentId, newDestOrder };
-}
-
-export function canDropNodes(
-  current: TreeIndex,
-  draggedIds: readonly string[],
-  target: DropTarget,
-): boolean {
-  return resolveMove(current, draggedIds, target) !== null;
-}
-
-/** Compute a pruned local TreeLayout after dropping `draggedIds` onto `target`. */
-export function moveTreeNodes(
-  base: TreeIndex,
-  current: TreeIndex,
-  layout: TreeLayout,
-  draggedIds: readonly string[],
-  target: DropTarget,
-): TreeLayout | null {
-  const move = resolveMove(current, draggedIds, target);
-  if (!move) return null;
-
-  const { moving, movingSet, destParentId, newDestOrder } = move;
-  const nextParents: Record<string, string> = {};
-  for (const [id, parentId] of Object.entries(layout.parents)) {
-    if (
-      base.nodes.has(id) &&
-      (parentId === ROOT_ID || isGroup(base.nodes.get(parentId)))
-    ) {
-      nextParents[id] = parentId;
-    }
-  }
-
   const nextOrder: Record<string, string[]> = {};
-  for (const [parentId, ids] of Object.entries(layout.order)) {
-    if (parentId !== ROOT_ID && !isGroup(base.nodes.get(parentId))) continue;
-    const valid = ids.filter((id) => base.nodes.has(id));
+  for (const [parentId, ids] of Object.entries(prefs.order)) {
+    if (parentId !== ROOT_ID && !isGroup(current.nodes.get(parentId))) continue;
+    const valid = ids.filter((id) => current.nodes.has(id));
     if (valid.length > 0) nextOrder[parentId] = valid;
   }
-
-  const affectedOldParents = new Set<string>();
-  for (const id of moving) {
-    const oldParent = current.parentOf.get(id) ?? ROOT_ID;
-    if (oldParent !== destParentId) affectedOldParents.add(oldParent);
-
-    const originalParent = base.parentOf.get(id) ?? ROOT_ID;
-    if (destParentId === originalParent) {
-      delete nextParents[id];
-    } else {
-      nextParents[id] = destParentId;
-    }
+  for (const oldParent of new Set(reparentedIds.map((id) => current.parentOf.get(id) ?? ROOT_ID))) {
+    const kept = (current.childrenOf.get(oldParent) ?? []).filter((id) => !movingSet.has(id));
+    if (kept.length > 0) nextOrder[oldParent] = kept;
+    else delete nextOrder[oldParent];
   }
-
-  for (const oldParent of affectedOldParents) {
-    const remaining = (current.childrenOf.get(oldParent) ?? []).filter(
-      (id) => !movingSet.has(id),
-    );
-    if (remaining.length > 0) {
-      nextOrder[oldParent] = remaining;
-    } else {
-      delete nextOrder[oldParent];
-    }
-  }
-
   nextOrder[destParentId] = newDestOrder;
-  return { parents: nextParents, order: nextOrder };
+
+  let nextParents: Record<string, string> | undefined;
+  if (options?.localReparent) {
+    const base = options.baseIndex ?? current;
+    const parents: Record<string, string> = {};
+    for (const [id, parentId] of Object.entries(prefs.parents ?? {})) {
+      if (base.nodes.has(id) && (parentId === ROOT_ID || isGroup(base.nodes.get(parentId)))) {
+        parents[id] = parentId;
+      }
+    }
+    for (const id of movingIds) {
+      if (destParentId === (base.parentOf.get(id) ?? ROOT_ID)) delete parents[id];
+      else parents[id] = destParentId;
+    }
+    if (Object.keys(parents).length > 0) nextParents = parents;
+  }
+
+  return { movingIds, reparentedIds, destParentId, nextOrder, nextParents };
+}
+
+export type ArchivePlan = {
+  reparent: { id: string; parent_id: string }[];
+  archive: string[];
+};
+
+export function planArchiveNodes<T extends string>(
+  rows: readonly FlatNodeRow<T>[],
+  targetIds: readonly string[],
+  recursive: boolean,
+): ArchivePlan {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const childrenOf = new Map<string, string[]>();
+  for (const row of rows) {
+    if (!row.parent_id) continue;
+    let list = childrenOf.get(row.parent_id);
+    if (!list) childrenOf.set(row.parent_id, (list = []));
+    list.push(row.id);
+  }
+
+  const validTargets = [
+    ...new Set(targetIds.filter((id) => byId.get(id)?.type && byId.get(id)?.type !== "ROOT")),
+  ];
+  if (validTargets.length === 0) return { reparent: [], archive: [] };
+
+  const walkAncestors = (id: string) => {
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    for (let cur = byId.get(id)?.parent_id; cur && !seen.has(cur); cur = byId.get(cur)?.parent_id) {
+      seen.add(cur);
+      chain.push(cur);
+    }
+    return chain;
+  };
+  const sortBottomUp = (ids: Iterable<string>) =>
+    [...ids].sort((a, b) => walkAncestors(b).length - walkAncestors(a).length);
+
+  if (recursive) {
+    const archiveSet = new Set<string>();
+    const collect = (id: string) => {
+      if (archiveSet.has(id)) return;
+      archiveSet.add(id);
+      for (const childId of childrenOf.get(id) ?? []) collect(childId);
+    };
+    validTargets.forEach(collect);
+    return { reparent: [], archive: sortBottomUp(archiveSet) };
+  }
+
+  const archiveSet = new Set(validTargets);
+  const reparent: { id: string; parent_id: string }[] = [];
+  for (const id of validTargets) {
+    const nextParent = walkAncestors(id).find((ancestor) => !archiveSet.has(ancestor));
+    if (!nextParent) continue;
+    for (const childId of childrenOf.get(id) ?? []) {
+      if (!archiveSet.has(childId)) reparent.push({ id: childId, parent_id: nextParent });
+    }
+  }
+
+  return { reparent, archive: sortBottomUp(validTargets) };
 }

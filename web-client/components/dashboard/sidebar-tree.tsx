@@ -8,33 +8,29 @@ import {
   Folder,
   Search,
   SettingsAdjust,
+  type CarbonIconType,
 } from "@carbon/icons-react";
+import { CircularDots } from "loading-dev";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type MouseEvent,
-} from "react";
+import { useCallback, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { TREE_ROW_CLASS, TreeBranch, treeRowPadding } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
-import { itemHref, matchRouteId } from "@/lib/dashboard-routes";
-import { useCollapsedGroups, useIsHydrated, useTreeLayout } from "@/lib/storage";
+import { itemHref, matchRouteId } from "@/lib/nodes";
 import {
   ancestorsOf,
-  applyTreeLayout,
   filterTree,
   getVisibleIds,
   indexTree,
   isGroup,
   type DropTarget,
+  type ResolvedDrop,
+  type TreeIndex,
   type TreeNode,
+  type TreePrefs,
 } from "@/lib/tree";
-import { FOCUS_RING } from "@/lib/ui";
 import {
   formatEntries,
   TreeContextMenuPopup,
@@ -46,23 +42,11 @@ import {
 import { useTreeDnd } from "./use-tree-dnd";
 import { useTreeSelection } from "./use-tree-selection";
 
-const ROW_BASE_PADDING = 6;
-const ROW_INDENT_STEP = 23;
-
-const ROW_CLASS = cn(
-  "relative flex h-6.5 w-full cursor-pointer select-none items-center gap-2 rounded-[2px] pr-1.5 text-left text-[13px]",
-  FOCUS_RING,
-);
 const MULTI_SELECTED_CLASS = "bg-accent/35 text-white hover:bg-accent/45";
 const CONTEXT_ROW_CLASS = "outline-1 -outline-offset-1 outline-accent/70";
+const EMPTY_SET: ReadonlySet<string> = new Set();
 
-function DropLine({
-  position,
-  insetLeft,
-}: {
-  position: "before" | "after";
-  insetLeft: number;
-}) {
+function DropLine({ position, insetLeft }: { position: "before" | "after"; insetLeft: number }) {
   return (
     <span
       aria-hidden="true"
@@ -75,12 +59,51 @@ function DropLine({
   );
 }
 
-type TreeRenderContext = {
+function NodeIcon({
+  icon: Icon,
+  pending,
+  highlighted,
+}: {
+  icon?: CarbonIconType;
+  pending: boolean;
+  highlighted: boolean;
+}) {
+  const color = highlighted ? "text-white" : "text-neutral-400";
+  if (pending) return <CircularDots size={16} className={cn("shrink-0", color)} />;
+  return Icon ? <Icon size={16} className={cn("shrink-0", color)} /> : null;
+}
+
+function rowToneClass({
+  dropInside,
+  multiSelected,
+  active,
+  hasActive,
+  isContextRow,
+}: {
+  dropInside?: boolean;
+  multiSelected: boolean;
+  active?: boolean;
+  hasActive?: boolean;
+  isContextRow: boolean;
+}) {
+  if (dropInside) return "bg-accent/15 text-white ring-1 ring-inset ring-accent/70";
+  if (multiSelected) return MULTI_SELECTED_CLASS;
+  if (active) return "bg-surface-active text-white hover:bg-surface-hover";
+  if (hasActive) return cn("text-white hover:bg-surface-hover", isContextRow && "bg-surface-hover");
+  return cn(
+    "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
+    isContextRow && "bg-surface-hover text-neutral-200",
+  );
+}
+
+type RenderContext = {
   basePath: string;
+  linkLeaves: boolean;
   openIds: ReadonlySet<string>;
   activeId?: string;
   activeAncestors: ReadonlySet<string>;
   selectedIds: ReadonlySet<string>;
+  pendingIds: ReadonlySet<string>;
   canDrag: boolean;
   draggedIds: ReadonlySet<string>;
   dropTarget: DropTarget | null;
@@ -98,11 +121,11 @@ function TreeRows({
   depth = 0,
 }: {
   nodes: readonly TreeNode[];
-  ctx: TreeRenderContext;
+  ctx: RenderContext;
   depth?: number;
 }) {
   const hasSiblingGroups = nodes.some(isGroup);
-  const paddingLeft = ROW_BASE_PADDING + depth * ROW_INDENT_STEP;
+  const paddingLeft = treeRowPadding(depth);
   const guideLeft = paddingLeft + 8;
 
   return nodes.map((node) => {
@@ -113,6 +136,24 @@ function TreeRows({
         ? ctx.dropTarget.position
         : null;
     const multiSelected = ctx.selectedIds.has(node.id);
+    const isPending = ctx.pendingIds.has(node.id);
+
+    const rowProps = {
+      "data-tree-row": node.id,
+      "data-selected": multiSelected || undefined,
+      draggable: ctx.canDrag && !isPending,
+      onDragStart: (e: DragEvent<HTMLElement>) => ctx.onDragStart(node.id, e),
+      onDragOver: (e: DragEvent<HTMLElement>) => ctx.onDragOver(node, e),
+      onDrop: ctx.onDrop,
+      onDragEnd: ctx.onDragEnd,
+      onClick: (e: MouseEvent<HTMLElement>) => ctx.onRowClick(node, e),
+      style: { paddingLeft },
+    };
+
+    const dropLine =
+      dropPosition === "before" || dropPosition === "after" ? (
+        <DropLine position={dropPosition} insetLeft={paddingLeft} />
+      ) : null;
 
     if (isGroup(node)) {
       const isOpen = ctx.openIds.has(node.id);
@@ -122,46 +163,18 @@ function TreeRows({
       const highlighted = hasActive || dropInside || multiSelected;
 
       return (
-        <div
-          key={node.id}
-          className={cn("flex flex-col gap-px", isDragging && "opacity-40")}
-        >
+        <div key={node.id} className={cn("flex flex-col gap-px", isDragging && "opacity-40")}>
           <button
             type="button"
-            data-tree-row={node.id}
-            data-selected={multiSelected || undefined}
             aria-expanded={hasChildren ? isOpen : undefined}
-            draggable={ctx.canDrag}
-            onDragStart={(e) => ctx.onDragStart(node.id, e)}
-            onDragOver={(e) => ctx.onDragOver(node, e)}
-            onDrop={ctx.onDrop}
-            onDragEnd={ctx.onDragEnd}
-            onClick={(e) => ctx.onRowClick(node, e)}
-            style={{ paddingLeft }}
+            {...rowProps}
             className={cn(
-              ROW_CLASS,
+              TREE_ROW_CLASS,
               isContextRow && CONTEXT_ROW_CLASS,
-              dropInside
-                ? "bg-accent/15 text-white ring-1 ring-inset ring-accent/70"
-                : multiSelected
-                  ? MULTI_SELECTED_CLASS
-                  : hasActive
-                    ? cn(
-                        "text-white hover:bg-surface-hover",
-                        isContextRow && "bg-surface-hover",
-                      )
-                    : cn(
-                        "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
-                        isContextRow && "bg-surface-hover text-neutral-200",
-                      ),
+              rowToneClass({ dropInside, multiSelected, hasActive, isContextRow }),
             )}
           >
-            {dropPosition === "before" && (
-              <DropLine position="before" insetLeft={paddingLeft} />
-            )}
-            {dropPosition === "after" && (
-              <DropLine position="after" insetLeft={paddingLeft} />
-            )}
+            {dropLine}
             <span className="flex shrink-0 items-center gap-0.5">
               {hasChildren ? (
                 <ChevronRight
@@ -175,121 +188,104 @@ function TreeRows({
               ) : (
                 <span aria-hidden="true" className="w-4 shrink-0" />
               )}
-              <Folder
-                size={16}
-                className={cn(
-                  "shrink-0",
-                  highlighted ? "text-white" : "text-neutral-400",
-                )}
-              />
+              <NodeIcon icon={Folder} pending={isPending} highlighted={highlighted} />
             </span>
             <span className="truncate">{node.name}</span>
           </button>
 
           {hasChildren && isOpen && (
-            <div className="relative flex flex-col gap-px">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0 bottom-0 w-px bg-line-subtle"
-                style={{ left: guideLeft }}
-              />
+            <TreeBranch guideLeft={guideLeft}>
               <TreeRows nodes={node.children} ctx={ctx} depth={depth + 1} />
-            </div>
+            </TreeBranch>
           )}
         </div>
       );
     }
 
-    const Icon = node.icon;
-    const active = ctx.activeId === node.id;
-
-    return (
-      <Link
-        key={node.id}
-        href={itemHref(ctx.basePath, node.id)}
-        data-tree-row={node.id}
-        data-selected={multiSelected || undefined}
-        aria-current={active ? "page" : undefined}
-        draggable={ctx.canDrag}
-        onDragStart={(e) => ctx.onDragStart(node.id, e)}
-        onDragOver={(e) => ctx.onDragOver(node, e)}
-        onDrop={ctx.onDrop}
-        onDragEnd={ctx.onDragEnd}
-        onClick={(e) => ctx.onRowClick(node, e)}
-        style={{ paddingLeft }}
-        className={cn(
-          ROW_CLASS,
-          isDragging && "opacity-40",
-          isContextRow && CONTEXT_ROW_CLASS,
-          multiSelected
-            ? MULTI_SELECTED_CLASS
-            : active
-              ? "bg-surface-active text-white hover:bg-surface-hover"
-              : cn(
-                  "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
-                  isContextRow && "bg-surface-hover text-neutral-200",
-                ),
-        )}
-      >
-        {dropPosition === "before" && (
-          <DropLine position="before" insetLeft={paddingLeft} />
-        )}
-        {dropPosition === "after" && (
-          <DropLine position="after" insetLeft={paddingLeft} />
-        )}
-        {(hasSiblingGroups || Icon) && (
+    const active = ctx.linkLeaves && ctx.activeId === node.id;
+    const className = cn(
+      TREE_ROW_CLASS,
+      isDragging && "opacity-40",
+      isContextRow && CONTEXT_ROW_CLASS,
+      rowToneClass({ multiSelected, active, isContextRow }),
+    );
+    const content = (
+      <>
+        {dropLine}
+        {(hasSiblingGroups || node.icon || isPending) && (
           <span
             className={cn(
               "flex shrink-0 items-center",
-              hasSiblingGroups && Icon && "gap-0.5",
+              hasSiblingGroups && (node.icon || isPending) && "gap-0.5",
             )}
           >
-            {hasSiblingGroups && (
-              <span aria-hidden="true" className="w-4 shrink-0" />
-            )}
-            {Icon && (
-              <Icon
-                size={16}
-                className={cn(
-                  "shrink-0",
-                  multiSelected || active ? "text-white" : "text-neutral-400",
-                )}
-              />
-            )}
+            {hasSiblingGroups && <span aria-hidden="true" className="w-4 shrink-0" />}
+            <NodeIcon
+              icon={node.icon}
+              pending={isPending}
+              highlighted={multiSelected || active}
+            />
           </span>
         )}
-        <span className={cn("truncate", node.mono && "font-mono")}>
-          {node.name}
-        </span>
+        <span className={cn("truncate", node.mono && "font-mono")}>{node.name}</span>
+      </>
+    );
+
+    return ctx.linkLeaves ? (
+      <Link
+        key={node.id}
+        href={itemHref(ctx.basePath, node.id)}
+        aria-current={active ? "page" : undefined}
+        {...rowProps}
+        className={className}
+      >
+        {content}
       </Link>
+    ) : (
+      <button key={node.id} type="button" {...rowProps} className={className}>
+        {content}
+      </button>
     );
   });
 }
 
 export function SidebarTree({
-  storageKey,
   rootLabel,
   basePath,
-  tree,
+  orderedTree,
+  baseIndex,
+  prefs,
+  collapsedIds,
+  linkLeaves = true,
+  localReparent = false,
+  pendingIds = EMPTY_SET,
+  onToggleGroup,
+  onExpandGroup,
+  onSetCollapsed,
+  onCommitDrop,
   onCreate,
-  onRename,
-  onOpenProperties,
+  onEdit,
   onArchive,
   onShare,
 }: {
-  storageKey: string;
   rootLabel: string;
   basePath: string;
-  tree: readonly TreeNode[];
-  /** Open the create flow, optionally inside a given group. */
+  orderedTree: readonly TreeNode[];
+  baseIndex?: TreeIndex;
+  prefs: TreePrefs;
+  collapsedIds: ReadonlySet<string>;
+  linkLeaves?: boolean;
+  localReparent?: boolean;
+  pendingIds?: ReadonlySet<string>;
+  onToggleGroup: (id: string) => void;
+  onExpandGroup: (id: string) => void;
+  onSetCollapsed: (ids: Iterable<string>) => void;
+  onCommitDrop: (drop: ResolvedDrop) => void;
   onCreate?: (parentId?: string) => void;
-  onRename?: (node: TreeNode) => void;
-  /** Edit the node's properties (name, description, …). */
-  onOpenProperties?: (node: TreeNode) => void;
+  onEdit?: (node: TreeNode) => void;
   onArchive?: (nodes: TreeNode[]) => void;
   onShare?: (nodes: TreeNode[]) => void;
 }) {
-  const hydrated = useIsHydrated();
   const pathname = usePathname();
   const activeId = matchRouteId(pathname, basePath) ?? undefined;
   const [query, setQuery] = useState("");
@@ -297,62 +293,42 @@ export function SidebarTree({
   const [menuOpen, setMenuOpen] = useState(false);
   const treeRef = useRef<HTMLDivElement>(null);
 
-  const [layout, setLayout] = useTreeLayout(storageKey);
-  const { collapsedIds, setCollapsed, expandGroup, toggleGroup } =
-    useCollapsedGroups(storageKey);
-
-  const baseIndex = useMemo(() => indexTree(tree), [tree]);
-  const orderedTree = useMemo(
-    () => applyTreeLayout(tree, layout, baseIndex),
-    [tree, layout, baseIndex],
-  );
   const currentIndex = useMemo(() => indexTree(orderedTree), [orderedTree]);
-
   const isSearching = query.trim().length > 0;
   const visibleTree = useMemo(
-    () => (isSearching ? filterTree(orderedTree, query) : orderedTree),
-    [isSearching, orderedTree, query],
+    () => (isSearching ? filterTree(orderedTree, query, rootLabel) : orderedTree),
+    [isSearching, orderedTree, query, rootLabel],
   );
-  const openIds = useMemo(() => {
-    if (isSearching) return new Set(indexTree(visibleTree).groupIds);
-    return new Set(
-      currentIndex.groupIds.filter((id) => !collapsedIds.has(id)),
-    );
-  }, [isSearching, visibleTree, currentIndex.groupIds, collapsedIds]);
-
-  const visibleIds = useMemo(
-    () => getVisibleIds(visibleTree, openIds),
-    [visibleTree, openIds],
-  );
-
-  const activeAncestors = useMemo(
+  const openIds = useMemo(
     () =>
-      activeId
-        ? new Set(ancestorsOf(currentIndex, activeId).map((g) => g.id))
-        : new Set<string>(),
+      isSearching
+        ? new Set(indexTree(visibleTree).groupIds)
+        : new Set(currentIndex.groupIds.filter((id) => !collapsedIds.has(id))),
+    [isSearching, visibleTree, currentIndex.groupIds, collapsedIds],
+  );
+  const visibleIds = useMemo(() => getVisibleIds(visibleTree, openIds), [visibleTree, openIds]);
+  const activeAncestors = useMemo(
+    () => (activeId ? new Set(ancestorsOf(currentIndex, activeId).map((g) => g.id)) : EMPTY_SET),
     [currentIndex, activeId],
   );
 
   const hasExpanded = currentIndex.groupIds.some(
-    (id) =>
-      !collapsedIds.has(id) && (currentIndex.childrenOf.get(id)?.length ?? 0) > 0,
+    (id) => !collapsedIds.has(id) && (currentIndex.childrenOf.get(id)?.length ?? 0) > 0,
   );
 
   const copyEntries = useCallback(
     (entries: readonly TreeMenuEntry[], field: CopyField) => {
       if (entries.length === 0) return;
-      void navigator.clipboard
-        ?.writeText(formatEntries(entries, field, rootLabel))
-        .catch(() => {});
+      void navigator.clipboard?.writeText(formatEntries(entries, field, rootLabel)).catch(() => {});
     },
     [rootLabel],
   );
 
   const handleToggleGroup = useCallback(
     (id: string) => {
-      if (!isSearching) toggleGroup(id);
+      if (!isSearching) onToggleGroup(id);
     },
-    [isSearching, toggleGroup],
+    [isSearching, onToggleGroup],
   );
 
   const selection = useTreeSelection({
@@ -360,87 +336,76 @@ export function SidebarTree({
     visibleIds,
     openIds,
     treeRef,
+    selectLeafOnClick: !linkLeaves,
     onToggleGroup: handleToggleGroup,
     onCopy: copyEntries,
-    onRename,
+    onEdit,
   });
 
   const dnd = useTreeDnd({
     baseIndex,
     currentIndex,
-    layout,
+    prefs,
     openIds,
     disabled: isSearching,
+    localReparent,
     treeRef,
-    onLayoutChange: setLayout,
-    onExpandGroup: expandGroup,
+    onCommitDrop,
+    onExpandGroup,
   });
 
   const toggleAll = () => {
     setQuery("");
     if (hasExpanded) {
       selection.clearSelection();
-      setCollapsed(currentIndex.groupIds);
+      onSetCollapsed(currentIndex.groupIds);
     } else {
-      setCollapsed([]);
+      onSetCollapsed([]);
     }
   };
 
   const handleTreeContextMenu = (
     e: MouseEvent<HTMLDivElement> & { preventBaseUIHandler?: () => void },
   ) => {
-    const row =
+    const rowId =
       e.target instanceof Element
-        ? e.target.closest<HTMLElement>("[data-tree-row]")
-        : null;
-    const rowId = row?.dataset.treeRow;
+        ? e.target.closest<HTMLElement>("[data-tree-row]")?.dataset.treeRow
+        : undefined;
 
     if (!rowId) {
-      // Empty area only offers "New item"; skip the menu when there's nothing to create.
       if (onCreate) setMenuTarget({ kind: "background" });
       else e.preventBaseUIHandler?.();
       return;
     }
 
-    setMenuTarget({
-      kind: "nodes",
-      rowId,
-      entries: selection.selectForContextMenu(rowId),
-    });
+    setMenuTarget({ kind: "nodes", rowId, entries: selection.selectForContextMenu(rowId) });
   };
 
-  const renderContext: TreeRenderContext = {
+  const renderContext: RenderContext = {
     basePath,
+    linkLeaves,
     openIds,
     activeId,
     activeAncestors,
     selectedIds: selection.selectedIds,
+    pendingIds,
     canDrag: !isSearching,
     draggedIds: dnd.draggedSet,
     dropTarget: dnd.dropTarget,
-    contextRowId:
-      menuOpen && menuTarget?.kind === "nodes" ? menuTarget.rowId : undefined,
+    contextRowId: menuOpen && menuTarget?.kind === "nodes" ? menuTarget.rowId : undefined,
     onRowClick: (node, e) =>
       selection.handleRowClick(
         node,
         e,
         isGroup(node) ? (clicked) => handleToggleGroup(clicked.id) : undefined,
       ),
-    onDragStart: (id, e) =>
-      dnd.handleNodeDragStart(id, selection.selectedIds, e),
+    onDragStart: (id, e) => dnd.handleNodeDragStart(id, selection.selectedIds, e),
     onDragOver: dnd.handleNodeDragOver,
     onDrop: dnd.handleDrop,
     onDragEnd: dnd.clearDrag,
   };
 
-  const menuActions: TreeMenuActions = {
-    onCopy: copyEntries,
-    onCreate,
-    onRename,
-    onOpenProperties,
-    onArchive,
-    onShare,
-  };
+  const menuActions: TreeMenuActions = { onCopy: copyEntries, onCreate, onEdit, onArchive, onShare };
 
   return (
     <>
@@ -464,18 +429,14 @@ export function SidebarTree({
             />
           </label>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover/sidebar:opacity-100 focus-within:opacity-100">
             <IconButton
               icon={CollapseAll}
               label={hasExpanded ? "Collapse all" : "Expand all"}
               onClick={toggleAll}
             />
             <IconButton icon={SettingsAdjust} label="Filter" />
-            <IconButton
-              icon={AddAlt}
-              label="New item"
-              onClick={() => onCreate?.()}
-            />
+            <IconButton icon={AddAlt} label="New item" onClick={() => onCreate?.()} />
           </div>
         </div>
       </div>
@@ -492,22 +453,16 @@ export function SidebarTree({
             if (
               e.target instanceof Node &&
               treeRef.current?.contains(e.target) &&
-              !(
-                e.target instanceof Element &&
-                e.target.closest("[data-tree-row]")
-              )
+              !(e.target instanceof Element && e.target.closest("[data-tree-row]"))
             ) {
               selection.clearSelection();
             }
           }}
           className="flex min-h-0 flex-1 flex-col"
         >
-          {!hydrated ? null : visibleTree.length === 0 ? (
+          {visibleTree.length === 0 ? (
             isSearching ? (
-              <div
-                role="status"
-                className="px-2.5 py-2 text-[13px] text-neutral-400"
-              >
+              <div role="status" className="px-2.5 py-2 text-[13px] text-neutral-400">
                 No matches
               </div>
             ) : null

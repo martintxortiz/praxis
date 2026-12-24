@@ -3,8 +3,8 @@ import Link from "next/link";
 import { Suspense, type ButtonHTMLAttributes } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { cn } from "@/lib/cn";
-import { DASHBOARD_HOME } from "@/lib/dashboard-routes";
-import { getWorkspaceNodes } from "@/lib/praxis-api";
+import { DASHBOARD_HOME } from "@/lib/nodes";
+import { getNodes } from "@/lib/praxis-api";
 import { FOCUS_RING } from "@/lib/ui";
 import { ActiveItemTitle } from "./header-title";
 
@@ -44,8 +44,13 @@ function BrandMark({ className }: { className?: string }) {
   );
 }
 
-async function HeaderTitle() {
-  return <ActiveItemTitle workspaces={await getWorkspaceNodes()} />;
+function HeaderTitle() {
+  return (
+    <ActiveItemTitle
+      workspacesPromise={getNodes("Workspaces")}
+      channelsPromise={getNodes("Channels")}
+    />
+  );
 }
 
 export function DashboardHeader() {

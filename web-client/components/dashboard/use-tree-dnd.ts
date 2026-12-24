@@ -10,14 +10,14 @@ import {
   type RefObject,
 } from "react";
 import {
-  canDropNodes,
   isGroup,
-  moveTreeNodes,
+  resolveDrop,
   type DropPosition,
   type DropTarget,
+  type ResolvedDrop,
   type TreeIndex,
-  type TreeLayout,
   type TreeNode,
+  type TreePrefs,
 } from "@/lib/tree";
 
 function sameDropTarget(a: DropTarget | null, b: DropTarget | null) {
@@ -32,20 +32,22 @@ function sameDropTarget(a: DropTarget | null, b: DropTarget | null) {
 export function useTreeDnd({
   baseIndex,
   currentIndex,
-  layout,
+  prefs,
   openIds,
   disabled,
+  localReparent,
   treeRef,
-  onLayoutChange,
+  onCommitDrop,
   onExpandGroup,
 }: {
-  baseIndex: TreeIndex;
+  baseIndex?: TreeIndex;
   currentIndex: TreeIndex;
-  layout: TreeLayout;
+  prefs: TreePrefs;
   openIds: ReadonlySet<string>;
   disabled: boolean;
+  localReparent?: boolean;
   treeRef: RefObject<HTMLDivElement | null>;
-  onLayoutChange: (next: TreeLayout) => void;
+  onCommitDrop: (drop: ResolvedDrop) => void;
   onExpandGroup: (id: string) => void;
 }) {
   const [draggedIds, setDraggedIds] = useState<string[]>([]);
@@ -98,57 +100,54 @@ export function useTreeDnd({
     [],
   );
 
+  const acceptCandidate = useCallback(
+    (candidate: DropTarget, e: DragEvent) => {
+      const dragging = draggedIdsRef.current;
+      if (resolveDrop(currentIndex, prefs, dragging, candidate)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        updateDropTarget(candidate);
+      } else {
+        updateDropTarget(null);
+      }
+    },
+    [currentIndex, prefs, updateDropTarget],
+  );
+
   const handleNodeDragOver = useCallback(
     (node: TreeNode, e: DragEvent<HTMLElement>) => {
-      const dragging = draggedIdsRef.current;
-      if (dragging.length === 0 || disabled) return;
+      if (draggedIdsRef.current.length === 0 || disabled) return;
 
       e.stopPropagation();
       const rect = e.currentTarget.getBoundingClientRect();
       const ratio = (e.clientY - rect.top) / rect.height;
 
-      // Never show an "after" line under an open folder's header—it visually sits above the first child.
+      // Never show an "after" line under an open folder's header—it sits above its first child.
       let position: DropPosition;
       if (isGroup(node)) {
-        const isExpandedWithChildren =
+        const expandedWithChildren =
           openIds.has(node.id) && node.children.length > 0;
         if (ratio < 0.25) position = "before";
-        else if (!isExpandedWithChildren && ratio > 0.75) position = "after";
+        else if (!expandedWithChildren && ratio > 0.75) position = "after";
         else position = "inside";
       } else {
         position = ratio < 0.5 ? "before" : "after";
       }
 
-      const candidate: DropTarget = { kind: "node", id: node.id, position };
-      if (canDropNodes(currentIndex, dragging, candidate)) {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        updateDropTarget(candidate);
-      } else {
-        updateDropTarget(null);
-      }
+      acceptCandidate({ kind: "node", id: node.id, position }, e);
     },
-    [currentIndex, disabled, openIds, updateDropTarget],
+    [acceptCandidate, disabled, openIds],
   );
 
   const handleRootDragOver = useCallback(
     (e: DragEvent<HTMLDivElement>) => {
-      const dragging = draggedIdsRef.current;
-      if (dragging.length === 0 || disabled) return;
+      if (draggedIdsRef.current.length === 0 || disabled) return;
       if (e.target instanceof Element && e.target.closest("[data-tree-row]")) {
         return;
       }
-
-      const candidate: DropTarget = { kind: "root" };
-      if (canDropNodes(currentIndex, dragging, candidate)) {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        updateDropTarget(candidate);
-      } else {
-        updateDropTarget(null);
-      }
+      acceptCandidate({ kind: "root" }, e);
     },
-    [currentIndex, disabled, updateDropTarget],
+    [acceptCandidate, disabled],
   );
 
   const handleDragLeave = useCallback(
@@ -175,15 +174,12 @@ export function useTreeDnd({
       e.preventDefault();
       e.stopPropagation();
 
-      const nextLayout = moveTreeNodes(
+      const resolved = resolveDrop(currentIndex, prefs, dragging, target, {
         baseIndex,
-        currentIndex,
-        layout,
-        dragging,
-        target,
-      );
-      if (nextLayout) {
-        onLayoutChange(nextLayout);
+        localReparent,
+      });
+      if (resolved) {
+        onCommitDrop(resolved);
         if (target.kind === "node" && target.position === "inside") {
           onExpandGroup(target.id);
         }
@@ -194,9 +190,10 @@ export function useTreeDnd({
       baseIndex,
       clearDrag,
       currentIndex,
-      layout,
+      localReparent,
+      onCommitDrop,
       onExpandGroup,
-      onLayoutChange,
+      prefs,
     ],
   );
 

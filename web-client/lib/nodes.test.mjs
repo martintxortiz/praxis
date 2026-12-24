@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   TAB_ROUTES,
+  findDeviceSpec,
+  findLeafNode,
+  isValidChannelKey,
   itemHref,
   matchRouteId,
   parseDashboardRoute,
-} from "./dashboard-routes.ts";
+  sanitizeChannelKey,
+} from "./nodes.ts";
 
 test("itemHref encodes dynamic segment IDs", () => {
   assert.equal(
@@ -56,4 +60,33 @@ test("parseDashboardRoute resolves tab and id from pathname", () => {
     id: "compute-node-1",
   });
   assert.equal(parseDashboardRoute("/dashboard"), null);
+});
+
+test("sanitizeChannelKey produces URL-safe signal keys", () => {
+  assert.equal(sanitizeChannelKey("lox_tank_pressure"), "lox_tank_pressure");
+  assert.equal(sanitizeChannelKey("lox tank pressure"), "lox_tank_pressure");
+  assert.equal(sanitizeChannelKey("bus-a/voltage?1"), "busavoltage1");
+  assert.equal(sanitizeChannelKey("IMU_01  gyro.xyz!"), "IMU_01_gyroxyz");
+});
+
+test("isValidChannelKey accepts only alphanumeric and underscore characters", () => {
+  assert.equal(isValidChannelKey("lox_tank_pressure"), true);
+  assert.equal(isValidChannelKey("BusA_1"), true);
+  assert.equal(isValidChannelKey(""), false);
+  assert.equal(isValidChannelKey("has space"), false);
+  assert.equal(isValidChannelKey("has-dash"), false);
+  assert.equal(isValidChannelKey("has/slash"), false);
+});
+
+test("findLeafNode and findDeviceSpec ignore groups/roots and resolve leaves", () => {
+  const rows = [
+    { id: "r", parent_id: null, name: "Workspaces", type: "ROOT" },
+    { id: "g1", parent_id: "r", name: "Ops", type: "GROUP" },
+    { id: "n1", parent_id: "g1", name: "Main", type: "GRID" },
+  ];
+  assert.equal(findLeafNode(rows, "r"), null);
+  assert.equal(findLeafNode(rows, "g1"), null);
+  assert.equal(findLeafNode(rows, "n1")?.name, "Main");
+  assert.equal(findDeviceSpec("compute-node-1")?.name, "Compute Node 1");
+  assert.equal(findDeviceSpec("missing"), null);
 });

@@ -21,32 +21,30 @@ export function useTreeSelection({
   visibleIds,
   openIds,
   treeRef,
+  selectLeafOnClick = false,
   onToggleGroup,
   onCopy,
-  onRename,
+  onEdit,
 }: {
   index: TreeIndex;
   visibleIds: readonly string[];
   openIds: ReadonlySet<string>;
   treeRef: RefObject<HTMLDivElement | null>;
+  selectLeafOnClick?: boolean;
   onToggleGroup: (id: string) => void;
   onCopy: (entries: readonly TreeMenuEntry[], field: CopyField) => void;
-  onRename?: (node: TreeNode) => void;
+  onEdit?: (node: TreeNode) => void;
 }) {
   const [rawSelectedIds, setRawSelectedIds] = useState<Set<string>>(
     () => new Set(),
   );
   const [anchorId, setAnchorId] = useState<string | null>(null);
 
-  // Intersect with visible rows so actions never act on filtered-out or collapsed items.
+  // Intersect with visible rows so actions never target filtered-out or collapsed items.
   const selectedIds = useMemo(() => {
     if (rawSelectedIds.size === 0) return rawSelectedIds;
-    const visibleSet = new Set(visibleIds);
-    const next = new Set<string>();
-    for (const id of rawSelectedIds) {
-      if (visibleSet.has(id)) next.add(id);
-    }
-    return next;
+    const visible = new Set(visibleIds);
+    return new Set([...rawSelectedIds].filter((id) => visible.has(id)));
   }, [rawSelectedIds, visibleIds]);
 
   const clearSelection = useCallback(() => {
@@ -123,11 +121,18 @@ export function useTreeSelection({
         return;
       }
 
+      if (selectLeafOnClick && !isGroup(node)) {
+        setRawSelectedIds(new Set([node.id]));
+        setAnchorId(node.id);
+        onSingleClick?.(node);
+        return;
+      }
+
       if (rawSelectedIds.size > 0) setRawSelectedIds(new Set());
       setAnchorId(node.id);
       onSingleClick?.(node);
     },
-    [rawSelectedIds.size, selectRange],
+    [rawSelectedIds.size, selectLeafOnClick, selectRange],
   );
 
   const selectForContextMenu = useCallback(
@@ -152,8 +157,10 @@ export function useTreeSelection({
         document.activeElement instanceof HTMLElement
           ? document.activeElement.dataset.treeRow
           : undefined;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+      if (mod && key === "c") {
         const entries = resolveTargets(focusedRowId);
         if (entries.length > 0) {
           e.preventDefault();
@@ -162,16 +169,16 @@ export function useTreeSelection({
         return;
       }
 
-      if (e.key === "F2" && onRename) {
+      if (e.key === "F2" && onEdit) {
         const entries = resolveTargets(focusedRowId);
         if (entries.length === 1) {
           e.preventDefault();
-          onRename(entries[0].node);
+          onEdit(entries[0].node);
         }
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      if (mod && key === "a") {
         e.preventDefault();
         setRawSelectedIds(new Set(visibleIds));
         return;
@@ -182,10 +189,7 @@ export function useTreeSelection({
         return;
       }
 
-      if (
-        (e.key === "ArrowRight" || e.key === "ArrowLeft") &&
-        focusedRowId
-      ) {
+      if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && focusedRowId) {
         const node = index.nodes.get(focusedRowId);
         if (isGroup(node) && node.children.length > 0) {
           const isOpen = openIds.has(node.id);
@@ -227,6 +231,9 @@ export function useTreeSelection({
           } else {
             selectRange(nextId, false);
           }
+        } else if (selectLeafOnClick && !isGroup(index.nodes.get(nextId))) {
+          setRawSelectedIds(new Set([nextId]));
+          setAnchorId(nextId);
         } else {
           if (rawSelectedIds.size > 0) setRawSelectedIds(new Set());
           setAnchorId(nextId);
@@ -238,11 +245,12 @@ export function useTreeSelection({
       clearSelection,
       index.nodes,
       onCopy,
-      onRename,
+      onEdit,
       onToggleGroup,
       openIds,
       rawSelectedIds.size,
       resolveTargets,
+      selectLeafOnClick,
       selectRange,
       treeRef,
       visibleIds,

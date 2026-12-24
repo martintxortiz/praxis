@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Copy,
   Edit,
-  SettingsAdjust,
   Share,
   type CarbonIconType,
 } from "@carbon/icons-react";
@@ -20,13 +19,11 @@ import {
   POPUP_MOTION,
 } from "@/lib/ui";
 
-/** A tree node plus the groups above it (root first), used for paths. */
 export type TreeMenuEntry = {
   node: TreeNode;
   ancestors: readonly TreeGroup[];
 };
 
-/** What the menu was opened on: one or more rows, or the empty tree area. */
 export type TreeMenuTarget =
   | { kind: "nodes"; rowId: string; entries: readonly TreeMenuEntry[] }
   | { kind: "background" };
@@ -36,9 +33,7 @@ export type CopyField = "name" | "path" | "id";
 export type TreeMenuActions = {
   onCopy: (entries: readonly TreeMenuEntry[], field: CopyField) => void;
   onCreate?: (parentId?: string) => void;
-  onRename?: (node: TreeNode) => void;
-  /** Edit the node's properties (name, description, …). */
-  onOpenProperties?: (node: TreeNode) => void;
+  onEdit?: (node: TreeNode) => void;
   onArchive?: (nodes: TreeNode[]) => void;
   onShare?: (nodes: TreeNode[]) => void;
 };
@@ -53,13 +48,12 @@ export function formatEntries(
       field === "id"
         ? node.id
         : field === "path"
-          ? [rootLabel, ...ancestors.map((a) => a.name), node.name].join(" / ")
+          ? `/${[rootLabel, ...ancestors.map((a) => a.name), node.name].join("/")}`
           : node.name,
     )
     .join("\n");
 }
 
-/** Group a new item should be created in: the group itself, or a leaf's parent. */
 function createParentId({ node, ancestors }: TreeMenuEntry) {
   return isGroup(node) ? node.id : ancestors.at(-1)?.id;
 }
@@ -75,7 +69,7 @@ function Separator() {
   return <ContextMenu.Separator className="mx-1 my-1 h-px bg-white/10" />;
 }
 
-function Item({
+function MenuItem({
   icon: Icon,
   label,
   shortcut,
@@ -109,7 +103,6 @@ function CopySubmenu({
   mod: string;
 }) {
   const plural = entries.length > 1;
-
   return (
     <ContextMenu.SubmenuRoot>
       <ContextMenu.SubmenuTrigger
@@ -134,18 +127,18 @@ function CopySubmenu({
           <ContextMenu.Popup
             className={cn(POPUP_CLASS, POPUP_MOTION, "min-w-36")}
           >
-            <Item
+            <MenuItem
               icon={Copy}
               label={plural ? "Names" : "Name"}
               shortcut={`${mod}C`}
               onClick={() => onCopy(entries, "name")}
             />
-            <Item
+            <MenuItem
               icon={Copy}
               label={plural ? "Paths" : "Path"}
               onClick={() => onCopy(entries, "path")}
             />
-            <Item
+            <MenuItem
               icon={Copy}
               label={plural ? "IDs" : "ID"}
               onClick={() => onCopy(entries, "id")}
@@ -157,62 +150,6 @@ function CopySubmenu({
   );
 }
 
-function NodesMenu({
-  entries,
-  actions,
-  mod,
-}: {
-  entries: readonly TreeMenuEntry[];
-  actions: TreeMenuActions;
-  mod: string;
-}) {
-  const nodes = entries.map((entry) => entry.node);
-  const single = entries.length === 1 ? entries[0] : null;
-  const suffix = single ? "" : ` ${entries.length} items`;
-
-  return (
-    <>
-      {single && actions.onCreate && (
-        <>
-          <Item
-            icon={AddAlt}
-            label="New item"
-            onClick={() => actions.onCreate?.(createParentId(single))}
-          />
-          <Separator />
-        </>
-      )}
-      {single && (
-        <Item
-          icon={Edit}
-          label="Rename"
-          onClick={() => actions.onRename?.(single.node)}
-        />
-      )}
-      {single && (
-        <Item
-          icon={SettingsAdjust}
-          label="Properties"
-          onClick={() => actions.onOpenProperties?.(single.node)}
-        />
-      )}
-      <Item
-        icon={Box}
-        label={`Archive${suffix}`}
-        onClick={() => actions.onArchive?.(nodes)}
-      />
-      <Separator />
-      <Item
-        icon={Share}
-        label={`Share${suffix}`}
-        onClick={() => actions.onShare?.(nodes)}
-      />
-      <CopySubmenu entries={entries} onCopy={actions.onCopy} mod={mod} />
-    </>
-  );
-}
-
-/** Popup for the tree's context menu. Render inside a `ContextMenu.Root`. */
 export function TreeContextMenuPopup({
   target,
   actions,
@@ -223,21 +160,69 @@ export function TreeContextMenuPopup({
   if (!target) return null;
   const mod = isMacPlatform() ? "⌘" : "Ctrl+";
 
+  const renderContent = () => {
+    if (target.kind === "background") {
+      return (
+        <MenuItem
+          icon={AddAlt}
+          label="New item"
+          onClick={() => actions.onCreate?.()}
+        />
+      );
+    }
+
+    const { entries } = target;
+    const nodes = entries.map((e) => e.node);
+    const single = entries.length === 1 ? entries[0] : null;
+    const suffix = single ? "" : ` ${entries.length} items`;
+    const hasCreate = Boolean(single && actions.onCreate);
+    const hasEdit = Boolean(single && actions.onEdit);
+    const hasArchive = Boolean(actions.onArchive);
+
+    return (
+      <>
+        {hasCreate && single && (
+          <>
+            <MenuItem
+              icon={AddAlt}
+              label="New item"
+              onClick={() => actions.onCreate?.(createParentId(single))}
+            />
+            {(hasEdit || hasArchive) && <Separator />}
+          </>
+        )}
+        {hasEdit && single && (
+          <MenuItem
+            icon={Edit}
+            label="Edit"
+            onClick={() => actions.onEdit?.(single.node)}
+          />
+        )}
+        {hasArchive && (
+          <MenuItem
+            icon={Box}
+            label={`Archive${suffix}`}
+            onClick={() => actions.onArchive?.(nodes)}
+          />
+        )}
+        {(hasCreate || hasEdit || hasArchive) && <Separator />}
+        <MenuItem
+          icon={Share}
+          label={`Share${suffix}`}
+          onClick={() => actions.onShare?.(nodes)}
+        />
+        <CopySubmenu entries={entries} onCopy={actions.onCopy} mod={mod} />
+      </>
+    );
+  };
+
   return (
     <ContextMenu.Portal>
       <ContextMenu.Positioner className="z-50 outline-none">
         <ContextMenu.Popup
           className={cn(POPUP_CLASS, POPUP_MOTION, "w-max min-w-50")}
         >
-          {target.kind === "background" ? (
-            <Item
-              icon={AddAlt}
-              label="New item"
-              onClick={() => actions.onCreate?.()}
-            />
-          ) : (
-            <NodesMenu entries={target.entries} actions={actions} mod={mod} />
-          )}
+          {renderContent()}
         </ContextMenu.Popup>
       </ContextMenu.Positioner>
     </ContextMenu.Portal>

@@ -3,7 +3,10 @@ import { DashboardProvider } from "@/components/dashboard/dashboard-provider";
 import { DashboardHeader } from "@/components/dashboard/header";
 import { RightRail } from "@/components/dashboard/right-rail";
 import { DashboardSidebar } from "@/components/dashboard/sidebar";
-import { Workspaces } from "@/components/dashboard/workspaces";
+import {
+  NodeTreePanel,
+  StaticTreePanel,
+} from "@/components/dashboard/sidebar-loaders";
 
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
@@ -13,7 +16,14 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
 
         <div className="flex min-h-0 flex-1">
           <ActivityBar />
-          <DashboardSidebar workspaces={<Workspaces />} />
+          <DashboardSidebar
+            panels={{
+              explorer: <NodeTreePanel tree="Workspaces" />,
+              channels: <NodeTreePanel tree="Channels" />,
+              runs: <StaticTreePanel tab="runs" />,
+              devices: <StaticTreePanel tab="devices" />,
+            }}
+          />
           <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
             {children}
           </main>

@@ -2,16 +2,16 @@
 
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { SIDEBAR_TABS } from "@/lib/dashboard-data";
-import { useStorage } from "@/lib/storage";
+import type { SidebarTab } from "@/lib/nodes";
 import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_WIDTH_KEY,
-} from "@/lib/storage-keys";
-import { useDashboard } from "./dashboard-provider";
-import { SidebarTree } from "./sidebar-tree";
+} from "@/lib/preferences";
+import { useLocalStorage } from "@/lib/client-prefs";
+import { SIDEBAR_TABS } from "./config";
+import { useActiveTab, useDashboard } from "./dashboard-provider";
 
 const RESERVED_WIDTH = 232; // 36px left rail + 36px right rail + 160px min main area
 
@@ -27,20 +27,45 @@ const clampToViewport = (w: number) =>
     ),
   );
 
-export function DashboardSidebar({ workspaces }: { workspaces: ReactNode }) {
-  const { sidebarOpen, activeTab } = useDashboard();
+function SidebarPanels({ panels }: { panels: Record<SidebarTab, ReactNode> }) {
+  const activeTab = useActiveTab();
+
+  return (
+    <>
+      {SIDEBAR_TABS.map(({ id, label }) => {
+        const active = activeTab === id;
+        return (
+          <div
+            key={id}
+            role="region"
+            aria-label={label}
+            hidden={!active}
+            className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+          >
+            {panels[id]}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function DashboardSidebar({
+  panels,
+}: {
+  panels: Record<SidebarTab, ReactNode>;
+}) {
+  const { sidebarOpen } = useDashboard();
   const asideRef = useRef<HTMLElement>(null);
   const dragWidthRef = useRef<number | null>(null);
-  const [savedWidth, writeSavedWidth] = useStorage(
+  const [savedWidth, writeSavedWidth] = useLocalStorage<number>(
     SIDEBAR_WIDTH_KEY,
     SIDEBAR_DEFAULT_WIDTH,
   );
   const [dragWidth, setDragWidth] = useState<number | null>(null);
 
   const resolvedSavedWidth =
-    typeof savedWidth === "number" &&
-    Number.isFinite(savedWidth) &&
-    savedWidth > 0
+    Number.isFinite(savedWidth) && savedWidth > 0
       ? clamp(savedWidth)
       : SIDEBAR_DEFAULT_WIDTH;
 
@@ -52,7 +77,6 @@ export function DashboardSidebar({ workspaces }: { workspaces: ReactNode }) {
   }, [resolvedSavedWidth]);
 
   const width = dragWidth ?? resolvedSavedWidth;
-  const tab = SIDEBAR_TABS.find((t) => t.id === activeTab) ?? SIDEBAR_TABS[0];
 
   const saveWidth = (next: number) => {
     const clamped = clamp(next);
@@ -78,11 +102,11 @@ export function DashboardSidebar({ workspaces }: { workspaces: ReactNode }) {
     <aside
       ref={asideRef}
       data-dashboard-sidebar=""
-      aria-label={tab.label}
+      aria-label="Sidebar"
       hidden={!sidebarOpen}
       aria-hidden={!sidebarOpen || undefined}
       className={cn(
-        "relative flex min-h-0 shrink-0 flex-col border-r border-line",
+        "group/sidebar relative flex min-h-0 shrink-0 flex-col border-r border-line",
         !sidebarOpen && "hidden",
       )}
       style={{
@@ -93,19 +117,9 @@ export function DashboardSidebar({ workspaces }: { workspaces: ReactNode }) {
         maxWidth: `calc(100% - ${RESERVED_WIDTH}px)`,
       }}
     >
-      {tab.id === "explorer" ? (
-        workspaces
-      ) : (
-        <Suspense fallback={null}>
-          <SidebarTree
-            key={tab.id}
-            storageKey={tab.id}
-            rootLabel={tab.label}
-            basePath={tab.route}
-            tree={tab.tree ?? []}
-          />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        <SidebarPanels panels={panels} />
+      </Suspense>
 
       <div
         role="separator"

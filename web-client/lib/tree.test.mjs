@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  EMPTY_TREE_LAYOUT,
+  EMPTY_TREE_PREFS,
   ROOT_ID,
   ancestorsOf,
-  applyTreeLayout,
+  applyTreePrefs,
   buildTreeFromFlat,
-  canDropNodes,
   filterTree,
-  findTreeItem,
   getVisibleIds,
   hasFolder,
   indexTree,
-  moveTreeNodes,
-  normalizeTreeLayout,
+  normalizeTreePrefs,
+  planArchiveNodes,
+  pruneFolder,
+  resolveDrop,
   toFolderTree,
 } from "./tree.ts";
 
@@ -55,6 +55,7 @@ test("buildTreeFromFlat preserves sibling order and builds folders", () => {
   const folderRoot = { id: rootId, name: rootLabel, children: toFolderTree(tree) };
   assert.equal(hasFolder(folderRoot, "g1"), true);
   assert.equal(hasFolder(folderRoot, "n1"), false);
+  assert.equal(hasFolder(pruneFolder(folderRoot, "g1"), "g1"), false);
 });
 
 test("indexTree, ancestorsOf, and getVisibleIds reflect open folders", () => {
@@ -74,7 +75,7 @@ test("indexTree, ancestorsOf, and getVisibleIds reflect open folders", () => {
   ]);
 });
 
-test("filterTree matches leaves with ancestors and full matching groups", () => {
+test("filterTree matches leaves with ancestors, full groups, keys, and paths", () => {
   const tree = sampleTree();
 
   const leafMatch = filterTree(tree, "  bus ");
@@ -93,103 +94,166 @@ test("filterTree matches leaves with ancestors and full matching groups", () => 
   );
 
   assert.deepEqual(filterTree(tree, "missing"), []);
+
+  const keyedTree = [
+    {
+      id: "g1",
+      name: "Test",
+      children: [{ id: "k1", name: "IMU Sensor", key: "test_imu_a" }],
+    },
+  ];
+  assert.equal(filterTree(keyedTree, "imu_a", "Channels").length, 1);
+  assert.equal(filterTree(keyedTree, "Channels/Test/imu", "Channels").length, 1);
+  assert.equal(filterTree(keyedTree, "c", "Channels").length, 0);
 });
 
-test("applyTreeLayout breaks cycles and appends newly added server nodes", () => {
+test("applyTreePrefs applies sibling ordering and safely breaks cycles on local overrides", () => {
   const base = sampleTree();
-  const cyclic = normalizeTreeLayout({
+  const cyclic = normalizeTreePrefs({
+    collapsed: ["g1"],
     parents: { g1: "g2", g2: "g1", ghost: "g1" },
     order: { [ROOT_ID]: ["d"] },
   });
 
-  const laidOut = applyTreeLayout(base, cyclic);
-  const idx = indexTree(laidOut);
-  assert.equal(idx.nodes.size, 6);
-  // "d" comes first per order override; remaining root items append in base order.
+  const laidOut = applyTreePrefs(base, cyclic, true);
+  assert.equal(indexTree(laidOut).nodes.size, 6);
   assert.equal(laidOut[0].id, "d");
-});
 
-test("canDropNodes rejects self, descendant, and no-op drops", () => {
-  const tree = sampleTree();
-  const idx = indexTree(tree);
-
-  // Cannot drop folder onto itself or inside its own child.
-  assert.equal(
-    canDropNodes(idx, ["g1"], { kind: "node", id: "g1", position: "inside" }),
-    false,
-  );
-  assert.equal(
-    canDropNodes(idx, ["g1"], { kind: "node", id: "a", position: "before" }),
-    false,
-  );
-
-  // No-op: dropping "a" before its own next sibling "b" changes nothing.
-  assert.equal(
-    canDropNodes(idx, ["a"], { kind: "node", id: "b", position: "before" }),
-    false,
-  );
-  // No-op: dropping last root item "d" onto root changes nothing.
-  assert.equal(canDropNodes(idx, ["d"], { kind: "root" }), false);
-  // Valid: dropping "b" before "a" reorders siblings.
-  assert.equal(
-    canDropNodes(idx, ["b"], { kind: "node", id: "a", position: "before" }),
-    true,
+  const orderOnly = applyTreePrefs(base, { collapsed: [], order: { [ROOT_ID]: ["d", "g2"] } });
+  assert.deepEqual(
+    orderOnly.map((n) => n.id),
+    ["d", "g2", "g1"],
   );
 });
 
-test("moveTreeNodes moves nodes, drops redundant descendants, and prunes dead entries", () => {
+test("resolveDrop rejects self, descendant, and no-op drops", () => {
+  const idx = indexTree(sampleTree());
+
+  assert.equal(
+    resolveDrop(idx, EMPTY_TREE_PREFS, ["g1"], { kind: "node", id: "g1", position: "inside" }),
+    null,
+  );
+  assert.equal(
+    resolveDrop(idx, EMPTY_TREE_PREFS, ["g1"], { kind: "node", id: "a", position: "before" }),
+    null,
+  );
+  assert.equal(
+    resolveDrop(idx, EMPTY_TREE_PREFS, ["a"], { kind: "node", id: "b", position: "before" }),
+    null,
+  );
+  assert.equal(
+    resolveDrop(idx, EMPTY_TREE_PREFS, ["d"], { kind: "root" }),
+    null,
+  );
+
+  const valid = resolveDrop(idx, EMPTY_TREE_PREFS, ["b"], {
+    kind: "node",
+    id: "a",
+    position: "before",
+  });
+  assert.ok(valid);
+  assert.deepEqual(valid.reparentedIds, []);
+  assert.deepEqual(valid.nextOrder.g1, ["b", "a"]);
+});
+
+test("resolveDrop computes reparented IDs, drops redundant descendants, and prunes stale keys", () => {
   const base = sampleTree();
   const baseIdx = indexTree(base);
 
-  const staleLayout = {
+  const stalePrefs = {
+    collapsed: [],
     parents: { deletedNode: "g1" },
     order: { deletedGroup: ["deletedNode"], g2: ["c", "deletedNode"] },
   };
 
-  // Dragging c out of g2 into root leaves g2 empty and prunes stale keys.
-  const next = moveTreeNodes(baseIdx, baseIdx, staleLayout, ["c"], {
-    kind: "root",
+  const dropToRoot = resolveDrop(baseIdx, stalePrefs, ["c"], { kind: "root" }, {
+    baseIndex: baseIdx,
+    localReparent: true,
   });
-  assert.ok(next);
-  assert.equal(next.parents.c, ROOT_ID);
-  assert.equal("deletedNode" in next.parents, false);
-  assert.equal("deletedGroup" in next.order, false);
-  assert.equal("g2" in next.order, false);
+  assert.ok(dropToRoot);
+  assert.deepEqual(dropToRoot.reparentedIds, ["c"]);
+  assert.equal(dropToRoot.nextParents?.c, ROOT_ID);
+  assert.equal("deletedNode" in (dropToRoot.nextParents ?? {}), false);
+  assert.equal("deletedGroup" in dropToRoot.nextOrder, false);
+  assert.equal("g2" in dropToRoot.nextOrder, false);
 
-  const after = applyTreeLayout(base, next, baseIdx);
+  const nextPrefs = {
+    collapsed: [],
+    order: dropToRoot.nextOrder,
+    parents: dropToRoot.nextParents,
+  };
+  const after = applyTreePrefs(base, nextPrefs, true);
   assert.deepEqual(
     after.map((n) => n.id),
     ["g1", "g2", "d", "c"],
   );
 
-  // Dragging both g1 and its child "a" moves only g1 (keeping "a" inside g1).
   const afterIdx = indexTree(after);
-  const movedGroup = moveTreeNodes(
-    baseIdx,
+  const movedGroup = resolveDrop(
     afterIdx,
-    next,
+    nextPrefs,
     ["g1", "a"],
     { kind: "node", id: "g2", position: "inside" },
+    { baseIndex: baseIdx, localReparent: true },
   );
   assert.ok(movedGroup);
-  assert.equal(movedGroup.parents.g1, "g2");
-  assert.equal("a" in movedGroup.parents, false);
-  assert.deepEqual(movedGroup.order.g2, ["g1"]);
+  assert.deepEqual(movedGroup.movingIds, ["g1"]);
+  assert.equal(movedGroup.nextParents?.g1, "g2");
+  assert.equal("a" in (movedGroup.nextParents ?? {}), false);
+  assert.deepEqual(movedGroup.nextOrder.g2, ["g1"]);
 });
 
-test("normalizeTreeLayout ignores malformed values", () => {
-  assert.deepEqual(normalizeTreeLayout(null), EMPTY_TREE_LAYOUT);
-  assert.deepEqual(normalizeTreeLayout([]), EMPTY_TREE_LAYOUT);
+test("normalizeTreePrefs ignores malformed values", () => {
+  assert.deepEqual(normalizeTreePrefs(null), EMPTY_TREE_PREFS);
+  assert.deepEqual(normalizeTreePrefs([]), EMPTY_TREE_PREFS);
   assert.deepEqual(
-    normalizeTreeLayout({ parents: { a: 123, b: "g1" }, order: { g1: ["a", 42] } }),
-    { parents: { b: "g1" }, order: { g1: ["a"] } },
+    normalizeTreePrefs({
+      collapsed: ["g1", 42, "g1"],
+      parents: { a: 123, b: "g1" },
+      order: { g1: ["a", 42] },
+    }),
+    { collapsed: ["g1"], parents: { b: "g1" }, order: { g1: ["a"] } },
   );
 });
 
-test("findTreeItem finds nested leaves and ignores groups", () => {
-  const tree = sampleTree();
-  assert.equal(findTreeItem(tree, "b")?.name, "CH4 Tank");
-  assert.equal(findTreeItem(tree, "d")?.name, "Overview");
-  assert.equal(findTreeItem(tree, "g1"), null);
-  assert.equal(findTreeItem(tree, "missing"), null);
+test("planArchiveNodes handles recursive archiving and non-recursive promotion", () => {
+  const rows = [
+    { id: "r", parent_id: null, name: "Workspaces", type: "ROOT" },
+    { id: "a", parent_id: "r", name: "Folder A", type: "GROUP" },
+    { id: "b", parent_id: "a", name: "Leaf B", type: "SCHEMATIC" },
+    { id: "c", parent_id: "a", name: "Folder C", type: "GROUP" },
+    { id: "d", parent_id: "c", name: "Leaf D", type: "GRID" },
+  ];
+
+  assert.deepEqual(planArchiveNodes(rows, ["a"], false), {
+    reparent: [
+      { id: "b", parent_id: "r" },
+      { id: "c", parent_id: "r" },
+    ],
+    archive: ["a"],
+  });
+
+  assert.deepEqual(planArchiveNodes(rows, ["c"], false), {
+    reparent: [{ id: "d", parent_id: "a" }],
+    archive: ["c"],
+  });
+
+  const rec = planArchiveNodes(rows, ["a"], true);
+  assert.deepEqual(rec.reparent, []);
+  assert.equal(rec.archive[0], "d");
+  assert.equal(rec.archive.at(-1), "a");
+  assert.deepEqual(new Set(rec.archive), new Set(["a", "b", "c", "d"]));
+
+  assert.deepEqual(planArchiveNodes(rows, ["a", "c"], false), {
+    reparent: [
+      { id: "b", parent_id: "r" },
+      { id: "d", parent_id: "r" },
+    ],
+    archive: ["c", "a"],
+  });
+
+  assert.deepEqual(planArchiveNodes(rows, ["r"], true), {
+    reparent: [],
+    archive: [],
+  });
 });
