@@ -10,17 +10,25 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { parseDashboardRoute, type SidebarTab } from "@/lib/nodes";
-import { SIDEBAR_OPEN_KEY } from "@/lib/preferences";
 import { useLocalStorage } from "@/lib/client-prefs";
-
-type ManualTab = { path: string; tab: SidebarTab };
+import {
+  adjustRefCounts,
+  resolveActiveTab,
+  type ChannelNode,
+  type SidebarTab,
+  type WorkspaceNode,
+} from "@/lib/nodes";
+import { SIDEBAR_OPEN_KEY } from "@/lib/preferences";
 
 type DashboardContextValue = {
+  workspacesPromise: Promise<WorkspaceNode[] | null>;
+  channelsPromise: Promise<ChannelNode[] | null>;
   sidebarOpen: boolean;
-  manualTab: ManualTab | null;
+  manualTab: { path: string; tab: SidebarTab } | null;
   lastTab: SidebarTab;
   selectTab: (tab: SidebarTab, pathname: string, currentTab: SidebarTab) => void;
+  editingWorkspaceId: string | null;
+  toggleWorkspaceEdit: (workspaceId: string) => void;
   pendingNodeIds: ReadonlySet<string>;
   addPendingNodes: (ids: readonly string[]) => void;
   removePendingNodes: (ids: readonly string[]) => void;
@@ -28,95 +36,81 @@ type DashboardContextValue = {
 
 const DashboardContext = createContext<DashboardContextValue | null>(null);
 
-function syncSidebarClosedAttr(open: boolean) {
-  if (open) {
-    delete document.documentElement.dataset.sidebarClosed;
-  } else {
-    document.documentElement.dataset.sidebarClosed = "true";
-  }
+function syncSidebarAttr(open: boolean) {
+  if (open) delete document.documentElement.dataset.sidebarClosed;
+  else document.documentElement.dataset.sidebarClosed = "true";
 }
 
-export function DashboardProvider({ children }: { children: ReactNode }) {
-  const [manualTab, setManualTab] = useState<ManualTab | null>(null);
+export function DashboardProvider({
+  workspacesPromise,
+  channelsPromise,
+  children,
+}: {
+  workspacesPromise: Promise<WorkspaceNode[] | null>;
+  channelsPromise: Promise<ChannelNode[] | null>;
+  children: ReactNode;
+}) {
+  const [manualTab, setManualTab] = useState<{ path: string; tab: SidebarTab } | null>(null);
   const [lastTab, setLastTab] = useState<SidebarTab>("explorer");
-  const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(
-    () => new Map(),
-  );
-  const [sidebarOpen, saveOpen] = useLocalStorage<boolean>(
-    SIDEBAR_OPEN_KEY,
-    true,
-  );
+  const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
+  const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [sidebarOpen, saveOpen] = useLocalStorage<boolean>(SIDEBAR_OPEN_KEY, true);
 
-  const pendingNodeIds = useMemo(
-    () => new Set(pendingCounts.keys()),
-    [pendingCounts],
-  );
+  const pendingNodeIds = useMemo(() => new Set(pendingCounts.keys()), [pendingCounts]);
 
   const addPendingNodes = useCallback((ids: readonly string[]) => {
-    if (ids.length === 0) return;
-    setPendingCounts((prev) => {
-      const next = new Map(prev);
-      for (const id of ids) next.set(id, (next.get(id) ?? 0) + 1);
-      return next;
-    });
+    if (ids.length > 0) setPendingCounts((prev) => adjustRefCounts(prev, ids, 1));
   }, []);
-
   const removePendingNodes = useCallback((ids: readonly string[]) => {
-    if (ids.length === 0) return;
-    setPendingCounts((prev) => {
-      let changed = false;
-      const next = new Map(prev);
-      for (const id of ids) {
-        const count = next.get(id);
-        if (count === undefined) continue;
-        changed = true;
-        if (count <= 1) next.delete(id);
-        else next.set(id, count - 1);
-      }
-      return changed ? next : prev;
-    });
+    if (ids.length > 0) setPendingCounts((prev) => adjustRefCounts(prev, ids, -1));
   }, []);
 
   useEffect(() => {
-    syncSidebarClosedAttr(sidebarOpen);
+    syncSidebarAttr(sidebarOpen);
   }, [sidebarOpen]);
-
-  const setSidebarOpen = useCallback(
-    (open: boolean) => {
-      syncSidebarClosedAttr(open);
-      saveOpen(open);
-    },
-    [saveOpen],
-  );
 
   const selectTab = useCallback(
     (tab: SidebarTab, pathname: string, currentTab: SidebarTab) => {
       if (sidebarOpen && currentTab === tab) {
-        setSidebarOpen(false);
+        syncSidebarAttr(false);
+        saveOpen(false);
         return;
       }
       setManualTab({ path: pathname, tab });
       setLastTab(tab);
-      setSidebarOpen(true);
+      syncSidebarAttr(true);
+      saveOpen(true);
     },
-    [setSidebarOpen, sidebarOpen],
+    [saveOpen, sidebarOpen],
   );
+
+  const toggleWorkspaceEdit = useCallback((workspaceId: string) => {
+    setEditingWorkspaceId((prev) => (prev === workspaceId ? null : workspaceId));
+  }, []);
 
   const value = useMemo(
     () => ({
+      workspacesPromise,
+      channelsPromise,
       sidebarOpen,
       manualTab,
       lastTab,
       selectTab,
+      editingWorkspaceId,
+      toggleWorkspaceEdit,
       pendingNodeIds,
       addPendingNodes,
       removePendingNodes,
     }),
     [
+      workspacesPromise,
+      channelsPromise,
       sidebarOpen,
       manualTab,
       lastTab,
       selectTab,
+      editingWorkspaceId,
+      toggleWorkspaceEdit,
       pendingNodeIds,
       addPendingNodes,
       removePendingNodes,
@@ -128,16 +122,12 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
 export function useDashboard() {
   const context = useContext(DashboardContext);
-  if (!context) {
-    throw new Error("useDashboard must be used inside <DashboardProvider>");
-  }
+  if (!context) throw new Error("useDashboard must be used inside <DashboardProvider>");
   return context;
 }
 
-/** Derives the active sidebar tab directly from the route or explicit user selection. */
 export function useActiveTab(): SidebarTab {
   const pathname = usePathname();
   const { manualTab, lastTab } = useDashboard();
-  if (manualTab && manualTab.path === pathname) return manualTab.tab;
-  return parseDashboardRoute(pathname)?.tab ?? lastTab;
+  return resolveActiveTab(pathname, manualTab, lastTab);
 }

@@ -1,22 +1,18 @@
 "use client";
 
-import { ErrorFilled } from "@carbon/icons-react";
+import { ErrorFilled, Renew } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  useCallback,
-  useMemo,
-  useOptimistic,
-  useState,
-  useTransition,
-} from "react";
+import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { extractDraggedChannels, writeDraggedChannels } from "@/lib/channel-dnd";
+import { useTreePrefs } from "@/lib/client-prefs";
 import { cn } from "@/lib/cn";
 import { archiveNodes, moveNodes } from "@/lib/node-actions";
 import {
   DASHBOARD_HOME,
   TAB_ROUTES,
   matchRouteId,
-  type AnyCreatableNodeType,
+  toEditableNode,
   type ChannelNode,
   type EditableNode,
   type FlatNodeRow,
@@ -26,6 +22,7 @@ import {
 import {
   ROOT_ID,
   applyTreePrefs,
+  expandCollapsed,
   indexTree,
   planArchiveNodes,
   pruneFolder,
@@ -46,14 +43,10 @@ import {
 import { useDashboard } from "./dashboard-provider";
 import { NodeDialog } from "./node-dialog";
 import { SidebarTree } from "./sidebar-tree";
-import { useTreePrefs } from "@/lib/client-prefs";
 
 export function SidebarLoading() {
   return (
-    <div
-      role="status"
-      className="flex flex-1 items-center justify-center text-neutral-400"
-    >
+    <div role="status" className="flex flex-1 items-center justify-center text-neutral-400">
       <CircularDots size={16} />
     </div>
   );
@@ -65,23 +58,20 @@ function NodeTreeError({ label }: { label: string }) {
   if (pending) return <SidebarLoading />;
 
   return (
-    <div
-      role="alert"
-      className="flex h-full flex-col items-center justify-center gap-2 p-2 text-[13px] text-neutral-400"
-    >
-      <div className="flex items-center justify-center gap-2 text-center text-danger">
-        <ErrorFilled size={16} className="shrink-0" />
-        Couldn’t load {label}.
+    <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
+      <div className="flex size-8 items-center justify-center rounded-[2px] bg-danger text-white">
+        <ErrorFilled size={16} aria-hidden="true" />
       </div>
-
+      <p className="text-[13px] font-medium text-neutral-200">Couldn’t load {label}</p>
       <button
         type="button"
         className={cn(
-          "flex h-7 cursor-pointer items-center rounded-[2px] px-2.5 text-neutral-200 hover:bg-surface-hover",
+          "group inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[2px] bg-surface-hover pr-2.5 pl-2 text-[13px] text-neutral-200 hover:bg-surface-active hover:text-neutral-100 active:bg-surface-control",
           FOCUS_RING,
         )}
         onClick={() => startTransition(() => router.refresh())}
       >
+        <Renew size={16} aria-hidden="true" className="shrink-0 text-neutral-400 group-hover:text-neutral-200" />
         Retry
       </button>
     </div>
@@ -103,8 +93,7 @@ const TREE_CONFIG = {
     nodeTypes: WORKSPACE_TYPE_OPTIONS,
     supportsKey: false,
     linkLeaves: true,
-    buildTree: (rows: readonly FlatNodeRow[]) =>
-      buildWorkspaceTree(rows as readonly WorkspaceNode[]),
+    buildTree: (rows: readonly FlatNodeRow[]) => buildWorkspaceTree(rows as readonly WorkspaceNode[]),
   },
   Channels: {
     scope: "channels",
@@ -115,8 +104,7 @@ const TREE_CONFIG = {
     nodeTypes: CHANNEL_TYPE_OPTIONS,
     supportsKey: true,
     linkLeaves: false,
-    buildTree: (rows: readonly FlatNodeRow[]) =>
-      buildChannelTree(rows as readonly ChannelNode[]),
+    buildTree: (rows: readonly FlatNodeRow[]) => buildChannelTree(rows as readonly ChannelNode[]),
   },
 } as const;
 
@@ -138,124 +126,66 @@ export function NodeExplorer({
   const [optimisticNodes, applyOptimisticMove] = useOptimistic(
     nodes ?? [],
     (current, move: { ids: ReadonlySet<string>; parentId: string }) =>
-      current.map((row) =>
-        move.ids.has(row.id) ? { ...row, parent_id: move.parentId } : row,
-      ),
+      current.map((row) => (move.ids.has(row.id) ? { ...row, parent_id: move.parentId } : row)),
   );
+  const [prefs, updatePrefs] = useTreePrefs(config.scope, initialPrefs);
+  const [modal, setModal] = useState<{ open: boolean; session: number; state: ModalState | null }>({
+    open: false,
+    session: 0,
+    state: null,
+  });
 
-  const {
-    prefs,
-    collapsedIds,
-    updatePrefs,
-    setCollapsed,
-    expandGroup,
-    toggleGroup,
-  } = useTreePrefs(config.scope, initialPrefs);
-
-  const [modal, setModal] = useState<{
-    open: boolean;
-    session: number;
-    state: ModalState | null;
-  }>({ open: false, session: 0, state: null });
-
-  const openModal = useCallback((state: ModalState) => {
+  const openModal = (state: ModalState) =>
     setModal((prev) => ({ open: true, session: prev.session + 1, state }));
-  }, []);
-
-  const setModalOpen = useCallback((open: boolean) => {
-    setModal((prev) => ({ ...prev, open }));
-  }, []);
+  const setModalOpen = (open: boolean) => setModal((prev) => ({ ...prev, open }));
 
   const built = useMemo(
     () => (nodes ? config.buildTree(optimisticNodes) : null),
     [nodes, config, optimisticNodes],
   );
-
-  const orderedTree = useMemo(
-    () => (built ? applyTreePrefs(built.tree, prefs) : []),
-    [built, prefs],
-  );
-
+  const orderedTree = useMemo(() => (built ? applyTreePrefs(built.tree, prefs) : []), [built, prefs]);
   const parentTree = useMemo(() => {
     if (!built?.rootId) return null;
-    const full = {
-      id: built.rootId,
-      name: built.rootLabel,
-      children: toFolderTree(orderedTree),
-    };
-    if (modal.state?.kind === "edit" && modal.state.node.type === "GROUP") {
-      return pruneFolder(full, modal.state.node.id);
-    }
-    return full;
+    const full = { id: built.rootId, name: built.rootLabel, children: toFolderTree(orderedTree) };
+    return modal.state?.kind === "edit" && modal.state.node.type === "GROUP"
+      ? pruneFolder(full, modal.state.node.id)
+      : full;
   }, [built, orderedTree, modal.state]);
-
-  const rootId = built?.rootId ?? null;
-
-  const handleCommitDrop = useCallback(
-    (drop: ResolvedDrop) => {
-      updatePrefs((prev) => ({ ...prev, order: drop.nextOrder }));
-
-      if (drop.reparentedIds.length === 0 || !rootId) return;
-      const targetParentId =
-        drop.destParentId === ROOT_ID ? rootId : drop.destParentId;
-
-      startMoveTransition(async () => {
-        applyOptimisticMove({
-          ids: new Set(drop.reparentedIds),
-          parentId: targetParentId,
-        });
-        await moveNodes({
-          ids: drop.reparentedIds,
-          parent_id: targetParentId,
-        });
-      });
-    },
-    [applyOptimisticMove, rootId, updatePrefs],
-  );
-
-  const handleConfirmArchive = useCallback(
-    async (selectedNodes: readonly TreeNode[], recursive: boolean) => {
-      const ids = selectedNodes.map((n) => n.id);
-      const planned = nodes
-        ? planArchiveNodes(nodes, ids, recursive).archive
-        : ids;
-      const pendingIds = planned.length > 0 ? planned : ids;
-
-      addPendingNodes(pendingIds);
-      try {
-        const result = await archiveNodes({ ids, recursive, tree: treeKind });
-        if (!result.ok) return result.error;
-
-        const activeId = matchRouteId(pathname, config.basePath);
-        if (activeId && result.archivedIds.includes(activeId)) {
-          router.replace(DASHBOARD_HOME);
-        }
-        return null;
-      } catch {
-        return "Couldn’t reach the Praxis API.";
-      } finally {
-        removePendingNodes(pendingIds);
-      }
-    },
-    [
-      addPendingNodes,
-      config.basePath,
-      nodes,
-      pathname,
-      removePendingNodes,
-      router,
-      treeKind,
-    ],
-  );
 
   if (!built) return <NodeTreeError label={config.errorLabel} />;
 
+  const handleCommitDrop = (drop: ResolvedDrop) => {
+    updatePrefs((prev) => ({ ...prev, order: drop.nextOrder }));
+    if (drop.reparentedIds.length === 0 || !built.rootId) return;
+    const targetParentId = drop.destParentId === ROOT_ID ? built.rootId : drop.destParentId;
+    startMoveTransition(async () => {
+      applyOptimisticMove({ ids: new Set(drop.reparentedIds), parentId: targetParentId });
+      await moveNodes({ ids: drop.reparentedIds, parent_id: targetParentId });
+    });
+  };
+
+  const handleConfirmArchive = async (selectedNodes: readonly TreeNode[], recursive: boolean) => {
+    const ids = selectedNodes.map((n) => n.id);
+    const planned = nodes ? planArchiveNodes(nodes, ids, recursive).archive : ids;
+    const pendingIds = planned.length > 0 ? planned : ids;
+
+    addPendingNodes(pendingIds);
+    try {
+      const result = await archiveNodes({ ids, recursive, tree: treeKind });
+      if (!result.ok) return result.error;
+      const activeId = matchRouteId(pathname, config.basePath);
+      if (activeId && result.archivedIds.includes(activeId)) router.replace(DASHBOARD_HOME);
+      return null;
+    } catch {
+      return "Couldn’t reach the Praxis API.";
+    } finally {
+      removePendingNodes(pendingIds);
+    }
+  };
+
   const nodeDialogState =
-    modal.state?.kind === "create" || modal.state?.kind === "edit"
-      ? modal.state
-      : null;
-  const archiveNodesList =
-    modal.state?.kind === "archive" ? modal.state.nodes : [];
+    modal.state?.kind === "create" || modal.state?.kind === "edit" ? modal.state : null;
+  const archiveList = modal.state?.kind === "archive" ? modal.state.nodes : [];
 
   return (
     <>
@@ -264,28 +194,19 @@ export function NodeExplorer({
         basePath={config.basePath}
         orderedTree={orderedTree}
         prefs={prefs}
-        collapsedIds={collapsedIds}
+        onUpdatePrefs={updatePrefs}
         linkLeaves={config.linkLeaves}
         pendingIds={pendingNodeIds}
-        onToggleGroup={toggleGroup}
-        onExpandGroup={expandGroup}
-        onSetCollapsed={setCollapsed}
         onCommitDrop={handleCommitDrop}
+        onPopulateDragData={
+          treeKind === "Channels"
+            ? (ids, e) => writeDraggedChannels(e.dataTransfer, extractDraggedChannels(optimisticNodes, ids))
+            : undefined
+        }
         onCreate={(parentId) => openModal({ kind: "create", parentId })}
         onEdit={(treeNode) => {
-          const row = optimisticNodes.find((n) => n.id === treeNode.id);
-          if (!row || row.type === "ROOT") return;
-          openModal({
-            kind: "edit",
-            node: {
-              id: row.id,
-              name: row.name,
-              type: row.type as AnyCreatableNodeType,
-              parent_id: row.parent_id,
-              key: row.key,
-              description: row.description,
-            },
-          });
+          const editable = toEditableNode(optimisticNodes, treeNode.id);
+          if (editable) openModal({ kind: "edit", node: editable });
         }}
         onArchive={(selectedNodes) => {
           const targets = selectedNodes.filter((n) => !pendingNodeIds.has(n.id));
@@ -301,28 +222,20 @@ export function NodeExplorer({
         nodeTypes={config.nodeTypes}
         supportsKey={config.supportsKey}
         createTitle={config.createTitle}
-        initialParentId={
-          nodeDialogState?.kind === "create"
-            ? nodeDialogState.parentId
-            : undefined
-        }
-        editingNode={
-          nodeDialogState?.kind === "edit" ? nodeDialogState.node : undefined
-        }
+        initialParentId={nodeDialogState?.kind === "create" ? nodeDialogState.parentId : undefined}
+        editingNode={nodeDialogState?.kind === "edit" ? nodeDialogState.node : undefined}
         onSaved={(parentId) => {
-          if (parentId !== built.rootId) expandGroup(parentId);
+          if (parentId !== built.rootId) updatePrefs((prev) => expandCollapsed(prev, parentId));
         }}
       />
 
       <ArchiveDialog
         open={modal.open && modal.state?.kind === "archive"}
         session={modal.session}
-        nodes={archiveNodesList}
+        nodes={archiveList}
         itemLabel={config.itemLabel}
         onOpenChange={setModalOpen}
-        onConfirm={(recursive) =>
-          handleConfirmArchive(archiveNodesList, recursive)
-        }
+        onConfirm={(recursive) => handleConfirmArchive(archiveList, recursive)}
       />
     </>
   );
@@ -338,48 +251,22 @@ export function StaticTree({
   initialPrefs: TreePrefs;
 }) {
   const tree = tab === "devices" ? DEVICES_TREE : EMPTY_TREE;
-  const rootLabel = tab === "devices" ? "Devices" : "Runs";
-  const basePath = TAB_ROUTES[tab];
-
-  const {
-    prefs,
-    collapsedIds,
-    updatePrefs,
-    setCollapsed,
-    expandGroup,
-    toggleGroup,
-  } = useTreePrefs(tab, initialPrefs);
-
+  const [prefs, updatePrefs] = useTreePrefs(tab, initialPrefs);
   const baseIndex = useMemo(() => indexTree(tree), [tree]);
-  const orderedTree = useMemo(
-    () => applyTreePrefs(tree, prefs, true),
-    [tree, prefs],
-  );
-
-  const handleCommitDrop = useCallback(
-    (drop: ResolvedDrop) => {
-      updatePrefs((prev) => ({
-        ...prev,
-        order: drop.nextOrder,
-        ...(drop.nextParents ? { parents: drop.nextParents } : { parents: undefined }),
-      }));
-    },
-    [updatePrefs],
-  );
+  const orderedTree = useMemo(() => applyTreePrefs(tree, prefs, true), [tree, prefs]);
 
   return (
     <SidebarTree
-      rootLabel={rootLabel}
-      basePath={basePath}
+      rootLabel={tab === "devices" ? "Devices" : "Runs"}
+      basePath={TAB_ROUTES[tab]}
       orderedTree={orderedTree}
       baseIndex={baseIndex}
       prefs={prefs}
-      collapsedIds={collapsedIds}
+      onUpdatePrefs={updatePrefs}
       localReparent
-      onToggleGroup={toggleGroup}
-      onExpandGroup={expandGroup}
-      onSetCollapsed={setCollapsed}
-      onCommitDrop={handleCommitDrop}
+      onCommitDrop={(drop) =>
+        updatePrefs((prev) => ({ ...prev, order: drop.nextOrder, parents: drop.nextParents }))
+      }
     />
   );
 }

@@ -1,33 +1,22 @@
 "use client";
 
 import { Select } from "@base-ui/react/select";
-import { Checkmark, ChevronDown, Search } from "@carbon/icons-react";
-import {
-  useMemo,
-  useState,
-  useTransition,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { Checkmark, ChevronDown, ChevronRight, Folder, Search } from "@carbon/icons-react";
+import { useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { DialogError, DialogFooter, ModalDialog } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { TreeBranch, treeRowPadding } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { createNode, updateNode } from "@/lib/node-actions";
 import {
-  isValidChannelKey,
+  deriveNodeFormState,
   sanitizeChannelKey,
   type AnyCreatableNodeType,
   type EditableNode,
 } from "@/lib/nodes";
-import { filterTree, hasFolder, indexTree, type FolderNode } from "@/lib/tree";
-import {
-  FOCUS_RING,
-  POPUP_CLASS,
-  POPUP_ICON_CLASS,
-  POPUP_ITEM_CLASS,
-} from "@/lib/ui";
+import { filterFolderTree, hasFolder, type FolderNode } from "@/lib/tree";
+import { FOCUS_RING, POPUP_CLASS, POPUP_ICON_CLASS, POPUP_ITEM_CLASS } from "@/lib/ui";
 import type { NodeTypeOption } from "./config";
-import { FolderPicker } from "./folder-picker";
 
 const SECTION_CLASS =
   "flex h-7 shrink-0 items-center bg-surface-section px-2 text-xs leading-none text-neutral-400 uppercase";
@@ -52,12 +41,7 @@ function FieldRow({
   children: ReactNode;
 }) {
   return (
-    <Tag
-      className={cn(
-        "grid grid-cols-[max(6rem,26%)_minmax(0,1fr)] items-start gap-2 pl-2",
-        className,
-      )}
-    >
+    <Tag className={cn("grid grid-cols-[max(6rem,26%)_minmax(0,1fr)] items-start gap-2 pl-2", className)}>
       <span className="flex h-7 items-center justify-between text-neutral-300">
         {label}
         {required && (
@@ -71,104 +55,149 @@ function FieldRow({
   );
 }
 
+type NodeFormProps = {
+  nodeTypes: readonly NodeTypeOption[];
+  supportsKey?: boolean;
+  parentTree: FolderNode | null;
+  initialParentId?: string;
+  editingNode?: EditableNode;
+  onSaved?: (parentId: string) => void;
+};
+
 function NodeForm({
   nodeTypes,
   supportsKey,
   parentTree,
   initialParentId,
-  initialNode,
+  editingNode,
   onSaved,
   onClose,
-}: {
-  nodeTypes: readonly NodeTypeOption[];
-  supportsKey?: boolean;
-  parentTree: FolderNode | null;
-  initialParentId?: string;
-  initialNode?: EditableNode;
-  onSaved?: (parentId: string) => void;
-  onClose: () => void;
-}) {
-  const isEdit = Boolean(initialNode);
+}: NodeFormProps & { onClose: () => void }) {
+  const isEdit = Boolean(editingNode);
   const rootId = parentTree?.id ?? "";
-  const [type, setType] = useState<AnyCreatableNodeType>(
-    initialNode?.type ?? nodeTypes[0].value,
-  );
-  const [parentId, setParentId] = useState(
-    initialNode?.parent_id ?? initialParentId ?? rootId,
-  );
+  const [type, setType] = useState<AnyCreatableNodeType>(editingNode?.type ?? nodeTypes[0].value);
+  const [parentId, setParentId] = useState(editingNode?.parent_id ?? initialParentId ?? rootId);
   const [parentQuery, setParentQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [keyValue, setKeyValue] = useState(initialNode?.key ?? "");
-  const [customName, setCustomName] = useState<string | null>(
-    initialNode ? initialNode.name : null,
+  const [customKey, setCustomKey] = useState<string | null>(
+    editingNode ? (editingNode.key ?? "") : null,
   );
+  const [customName, setCustomName] = useState<string | null>(editingNode?.name ?? null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const resolvedParentId = hasFolder(parentTree, parentId) ? parentId : rootId;
-  const activeType =
-    nodeTypes.find((item) => item.value === type) ?? nodeTypes[0];
+  const activeType = nodeTypes.find((item) => item.value === type) ?? nodeTypes[0];
   const ActiveIcon = activeType.icon;
-  const showKey = Boolean(supportsKey && type !== "GROUP");
-  const name = showKey
-    ? (customName ?? keyValue)
-    : (customName ?? `Untitled ${activeType.label}`);
-  const trimmedName = name.trim();
-  const canSubmit =
-    Boolean(trimmedName) &&
-    Boolean(resolvedParentId) &&
-    (isEdit || !showKey || isValidChannelKey(keyValue)) &&
-    !pending;
+  const form = deriveNodeFormState({
+    type,
+    typeLabel: activeType.label,
+    supportsKey,
+    isEdit,
+    customKey,
+    customName,
+    parentId: resolvedParentId,
+    pending,
+  });
 
   const isSearching = parentQuery.trim().length > 0;
-  const visibleParent = useMemo(() => {
-    if (!parentTree) return null;
-    if (!isSearching) return parentTree;
-    const children = filterTree(parentTree.children, parentQuery);
-    if (children.length > 0) return { ...parentTree, children };
-    return parentTree.name
-      .toLowerCase()
-      .includes(parentQuery.trim().toLowerCase())
-      ? { ...parentTree, children: [] }
-      : null;
-  }, [parentTree, isSearching, parentQuery]);
+  const visibleParent = useMemo(
+    () => filterFolderTree(parentTree, parentQuery),
+    [parentTree, parentQuery],
+  );
 
-  const openIds = useMemo(() => {
-    if (!visibleParent) return new Set<string>();
-    const allGroups = indexTree([visibleParent]).groupIds;
-    return new Set(
-      isSearching ? allGroups : allGroups.filter((id) => !collapsed.has(id)),
-    );
-  }, [visibleParent, isSearching, collapsed]);
-
-  const toggleGroup = (id: string) => {
+  const toggleGroup = (id: string) =>
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+
+  const renderFolders = (nodes: readonly FolderNode[], depth = 0): ReactNode => {
+    const paddingLeft = treeRowPadding(depth, 4);
+    const guideLeft = paddingLeft + 8;
+
+    return nodes.map((node) => {
+      const isOpen = isSearching || !collapsed.has(node.id);
+      const hasChildren = node.children.length > 0;
+      const selected = resolvedParentId === node.id;
+      const hasSelected = !selected && hasFolder(node, resolvedParentId);
+      const highlighted = selected || hasSelected;
+
+      return (
+        <div key={node.id} className="flex flex-col gap-px">
+          <div
+            className={cn(
+              "relative flex h-6.5 items-center gap-0.5 rounded-[2px] pr-1 text-[13px]",
+              selected
+                ? "bg-surface-active text-white"
+                : hasSelected
+                  ? "text-white hover:bg-surface-hover"
+                  : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
+            )}
+            style={{ paddingLeft }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                aria-label={`${isOpen ? "Collapse" : "Expand"} ${node.name}`}
+                onClick={() => toggleGroup(node.id)}
+                className={cn(
+                  "flex h-full w-4 shrink-0 cursor-pointer items-center justify-center",
+                  FOCUS_RING,
+                  highlighted ? "text-white" : "text-neutral-500 hover:text-neutral-200",
+                )}
+              >
+                <ChevronRight size={16} className={cn("shrink-0", isOpen && "rotate-90")} />
+              </button>
+            ) : (
+              <span aria-hidden="true" className="w-4 shrink-0" />
+            )}
+
+            <button
+              type="button"
+              onClick={() => setParentId(node.id)}
+              aria-current={selected ? "true" : undefined}
+              className={cn(
+                "flex h-full min-w-0 flex-1 cursor-pointer select-none items-center gap-2 text-left",
+                FOCUS_RING,
+              )}
+            >
+              <Folder
+                size={16}
+                className={cn("shrink-0", highlighted ? "text-white" : "text-neutral-400")}
+              />
+              <span className="truncate">{node.name}</span>
+            </button>
+          </div>
+
+          {hasChildren && isOpen && (
+            <TreeBranch guideLeft={guideLeft}>{renderFolders(node.children, depth + 1)}</TreeBranch>
+          )}
+        </div>
+      );
+    });
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!canSubmit) return;
-    const description = String(
-      new FormData(e.currentTarget).get("description") ?? "",
-    );
+    if (!form.canSubmit) return;
+    const description = String(new FormData(e.currentTarget).get("description") ?? "");
     setError(null);
 
     startTransition(async () => {
-      const result = initialNode
+      const result = editingNode
         ? await updateNode({
-            id: initialNode.id,
-            name: trimmedName,
+            id: editingNode.id,
+            name: form.trimmedName,
             parent_id: resolvedParentId,
             description,
           })
         : await createNode({
-            name: trimmedName,
-            ...(showKey && { key: keyValue }),
+            name: form.trimmedName,
+            ...(form.showKey && { key: form.keyValue }),
             type,
             parent_id: resolvedParentId,
             description,
@@ -178,7 +207,6 @@ function NodeForm({
         setError(result.error);
         return;
       }
-
       onSaved?.(resolvedParentId);
       onClose();
     });
@@ -194,9 +222,7 @@ function NodeForm({
             items={nodeTypes}
             value={type}
             disabled={isEdit}
-            onValueChange={(value) => {
-              if (value) setType(value);
-            }}
+            onValueChange={(value) => value && setType(value)}
           >
             <Select.Trigger
               aria-label="Type"
@@ -215,9 +241,7 @@ function NodeForm({
             </Select.Trigger>
             <Select.Portal>
               <Select.Positioner className="z-50 outline-none" sideOffset={4}>
-                <Select.Popup
-                  className={cn(POPUP_CLASS, "min-w-[var(--anchor-width)]")}
-                >
+                <Select.Popup className={cn(POPUP_CLASS, "min-w-[var(--anchor-width)]")}>
                   <Select.List className="flex flex-col gap-px">
                     {nodeTypes.map(({ value, label, icon: Icon }) => (
                       <Select.Item
@@ -227,9 +251,7 @@ function NodeForm({
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           <Icon size={16} className={POPUP_ICON_CLASS} />
-                          <Select.ItemText className="truncate">
-                            {label}
-                          </Select.ItemText>
+                          <Select.ItemText className="truncate">{label}</Select.ItemText>
                         </span>
                         <Select.ItemIndicator className="shrink-0 text-accent">
                           <Checkmark size={16} />
@@ -243,7 +265,7 @@ function NodeForm({
           </Select.Root>
         </FieldRow>
 
-        {showKey && (!isEdit || Boolean(keyValue)) && (
+        {form.showKey && (!isEdit || Boolean(form.keyValue)) && (
           <FieldRow as="label" label="Key" required={!isEdit}>
             <input
               type="text"
@@ -254,12 +276,17 @@ function NodeForm({
               spellCheck={false}
               pattern="[A-Za-z0-9_]+"
               title="Letters, numbers, and underscores only"
-              placeholder="signal_key"
-              value={keyValue}
-              onChange={(e) => setKeyValue(sanitizeChannelKey(e.target.value))}
+              value={form.keyValue}
+              onChange={(e) => {
+                const next = sanitizeChannelKey(e.target.value);
+                if (customKey !== null || next !== form.defaultKey) setCustomKey(next);
+              }}
+              onFocus={(e) => {
+                if (!isEdit && customKey === null && e.currentTarget.value) e.currentTarget.select();
+              }}
               className={cn(
                 FIELD_CLASS,
-                "h-7 font-mono placeholder:text-neutral-500 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-field",
+                "h-7 font-mono disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-field",
               )}
             />
           </FieldRow>
@@ -269,18 +296,13 @@ function NodeForm({
           <input
             type="text"
             required
-            autoFocus={isEdit || !showKey}
-            placeholder={
-              !isEdit && showKey ? keyValue || "Inherited from key" : undefined
-            }
-            value={name}
+            autoFocus={isEdit || !form.showKey}
+            value={form.name}
             onChange={(e) => setCustomName(e.target.value)}
             onFocus={(e) => {
-              if (!isEdit && customName === null && e.currentTarget.value) {
-                e.currentTarget.select();
-              }
+              if (!isEdit && customName === null && e.currentTarget.value) e.currentTarget.select();
             }}
-            className={cn(FIELD_CLASS, "h-7 placeholder:text-neutral-500")}
+            className={cn(FIELD_CLASS, "h-7")}
           />
         </FieldRow>
 
@@ -288,18 +310,14 @@ function NodeForm({
           <textarea
             name="description"
             rows={2}
-            defaultValue={initialNode?.description ?? ""}
+            defaultValue={editingNode?.description ?? ""}
             className={cn(FIELD_CLASS, "resize-none py-1")}
           />
         </FieldRow>
 
         <h3 className={cn(SECTION_CLASS, "mt-2")}>Location</h3>
 
-        <FieldRow
-          label="Save in"
-          required
-          className="min-h-28 flex-1 [contain:size]"
-        >
+        <FieldRow label="Save in" required className="min-h-28 flex-1 [contain:size]">
           <div className="flex min-h-0 flex-col gap-2 self-stretch">
             <label
               className={cn(
@@ -325,13 +343,7 @@ function NodeForm({
 
             <ScrollArea className={FIELD_SURFACE} contentClassName="p-1">
               {visibleParent ? (
-                <FolderPicker
-                  root={visibleParent}
-                  openIds={openIds}
-                  selectedId={resolvedParentId}
-                  onToggle={toggleGroup}
-                  onSelect={setParentId}
-                />
+                renderFolders([visibleParent])
               ) : (
                 <div role="status" className="p-1 text-neutral-400">
                   No matches
@@ -346,7 +358,7 @@ function NodeForm({
 
       <DialogFooter
         submitLabel={isEdit ? "Save" : "Create"}
-        disabled={!canSubmit}
+        disabled={!form.canSubmit}
         pending={pending}
       />
     </form>
@@ -357,28 +369,17 @@ export function NodeDialog({
   open,
   session,
   onOpenChange,
-  parentTree,
-  nodeTypes,
-  supportsKey,
   createTitle,
-  initialParentId,
-  editingNode,
-  onSaved,
-}: {
+  ...formProps
+}: NodeFormProps & {
   open: boolean;
   session: number;
   onOpenChange: (open: boolean) => void;
-  parentTree: FolderNode | null;
-  nodeTypes: readonly NodeTypeOption[];
-  supportsKey?: boolean;
   createTitle: string;
-  initialParentId?: string;
-  editingNode?: EditableNode;
-  onSaved?: (parentId: string) => void;
 }) {
-  const title = editingNode ? (
+  const title = formProps.editingNode ? (
     <>
-      Edit <span className="font-bold">{editingNode.name}</span>
+      Edit <span className="font-bold">{formProps.editingNode.name}</span>
     </>
   ) : (
     createTitle
@@ -386,16 +387,7 @@ export function NodeDialog({
 
   return (
     <ModalDialog open={open} onOpenChange={onOpenChange} title={title}>
-      <NodeForm
-        key={session}
-        nodeTypes={nodeTypes}
-        supportsKey={supportsKey}
-        parentTree={parentTree}
-        initialParentId={initialParentId}
-        initialNode={editingNode}
-        onSaved={onSaved}
-        onClose={() => onOpenChange(false)}
-      />
+      <NodeForm key={session} {...formProps} onClose={() => onOpenChange(false)} />
     </ModalDialog>
   );
 }

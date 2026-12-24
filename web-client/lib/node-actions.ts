@@ -8,12 +8,19 @@ import {
   type AnyCreatableNodeType,
   type TreeKind,
 } from "./nodes";
-import { apiRequest, parseNodes } from "./praxis-api";
+import { apiRequest, asRecord, parseNodes } from "./praxis-api";
 import { planArchiveNodes } from "./tree";
 
 export type ActionResult<T = void> =
   | (T extends void ? { ok: true } : { ok: true } & T)
   | { ok: false; error: string };
+
+type NodePatch = {
+  name?: string;
+  parent_id?: string;
+  content?: Record<string, unknown>;
+  archived?: boolean;
+};
 
 function jsonInit(method: "POST" | "PATCH", body: unknown): RequestInit {
   return {
@@ -23,16 +30,22 @@ function jsonInit(method: "POST" | "PATCH", body: unknown): RequestInit {
   };
 }
 
-function patchNode(
-  id: string,
-  body: {
-    name?: string;
-    parent_id?: string;
-    content?: Record<string, unknown>;
-    archived?: boolean;
-  },
-) {
+function patchNode(id: string, body: NodePatch) {
   return apiRequest(`/api/v1/nodes/${encodeURIComponent(id)}`, jsonInit("PATCH", body));
+}
+
+async function patchMany(ops: readonly { id: string; body: NodePatch }[]): Promise<ActionResult> {
+  let mutated = false;
+  for (const { id, body } of ops) {
+    const res = await patchNode(id, body);
+    if (!res.ok) {
+      if (mutated) revalidatePath("/dashboard", "layout");
+      return res;
+    }
+    mutated = true;
+  }
+  if (mutated) revalidatePath("/dashboard", "layout");
+  return { ok: true };
 }
 
 export async function createNode(input: {
@@ -47,16 +60,11 @@ export async function createNode(input: {
   const name = input.name.trim();
   const description = input.description?.trim();
 
-  if (!ALL_CREATABLE_TYPES.has(input.type)) {
-    return { ok: false, error: "Invalid node type." };
-  }
+  if (!ALL_CREATABLE_TYPES.has(input.type)) return { ok: false, error: "Invalid node type." };
   if (isChannelLeaf) {
     if (!key) return { ok: false, error: "Key is required." };
     if (!isValidChannelKey(key)) {
-      return {
-        ok: false,
-        error: "Key can only contain letters, numbers, and underscores.",
-      };
+      return { ok: false, error: "Key can only contain letters, numbers, and underscores." };
     }
   }
   if (!name) return { ok: false, error: "Name is required." };
@@ -72,16 +80,10 @@ export async function createNode(input: {
   );
   if (!res.ok) return res;
 
-  const id =
-    res.data &&
-    typeof res.data === "object" &&
-    "id" in res.data &&
-    typeof res.data.id === "string" &&
-    res.data.id.length > 0
-      ? res.data.id
-      : null;
-
-  if (!id) return { ok: false, error: "Unexpected response from the Praxis API." };
+  const id = asRecord(res.data)?.id;
+  if (typeof id !== "string" || !id) {
+    return { ok: false, error: "Unexpected response from the Praxis API." };
+  }
 
   revalidatePath("/dashboard", "layout");
   return { ok: true, id };
@@ -103,34 +105,14 @@ export async function updateNode(input: {
     return { ok: false, error: "A folder cannot be moved into itself." };
   }
 
-  const existing = await apiRequest<unknown>(
-    `/api/v1/nodes/${encodeURIComponent(input.id)}`,
-  );
+  const existing = await apiRequest<unknown>(`/api/v1/nodes/${encodeURIComponent(input.id)}`);
   if (!existing.ok) return existing;
 
-  const existingContent =
-    existing.data &&
-    typeof existing.data === "object" &&
-    "content" in existing.data &&
-    existing.data.content &&
-    typeof existing.data.content === "object" &&
-    !Array.isArray(existing.data.content)
-      ? (existing.data.content as Record<string, unknown>)
-      : {};
+  const content = { ...asRecord(asRecord(existing.data)?.content) };
+  if (description) content.description = description;
+  else delete content.description;
 
-  const nextContent: Record<string, unknown> = { ...existingContent };
-  if (description) nextContent.description = description;
-  else delete nextContent.description;
-
-  const res = await patchNode(input.id, {
-    name,
-    parent_id: input.parent_id,
-    content: nextContent,
-  });
-  if (!res.ok) return res;
-
-  revalidatePath("/dashboard", "layout");
-  return { ok: true };
+  return patchMany([{ id: input.id, body: { name, parent_id: input.parent_id, content } }]);
 }
 
 export async function moveNodes(input: {
@@ -141,22 +123,10 @@ export async function moveNodes(input: {
   if (ids.length === 0 || !input.parent_id) {
     return { ok: false, error: "Invalid move request." };
   }
-
-  let mutated = false;
-  for (const id of ids) {
-    if (id === input.parent_id) {
-      return { ok: false, error: "A folder cannot be moved into itself." };
-    }
-    const res = await patchNode(id, { parent_id: input.parent_id });
-    if (!res.ok) {
-      if (mutated) revalidatePath("/dashboard", "layout");
-      return res;
-    }
-    mutated = true;
+  if (ids.includes(input.parent_id)) {
+    return { ok: false, error: "A folder cannot be moved into itself." };
   }
-
-  revalidatePath("/dashboard", "layout");
-  return { ok: true };
+  return patchMany(ids.map((id) => ({ id, body: { parent_id: input.parent_id } })));
 }
 
 export async function archiveNodes(input: {
@@ -183,25 +153,9 @@ export async function archiveNodes(input: {
     return { ok: true, archivedIds: [] };
   }
 
-  let mutated = false;
-  for (const { id, parent_id } of plan.reparent) {
-    const res = await patchNode(id, { parent_id });
-    if (!res.ok) {
-      if (mutated) revalidatePath("/dashboard", "layout");
-      return res;
-    }
-    mutated = true;
-  }
-
-  for (const id of plan.archive) {
-    const res = await patchNode(id, { archived: true });
-    if (!res.ok) {
-      if (mutated) revalidatePath("/dashboard", "layout");
-      return res;
-    }
-    mutated = true;
-  }
-
-  revalidatePath("/dashboard", "layout");
-  return { ok: true, archivedIds: plan.archive };
+  const res = await patchMany([
+    ...plan.reparent.map(({ id, parent_id }) => ({ id, body: { parent_id } })),
+    ...plan.archive.map((id) => ({ id, body: { archived: true } })),
+  ]);
+  return res.ok ? { ok: true, archivedIds: plan.archive } : res;
 }

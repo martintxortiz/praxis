@@ -6,15 +6,25 @@ import {
   ancestorsOf,
   applyTreePrefs,
   buildTreeFromFlat,
+  computeDropPosition,
+  expandCollapsed,
+  filterFolderTree,
   filterTree,
+  formatTreeEntries,
   getVisibleIds,
   hasFolder,
   indexTree,
   normalizeTreePrefs,
   planArchiveNodes,
   pruneFolder,
+  resolveDraggedIds,
   resolveDrop,
+  resolveSelectionTargets,
+  sameDropTarget,
+  selectTreeRange,
+  stepVisibleId,
   toFolderTree,
+  toggleCollapsed,
 } from "./tree.ts";
 
 const sampleTree = () => [
@@ -56,6 +66,9 @@ test("buildTreeFromFlat preserves sibling order and builds folders", () => {
   assert.equal(hasFolder(folderRoot, "g1"), true);
   assert.equal(hasFolder(folderRoot, "n1"), false);
   assert.equal(hasFolder(pruneFolder(folderRoot, "g1"), "g1"), false);
+  assert.equal(filterFolderTree(folderRoot, "ops")?.children.length, 1);
+  assert.equal(filterFolderTree(folderRoot, "work")?.children.length, 0);
+  assert.equal(filterFolderTree(folderRoot, "missing"), null);
 });
 
 test("indexTree, ancestorsOf, and getVisibleIds reflect open folders", () => {
@@ -66,13 +79,8 @@ test("indexTree, ancestorsOf, and getVisibleIds reflect open folders", () => {
     ancestorsOf(idx, "a").map((g) => g.id),
     ["g1"],
   );
-  assert.deepEqual(getVisibleIds(tree, new Set(["g1"])), [
-    "g1",
-    "a",
-    "b",
-    "g2",
-    "d",
-  ]);
+  assert.deepEqual(getVisibleIds(tree, new Set(["g1"])), ["g1", "a", "b", "g2", "d"]);
+  assert.deepEqual(getVisibleIds(tree, (id) => id === "g1"), ["g1", "a", "b", "g2", "d"]);
 });
 
 test("filterTree matches leaves with ancestors, full groups, keys, and paths", () => {
@@ -141,10 +149,7 @@ test("resolveDrop rejects self, descendant, and no-op drops", () => {
     resolveDrop(idx, EMPTY_TREE_PREFS, ["a"], { kind: "node", id: "b", position: "before" }),
     null,
   );
-  assert.equal(
-    resolveDrop(idx, EMPTY_TREE_PREFS, ["d"], { kind: "root" }),
-    null,
-  );
+  assert.equal(resolveDrop(idx, EMPTY_TREE_PREFS, ["d"], { kind: "root" }), null);
 
   const valid = resolveDrop(idx, EMPTY_TREE_PREFS, ["b"], {
     kind: "node",
@@ -203,7 +208,7 @@ test("resolveDrop computes reparented IDs, drops redundant descendants, and prun
   assert.deepEqual(movedGroup.nextOrder.g2, ["g1"]);
 });
 
-test("normalizeTreePrefs ignores malformed values", () => {
+test("normalizeTreePrefs, collapse helpers, selection helpers, formatting, and DnD helpers", () => {
   assert.deepEqual(normalizeTreePrefs(null), EMPTY_TREE_PREFS);
   assert.deepEqual(normalizeTreePrefs([]), EMPTY_TREE_PREFS);
   assert.deepEqual(
@@ -214,6 +219,36 @@ test("normalizeTreePrefs ignores malformed values", () => {
     }),
     { collapsed: ["g1"], parents: { b: "g1" }, order: { g1: ["a"] } },
   );
+
+  const toggled = toggleCollapsed(EMPTY_TREE_PREFS, "g1");
+  assert.deepEqual(toggled.collapsed, ["g1"]);
+  assert.deepEqual(expandCollapsed(toggled, "g1").collapsed, []);
+  assert.equal(expandCollapsed(EMPTY_TREE_PREFS, "g1"), EMPTY_TREE_PREFS);
+
+  const tree = sampleTree();
+  const idx = indexTree(tree);
+  const visible = ["g1", "a", "b", "g2", "c", "d"];
+
+  assert.deepEqual([...selectTreeRange(visible, "a", "g2", new Set(), false).selected], ["a", "b", "g2"]);
+  assert.deepEqual([...selectTreeRange(visible, "a", "b", new Set(["d"]), true).selected], ["d", "a", "b"]);
+  assert.equal(stepVisibleId(visible, "a", 1), "b");
+  assert.equal(stepVisibleId(visible, undefined, -1), "d");
+
+  const targets = resolveSelectionTargets(idx, visible, new Set(["a", "c"]));
+  assert.equal(formatTreeEntries(targets, "name", "Workspaces"), "LOX Tank\nBus A");
+  assert.equal(
+    formatTreeEntries(targets, "path", "Workspaces"),
+    "/Workspaces/Propulsion/LOX Tank\n/Workspaces/Power/Bus A",
+  );
+  assert.equal(formatTreeEntries(targets, "id", "Workspaces"), "a\nc");
+
+  assert.equal(computeDropPosition(tree[0], true, 0.9), "inside");
+  assert.equal(computeDropPosition(tree[0], false, 0.9), "after");
+  assert.equal(computeDropPosition(tree[2], false, 0.2), "before");
+  assert.equal(sameDropTarget({ kind: "root" }, { kind: "root" }), true);
+  assert.equal(sameDropTarget({ kind: "node", id: "a", position: "before" }, { kind: "node", id: "a", position: "after" }), false);
+  assert.deepEqual(resolveDraggedIds(idx, "b", new Set(["b", "a"])), ["a", "b"]);
+  assert.deepEqual(resolveDraggedIds(idx, "d", new Set(["a"])), ["d"]);
 });
 
 test("planArchiveNodes handles recursive archiving and non-recursive promotion", () => {
@@ -252,8 +287,5 @@ test("planArchiveNodes handles recursive archiving and non-recursive promotion",
     archive: ["c", "a"],
   });
 
-  assert.deepEqual(planArchiveNodes(rows, ["r"], true), {
-    reparent: [],
-    archive: [],
-  });
+  assert.deepEqual(planArchiveNodes(rows, ["r"], true), { reparent: [], archive: [] });
 });

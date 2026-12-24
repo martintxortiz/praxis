@@ -9,15 +9,12 @@ import { cn } from "@/lib/cn";
 import { isGroup, type TreeNode } from "@/lib/tree";
 import { FOCUS_RING } from "@/lib/ui";
 
-function ArchiveForm({
-  nodes,
-  onConfirm,
-  onClose,
-}: {
+type ArchiveFormProps = {
   nodes: readonly TreeNode[];
   onConfirm: (recursive: boolean) => Promise<string | null>;
-  onClose: () => void;
-}) {
+};
+
+function ArchiveForm({ nodes, onConfirm, onClose }: ArchiveFormProps & { onClose: () => void }) {
   const [recursive, setRecursive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -81,33 +78,23 @@ function ArchiveForm({
 export function ArchiveDialog({
   open,
   session,
-  nodes,
   itemLabel,
   onOpenChange,
-  onConfirm,
-}: {
+  ...formProps
+}: ArchiveFormProps & {
   open: boolean;
   session: number;
-  nodes: readonly TreeNode[];
   itemLabel: string;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (recursive: boolean) => Promise<string | null>;
 }) {
-  const single = nodes.length === 1 ? nodes[0] : null;
+  const single = formProps.nodes.length === 1 ? formProps.nodes[0] : null;
   const title = single
-    ? isGroup(single)
-      ? "Archive folder"
-      : `Archive ${itemLabel}`
-    : `Archive ${nodes.length} items`;
+    ? isGroup(single) ? "Archive folder" : `Archive ${itemLabel}`
+    : `Archive ${formProps.nodes.length} items`;
 
   return (
     <ModalDialog open={open} onOpenChange={onOpenChange} title={title} size="sm">
-      <ArchiveForm
-        key={session}
-        nodes={nodes}
-        onConfirm={onConfirm}
-        onClose={() => onOpenChange(false)}
-      />
+      <ArchiveForm key={session} {...formProps} onClose={() => onOpenChange(false)} />
     </ModalDialog>
   );
 }

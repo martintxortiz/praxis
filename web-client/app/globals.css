@@ -13,7 +13,7 @@
   --color-field-hover: #181818;
   --color-line-subtle: #242424;
   --color-line: #303030;
-  --color-accent: #1062fe;
+  --color-accent: #325dcd;
   --color-danger: #f84d4d;
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -38,4 +38,19 @@ html[data-sidebar-closed="true"] [data-dashboard-sidebar] {
 html[data-sidebar-closed="true"] [data-activity-tab][aria-pressed="true"] {
   background-color: transparent;
   color: var(--color-neutral-400);
+}
+
+.dockview-theme-dark.dockview-theme-praxis {
+  --dv-group-view-background-color: var(--color-surface);
+  --dv-tabs-and-actions-container-background-color: var(--color-field);
+  --dv-tabs-and-actions-container-height: 28px;
+  --dv-tabs-and-actions-container-font-size: 13px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--color-surface-active);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--color-field);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--color-surface-hover);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--color-field);
+  --dv-tab-divider-color: var(--color-line-subtle);
+  --dv-separator-border: var(--color-line);
+  --dv-active-sash-color: var(--color-accent);
+  --dv-paneview-active-outline-color: var(--color-accent);
 }

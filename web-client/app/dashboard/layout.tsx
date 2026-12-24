@@ -3,14 +3,18 @@ import { DashboardProvider } from "@/components/dashboard/dashboard-provider";
 import { DashboardHeader } from "@/components/dashboard/header";
 import { RightRail } from "@/components/dashboard/right-rail";
 import { DashboardSidebar } from "@/components/dashboard/sidebar";
-import {
-  NodeTreePanel,
-  StaticTreePanel,
-} from "@/components/dashboard/sidebar-loaders";
+import { NodeTreePanel, StaticTreePanel } from "@/components/dashboard/sidebar-loaders";
+import { getNodes } from "@/lib/praxis-api";
 
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
+  const workspacesPromise = getNodes("Workspaces");
+  const channelsPromise = getNodes("Channels");
+
   return (
-    <DashboardProvider>
+    <DashboardProvider
+      workspacesPromise={workspacesPromise}
+      channelsPromise={channelsPromise}
+    >
       <div className="flex h-screen w-full flex-col overflow-hidden bg-surface text-white">
         <DashboardHeader />
 

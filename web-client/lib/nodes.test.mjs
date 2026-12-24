@@ -2,55 +2,41 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   TAB_ROUTES,
+  adjustRefCounts,
+  deriveNodeFormState,
   findDeviceSpec,
   findLeafNode,
   isValidChannelKey,
   itemHref,
   matchRouteId,
   parseDashboardRoute,
+  resolveActiveTab,
   sanitizeChannelKey,
+  toEditableNode,
 } from "./nodes.ts";
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  clampSidebarWidth,
+  resolveSidebarWidth,
+  sidebarWidthFromKey,
+} from "./preferences.ts";
 
 test("itemHref encodes dynamic segment IDs", () => {
-  assert.equal(
-    itemHref(TAB_ROUTES.explorer, "ws-123"),
-    "/dashboard/workspace/ws-123",
-  );
-  assert.equal(
-    itemHref(TAB_ROUTES.explorer, "a/b c"),
-    "/dashboard/workspace/a%2Fb%20c",
-  );
+  assert.equal(itemHref(TAB_ROUTES.explorer, "ws-123"), "/dashboard/workspace/ws-123");
+  assert.equal(itemHref(TAB_ROUTES.explorer, "a/b c"), "/dashboard/workspace/a%2Fb%20c");
 });
 
 test("matchRouteId extracts first segment and handles edge cases", () => {
-  assert.equal(
-    matchRouteId("/dashboard/workspace/ws-123", TAB_ROUTES.explorer),
-    "ws-123",
-  );
-  assert.equal(
-    matchRouteId("/dashboard/workspace/ws-123/edit", TAB_ROUTES.explorer),
-    "ws-123",
-  );
-  assert.equal(
-    matchRouteId("/dashboard/workspace/a%2Fb%20c", TAB_ROUTES.explorer),
-    "a/b c",
-  );
-  assert.equal(
-    matchRouteId("/dashboard/workspace/%E0%A4%A", TAB_ROUTES.explorer),
-    "%E0%A4%A",
-  );
+  assert.equal(matchRouteId("/dashboard/workspace/ws-123", TAB_ROUTES.explorer), "ws-123");
+  assert.equal(matchRouteId("/dashboard/workspace/ws-123/edit", TAB_ROUTES.explorer), "ws-123");
+  assert.equal(matchRouteId("/dashboard/workspace/a%2Fb%20c", TAB_ROUTES.explorer), "a/b c");
+  assert.equal(matchRouteId("/dashboard/workspace/%E0%A4%A", TAB_ROUTES.explorer), "%E0%A4%A");
   assert.equal(matchRouteId("/dashboard/workspace/", TAB_ROUTES.explorer), null);
-  assert.equal(
-    matchRouteId("/dashboard/workspaces/ws-123", TAB_ROUTES.explorer),
-    null,
-  );
+  assert.equal(matchRouteId("/dashboard/workspaces/ws-123", TAB_ROUTES.explorer), null);
 });
 
-test("parseDashboardRoute resolves tab and id from pathname", () => {
-  assert.deepEqual(parseDashboardRoute("/dashboard/workspace/ws-1"), {
-    tab: "explorer",
-    id: "ws-1",
-  });
+test("parseDashboardRoute and resolveActiveTab resolve tab and id from pathname", () => {
+  assert.deepEqual(parseDashboardRoute("/dashboard/workspace/ws-1"), { tab: "explorer", id: "ws-1" });
   assert.deepEqual(parseDashboardRoute("/dashboard/channel/lox_tank_pressure"), {
     tab: "channels",
     id: "lox_tank_pressure",
@@ -60,16 +46,24 @@ test("parseDashboardRoute resolves tab and id from pathname", () => {
     id: "compute-node-1",
   });
   assert.equal(parseDashboardRoute("/dashboard"), null);
+
+  assert.equal(
+    resolveActiveTab("/dashboard/workspace/ws-1", { path: "/dashboard/workspace/ws-1", tab: "channels" }, "explorer"),
+    "channels",
+  );
+  assert.equal(
+    resolveActiveTab("/dashboard/device/compute-node-1", { path: "/dashboard/workspace/ws-1", tab: "channels" }, "explorer"),
+    "devices",
+  );
+  assert.equal(resolveActiveTab("/dashboard", null, "runs"), "runs");
 });
 
-test("sanitizeChannelKey produces URL-safe signal keys", () => {
+test("sanitizeChannelKey and isValidChannelKey validate URL-safe signal keys", () => {
   assert.equal(sanitizeChannelKey("lox_tank_pressure"), "lox_tank_pressure");
   assert.equal(sanitizeChannelKey("lox tank pressure"), "lox_tank_pressure");
   assert.equal(sanitizeChannelKey("bus-a/voltage?1"), "busavoltage1");
   assert.equal(sanitizeChannelKey("IMU_01  gyro.xyz!"), "IMU_01_gyroxyz");
-});
 
-test("isValidChannelKey accepts only alphanumeric and underscore characters", () => {
   assert.equal(isValidChannelKey("lox_tank_pressure"), true);
   assert.equal(isValidChannelKey("BusA_1"), true);
   assert.equal(isValidChannelKey(""), false);
@@ -78,7 +72,7 @@ test("isValidChannelKey accepts only alphanumeric and underscore characters", ()
   assert.equal(isValidChannelKey("has/slash"), false);
 });
 
-test("findLeafNode and findDeviceSpec ignore groups/roots and resolve leaves", () => {
+test("findLeafNode, toEditableNode, deriveNodeFormState, adjustRefCounts, and findDeviceSpec", () => {
   const rows = [
     { id: "r", parent_id: null, name: "Workspaces", type: "ROOT" },
     { id: "g1", parent_id: "r", name: "Ops", type: "GROUP" },
@@ -87,6 +81,39 @@ test("findLeafNode and findDeviceSpec ignore groups/roots and resolve leaves", (
   assert.equal(findLeafNode(rows, "r"), null);
   assert.equal(findLeafNode(rows, "g1"), null);
   assert.equal(findLeafNode(rows, "n1")?.name, "Main");
+  assert.equal(toEditableNode(rows, "r"), null);
+  assert.equal(toEditableNode(rows, "g1")?.type, "GROUP");
   assert.equal(findDeviceSpec("compute-node-1")?.name, "Compute Node 1");
   assert.equal(findDeviceSpec("missing"), null);
+
+  const channelForm = deriveNodeFormState({
+    type: "DATA",
+    typeLabel: "Data",
+    supportsKey: true,
+    isEdit: false,
+    customKey: null,
+    customName: null,
+    parentId: "r",
+    pending: false,
+  });
+  assert.equal(channelForm.showKey, true);
+  assert.equal(channelForm.keyValue, "untitled_data");
+  assert.equal(channelForm.name, "untitled_data");
+  assert.equal(channelForm.canSubmit, true);
+
+  let counts = adjustRefCounts(new Map(), ["a", "b"], 1);
+  counts = adjustRefCounts(counts, ["a"], 1);
+  counts = adjustRefCounts(counts, ["a", "b"], -1);
+  assert.deepEqual([...counts.entries()], [["a", 1]]);
+});
+
+test("sidebar width clamping and keyboard resizing", () => {
+  assert.equal(clampSidebarWidth(100), 180);
+  assert.equal(clampSidebarWidth(900), 600);
+  assert.equal(clampSidebarWidth(500, 600), 368);
+  assert.equal(resolveSidebarWidth(NaN), SIDEBAR_DEFAULT_WIDTH);
+  assert.equal(sidebarWidthFromKey("ArrowLeft", 300, 1280), 284);
+  assert.equal(sidebarWidthFromKey("ArrowRight", 300, 1280), 316);
+  assert.equal(sidebarWidthFromKey("Home", 420, 1280), SIDEBAR_DEFAULT_WIDTH);
+  assert.equal(sidebarWidthFromKey("Enter", 300, 1280), null);
 });

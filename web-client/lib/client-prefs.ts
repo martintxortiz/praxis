@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { writeTreePrefsCookie } from "./preferences";
-import type { TreePrefs } from "./tree";
+import { useCallback, useState, useSyncExternalStore } from "react";
+import { writeTreePrefsCookie, type TreePrefs } from "./tree";
 
 const listeners = new Map<string, Set<() => void>>();
 
@@ -15,7 +14,6 @@ function subscribeStorage(key: string, onChange: () => void) {
     if (e.key === null || e.key === key) onChange();
   };
   window.addEventListener("storage", onStorage);
-
   return () => {
     set.delete(onChange);
     if (set.size === 0) listeners.delete(key);
@@ -34,7 +32,6 @@ function readPrimitive<T extends string | number | boolean>(key: string, fallbac
   }
 }
 
-/** Reactive `localStorage` hook for primitive UI preferences (boolean/number/string). */
 export function useLocalStorage<T extends string | number | boolean>(key: string, fallback: T) {
   const value = useSyncExternalStore(
     useCallback((onChange: () => void) => subscribeStorage(key, onChange), [key]),
@@ -53,9 +50,8 @@ export function useLocalStorage<T extends string | number | boolean>(key: string
   return [value, setValue] as const;
 }
 
-/** Cookie-persisted tree preferences (collapsed folders, sibling order, optional local parents). */
 export function useTreePrefs(scope: string, initialPrefs: TreePrefs) {
-  const [prefs, setPrefs] = useState<TreePrefs>(initialPrefs);
+  const [prefs, setPrefs] = useState(initialPrefs);
 
   const updatePrefs = useCallback(
     (updater: (prev: TreePrefs) => TreePrefs) => {
@@ -68,33 +64,5 @@ export function useTreePrefs(scope: string, initialPrefs: TreePrefs) {
     [scope],
   );
 
-  const collapsedIds = useMemo(() => new Set(prefs.collapsed), [prefs.collapsed]);
-
-  const setCollapsed = useCallback(
-    (ids: Iterable<string>) => updatePrefs((prev) => ({ ...prev, collapsed: [...new Set(ids)] })),
-    [updatePrefs],
-  );
-
-  const expandGroup = useCallback(
-    (id: string) =>
-      updatePrefs((prev) =>
-        prev.collapsed.includes(id)
-          ? { ...prev, collapsed: prev.collapsed.filter((x) => x !== id) }
-          : prev,
-      ),
-    [updatePrefs],
-  );
-
-  const toggleGroup = useCallback(
-    (id: string) =>
-      updatePrefs((prev) => ({
-        ...prev,
-        collapsed: prev.collapsed.includes(id)
-          ? prev.collapsed.filter((x) => x !== id)
-          : [...prev.collapsed, id],
-      })),
-    [updatePrefs],
-  );
-
-  return { prefs, collapsedIds, updatePrefs, setCollapsed, expandGroup, toggleGroup };
+  return [prefs, updatePrefs] as const;
 }

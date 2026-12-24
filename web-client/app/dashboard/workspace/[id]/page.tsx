@@ -1,16 +1,30 @@
-import type { Metadata } from "next";
-import { DynamicMarker } from "@/components/dashboard/dynamic-marker";
+import { Suspense } from "react";
+import { WorkspaceLoading } from "@/components/workspace/workspace-loading";
+import { WorkspaceView } from "@/components/workspace/workspace-view";
 import { decodeRouteParam, findLeafNode } from "@/lib/nodes";
 import { getNodes } from "@/lib/praxis-api";
 
-export async function generateMetadata({
+async function WorkspaceContent({
   params,
-}: PageProps<"/dashboard/workspace/[id]">): Promise<Metadata> {
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const { id } = await params;
-  const item = findLeafNode(await getNodes("Workspaces"), decodeRouteParam(id));
-  return item ? { title: item.name } : {};
+  const workspace = findLeafNode(
+    await getNodes("Workspaces"),
+    decodeRouteParam(id),
+  );
+  if (!workspace) return null;
+
+  return <WorkspaceView key={workspace.id} workspace={workspace} />;
 }
 
-export default function WorkspacePage() {
-  return <DynamicMarker />;
+export default function WorkspacePage({
+  params,
+}: PageProps<"/dashboard/workspace/[id]">) {
+  return (
+    <Suspense fallback={<WorkspaceLoading />}>
+      <WorkspaceContent params={params} />
+    </Suspense>
+  );
 }

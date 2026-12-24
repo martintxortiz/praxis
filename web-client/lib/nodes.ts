@@ -41,6 +41,15 @@ export function parseDashboardRoute(
   return null;
 }
 
+export function resolveActiveTab(
+  pathname: string,
+  manualTab: { path: string; tab: SidebarTab } | null,
+  lastTab: SidebarTab,
+): SidebarTab {
+  if (manualTab?.path === pathname) return manualTab.tab;
+  return parseDashboardRoute(pathname)?.tab ?? lastTab;
+}
+
 export const WORKSPACE_NODE_TYPES = [
   { value: "SCHEMATIC", label: "Schematic" },
   { value: "GRID", label: "Grid" },
@@ -57,10 +66,8 @@ export const CHANNEL_NODE_TYPES = [
 
 export type WorkspaceCreatableType = (typeof WORKSPACE_NODE_TYPES)[number]["value"];
 export type WorkspaceLeafType = Exclude<WorkspaceCreatableType, "GROUP">;
-
 export type ChannelCreatableType = (typeof CHANNEL_NODE_TYPES)[number]["value"];
 export type ChannelLeafType = Exclude<ChannelCreatableType, "GROUP">;
-
 export type AnyCreatableNodeType = WorkspaceCreatableType | ChannelCreatableType;
 export type AnyLeafType = WorkspaceLeafType | ChannelLeafType;
 
@@ -74,6 +81,7 @@ export type FlatNodeRow<T extends string = AnyLeafType> = {
 };
 
 export type WorkspaceNode = FlatNodeRow<WorkspaceLeafType>;
+export type WorkspaceLeafNode = WorkspaceNode & { type: WorkspaceLeafType };
 export type ChannelNode = FlatNodeRow<ChannelLeafType>;
 
 export type EditableNode = {
@@ -99,18 +107,60 @@ export const ALL_CREATABLE_TYPES = new Set<string>([
   ...CHANNEL_NODE_TYPES.map((t) => t.value),
 ]);
 
-export const CHANNEL_KEY_PATTERN = /^[A-Za-z0-9_]+$/;
+const CHANNEL_KEY_PATTERN = /^[A-Za-z0-9_]+$/;
 
-/**
- * Normalize user input into a URL-safe signal key (`[A-Za-z0-9_]`):
- * spaces become `_`, and `-`, `/`, and all other non-identifier characters are removed.
- */
+/** Normalizes input into a URL-safe signal key (`[A-Za-z0-9_]`). */
 export function sanitizeChannelKey(value: string): string {
   return value.replace(/\s+/g, "_").replace(/[^A-Za-z0-9_]/g, "");
 }
 
 export function isValidChannelKey(value: string): boolean {
   return CHANNEL_KEY_PATTERN.test(value);
+}
+
+export function toEditableNode(rows: readonly FlatNodeRow[], id: string): EditableNode | null {
+  const row = rows.find((n) => n.id === id);
+  if (!row || row.type === "ROOT") return null;
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type as AnyCreatableNodeType,
+    parent_id: row.parent_id,
+    key: row.key,
+    description: row.description,
+  };
+}
+
+export function deriveNodeFormState({
+  type,
+  typeLabel,
+  supportsKey,
+  isEdit,
+  customKey,
+  customName,
+  parentId,
+  pending,
+}: {
+  type: AnyCreatableNodeType;
+  typeLabel: string;
+  supportsKey?: boolean;
+  isEdit: boolean;
+  customKey: string | null;
+  customName: string | null;
+  parentId: string;
+  pending: boolean;
+}) {
+  const showKey = Boolean(supportsKey && type !== "GROUP");
+  const defaultKey = sanitizeChannelKey(`untitled_${typeLabel.toLowerCase()}`);
+  const keyValue = customKey ?? defaultKey;
+  const name = showKey ? (customName ?? keyValue) : (customName ?? `Untitled ${typeLabel}`);
+  const trimmedName = name.trim();
+  const canSubmit =
+    Boolean(trimmedName) &&
+    Boolean(parentId) &&
+    (isEdit || !showKey || isValidChannelKey(keyValue)) &&
+    !pending;
+  return { showKey, defaultKey, keyValue, name, trimmedName, canSubmit };
 }
 
 export type DeviceKind =
@@ -122,12 +172,10 @@ export type DeviceKind =
   | "antenna"
   | "controller";
 
-export type DeviceGroupSpec = {
+export const DEVICE_GROUPS: readonly {
   readonly name: string;
   readonly items: readonly (readonly [name: string, kind: DeviceKind])[];
-};
-
-export const DEVICE_GROUPS: readonly DeviceGroupSpec[] = [
+}[] = [
   {
     name: "Onboard",
     items: [
@@ -173,4 +221,18 @@ export function findLeafNode<T extends string>(
   const node = nodes?.find((n) => n.id === id);
   if (!node || node.type === "ROOT" || node.type === "GROUP") return null;
   return node as FlatNodeRow<T> & { type: T };
+}
+
+export function adjustRefCounts(
+  prev: ReadonlyMap<string, number>,
+  ids: readonly string[],
+  delta: 1 | -1,
+): Map<string, number> {
+  const next = new Map(prev);
+  for (const id of ids) {
+    const count = (next.get(id) ?? 0) + delta;
+    if (count > 0) next.set(id, count);
+    else next.delete(id);
+  }
+  return next;
 }

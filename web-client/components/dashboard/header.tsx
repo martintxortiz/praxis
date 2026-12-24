@@ -1,29 +1,11 @@
 import { Notification, User, Wikis } from "@carbon/icons-react";
 import Link from "next/link";
-import { Suspense, type ButtonHTMLAttributes } from "react";
+import { Suspense } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { cn } from "@/lib/cn";
 import { DASHBOARD_HOME } from "@/lib/nodes";
-import { getNodes } from "@/lib/praxis-api";
 import { FOCUS_RING } from "@/lib/ui";
 import { ActiveItemTitle } from "./header-title";
-
-function HeaderButton({
-  className,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type="button"
-      className={cn(
-        "flex h-7 cursor-pointer items-center justify-center rounded-[2px] hover:bg-surface-hover",
-        FOCUS_RING,
-        className,
-      )}
-      {...props}
-    />
-  );
-}
 
 function BrandMark({ className }: { className?: string }) {
   return (
@@ -44,15 +26,6 @@ function BrandMark({ className }: { className?: string }) {
   );
 }
 
-function HeaderTitle() {
-  return (
-    <ActiveItemTitle
-      workspacesPromise={getNodes("Workspaces")}
-      channelsPromise={getNodes("Channels")}
-    />
-  );
-}
-
 export function DashboardHeader() {
   return (
     <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line pr-1">
@@ -70,23 +43,29 @@ export function DashboardHeader() {
           </Link>
         </div>
 
-        {/* <HeaderButton className="gap-1.5 px-2"> */}
+        {/* <button type="button" className={cn("flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[2px] px-2 hover:bg-surface-hover", FOCUS_RING)}> */}
           {/* PROJECTS PART DO NOT DELETE */}
           {/* <span className="text-sm text-neutral-500">NOUS</span> */}
           {/* <span className="text-xs text-neutral-600">/</span> */}
-        {/* </HeaderButton> */}
+        {/* </button> */}
 
         <Suspense fallback={null}>
-          <HeaderTitle />
+          <ActiveItemTitle />
         </Suspense>
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
         {/* TODO: replace the placeholder with a live UTC clock. */}
-        <HeaderButton className="gap-1 px-2 font-mono text-[13px] text-neutral-300">
+        <button
+          type="button"
+          className={cn(
+            "flex h-7 cursor-pointer items-center justify-center gap-1 rounded-[2px] px-2 font-mono text-[13px] text-neutral-300 hover:bg-surface-hover",
+            FOCUS_RING,
+          )}
+        >
           <span>09:23</span>
           <span className="text-neutral-400">UTC</span>
-        </HeaderButton>
+        </button>
 
         <IconButton icon={Notification} label="Notifications" />
         <IconButton icon={Wikis} label="Wikis" />

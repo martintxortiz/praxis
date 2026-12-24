@@ -1,9 +1,7 @@
-import {
-  ContainerImage,
-  Edit,
-  OverflowMenuHorizontal,
-} from "@carbon/icons-react";
+import { ContainerImage, OverflowMenuHorizontal } from "@carbon/icons-react";
+import { Suspense } from "react";
 import { IconButton } from "@/components/ui/icon-button";
+import { WorkspaceEditButton } from "./right-rail-edit";
 
 export function RightRail() {
   return (
@@ -13,7 +11,9 @@ export function RightRail() {
     >
       <div className="flex flex-col items-center gap-0.5">
         <IconButton icon={OverflowMenuHorizontal} label="More options" />
-        <IconButton icon={Edit} label="Edit" />
+        <Suspense fallback={null}>
+          <WorkspaceEditButton />
+        </Suspense>
       </div>
 
       <IconButton icon={ContainerImage} label="Events" />

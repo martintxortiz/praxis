@@ -7,6 +7,7 @@ type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: CarbonIconType;
   label: string;
   active?: boolean;
+  activeClassName?: string;
 };
 
 /**
@@ -17,6 +18,7 @@ export function IconButton({
   icon: Icon,
   label,
   active,
+  activeClassName,
   className,
   ...props
 }: IconButtonProps) {
@@ -30,7 +32,7 @@ export function IconButton({
         "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px]",
         FOCUS_RING,
         active
-          ? "bg-surface-active text-neutral-100"
+          ? (activeClassName ?? "bg-surface-active text-neutral-100")
           : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
         className,
       )}
