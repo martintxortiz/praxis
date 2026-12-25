@@ -1,0 +1,16 @@
+[project]
+name = "device"
+version = "0.1.0"
+description = "Client library for devices that send telemetry to Praxis"
+readme = "README.md"
+authors = [
+    { name = "lowg0d", email = "lowgod_@hotmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "websockets>=17.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"

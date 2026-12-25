@@ -1,0 +1,29 @@
+"""A simulated device. A real one looks the same, but reads its values from sensors."""
+
+import logging
+import math
+import time
+
+from device import Device
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+
+device = Device("simulator")
+device.create_channel("sim_tank_p", unit="bar", type=float)
+device.create_channel("sim_tank_t", unit="°K", type=float)
+device.create_channel("sim_flow", unit="kg/s", type=float)
+device.create_channel("sim_bus_v", unit="V", type=float)
+device.create_channel("tank_fill_pct", unit="%", type=float)
+
+while True:
+    t = time.monotonic()
+    device.push(
+        {
+            "sim_tank_p": 50 + 10 * math.sin(0.5 * t),
+            "sim_tank_t": 90 + 2 * math.sin(0.2 * t),
+            "sim_flow": 12 + 3 * math.sin(0.8 * t),
+            "sim_bus_v": 28 + 0.3 * math.sin(2 * t),
+            "tank_fill_pct": 50 + 45 * math.sin(0.1 * t),
+        }
+    )
+    time.sleep(0.05)

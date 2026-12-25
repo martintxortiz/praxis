@@ -1,0 +1,42 @@
+/** Colours and sizes shared across the schematic. Values used by one widget only live in that widget's file. */
+export const COLORS = {
+  surface: "#101010",
+  card: "#1e1e1e",
+  accent: "#325dcd",
+  line: "#ffffff",
+  title: "#a3a3a3",
+  text: "#f5f5f5",
+  muted: "#858585",
+} as const;
+
+export const FONT_FAMILY = '"IBM Plex Mono", monospace';
+export const CORNER_RADIUS = 2;
+
+/** Limits for editable numbers, as [min, max]. */
+export const LIMITS = {
+  widgetSize: [16, 10_000],
+  labelSize: [8, 72],
+  strokeWidth: [0, 32],
+  connectionWidth: [1, 24],
+  borderRadius: [0, 500],
+} as const;
+
+/** Distances in screen pixels: divide by the zoom to get canvas units. */
+export const SCREEN = {
+  hitTolerance: 6,
+  portHit: 9,
+  portSnap: 18,
+  tapSnap: 14,
+  centerSnap: 12,
+  alignSnap: 4,
+  resizeHandle: 7,
+  resizeCornerHit: 17,
+  resizeEdgeHit: 8,
+  segmentHandleLength: 10,
+  segmentHandleThickness: 4,
+} as const;
+
+export const SIZES = ["xs", "sm", "md", "lg", "xl"] as const;
+export type SizePreset = (typeof SIZES)[number];
+/** Card and text scale for each size preset. */
+export const SIZE_SCALE: Record<SizePreset, number> = { xs: 0.625, sm: 0.75, md: 1, lg: 1.35, xl: 1.75 };

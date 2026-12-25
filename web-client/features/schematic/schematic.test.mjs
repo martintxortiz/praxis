@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { channelUnits } from "../channels/units.ts";
+import { findTarget } from "./editing/connect.ts";
+import { resizeRect, snapMove } from "./editing/snapping.ts";
+import { cloneDocument, createSymbolWidget, createWidget, patchDocument, readDocument, reorder, saveDocument } from "./model/document.ts";
+import { growRect, lineCrossesRect } from "./model/geometry.ts";
+import { placeWidgets } from "./model/ports.ts";
+import { resolveRoutes } from "./routing/routes.ts";
+import { symbolLibrary } from "./symbols/library.ts";
+import { parseSvg } from "./symbols/svg.ts";
+import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
+import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
+
+const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
+const line = (id, from, to, more = {}) => ({ id, from, to, ...more });
+const at = (widgetId, side) => ({ widgetId, side });
+const tap = (connectionId, t) => ({ kind: "tap", connectionId, t });
+const read = (components, connections = []) => readDocument({ components, connections }).document;
+const layoutOf = ({ widgets, connections }) => {
+  const placed = placeWidgets(widgets);
+  return { placed, routes: resolveRoutes(connections, placed) };
+};
+
+// Saving and loading
+
+test("a saved schematic loads and saves back to the same content", () => {
+  const content = {
+    components: [
+      box("tank", 0, 0, { fillColor: "#112233", label: "LOX", showLabel: true }),
+      { kind: "asset", asset: "flow-valve", id: "valve", x: 200, y: 0, width: 40, height: 40, rotation: 90, valveState: "closed" },
+      { id: "value", channel: "p_lox", title: "Pressure", x: 0, y: 200, borderWidth: 3 },
+      { kind: "label", label: "Title", id: "label", x: 0, y: 300 },
+    ],
+    connections: [
+      line("main", at("tank", "right"), at("valve", "left"), { arrow: "end" }),
+      line("branch", tap("main", 0.5), { ...at("value", "top"), t: 0.25 }),
+    ],
+  };
+  const { document, skipped } = readDocument(content);
+  assert.equal(skipped, 0);
+  assert.deepEqual(
+    document.widgets.map((w) => w.kind),
+    ["box", "symbol", "channel", "label"],
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(saveDocument(document))), content);
+});
+
+test("parts that cannot be read are skipped and counted, not trusted", () => {
+  const { document, skipped } = readDocument({
+    components: [box("a", 0, 0), box("a", 5, 5), box("b", "0", 0), { kind: "asset", asset: "unknown-symbol", id: "c", x: 0, y: 0 }, null],
+    connections: [
+      line("self", at("a", "left"), at("a", "left")),
+      line("gone", at("a", "left"), at("missing", "top")),
+      line("orphan", tap("gone", 0.5), at("a", "top")),
+    ],
+  });
+  assert.deepEqual(
+    document.widgets.map((w) => w.id),
+    ["a"],
+  );
+  assert.equal(document.connections.length, 0);
+  assert.equal(skipped, 7);
+  assert.deepEqual(readDocument({ components: "?" }), { document: { widgets: [], connections: [] }, skipped: 0 });
+});
+
+test("unusable property values fall back, and numbers are kept within their limits", () => {
+  const [widget] = read([box("a", 0, 0, { strokeColor: "javascript:", borderWidth: 999, borderRadius: NaN, showLabel: "yes" })]).widgets;
+  assert.deepEqual([widget.strokeColor, widget.strokeWidth, widget.borderRadius, widget.showLabel], ["#ffffff", 32, 2, false]);
+});
+
+test("every kind of widget can be created, saved and loaded", () => {
+  for (const kind of Object.keys(WIDGETS)) {
+    const widget = kind === "symbol" ? createSymbolWidget("flow-valve", { x: 50, y: 50 }) : createWidget(kind, { x: 50, y: 50 });
+    const { width, height } = rectOf(widget),
+      min = definitionOf(kind).minSize(widget);
+    assert.ok(width >= min.width && height >= min.height, `${kind} starts smaller than its minimum size`);
+    const saved = JSON.stringify(saveDocument({ widgets: [widget], connections: [] }));
+    assert.equal(JSON.stringify(saveDocument(readDocument(JSON.parse(saved)).document)), saved);
+  }
+});
+
+test("a value is sized to fit the unit of its channel", (t) => {
+  t.after(() => channelUnits.set(new Map()));
+  const widget = createWidget("channel", { x: 0, y: 0 }, { channel: "p" });
+  const { width } = rectOf(widget);
+  channelUnits.set(new Map([["p", "a very long unit that is wider than the minimum"]]));
+  assert.ok(rectOf(widget).width > width);
+});
+
+// Editing
+
+test("an edit changes only the items that have the property, and nothing when the value is the same", () => {
+  const document = read([box("a", 0, 0), { kind: "toggle", id: "b", x: 0, y: 0 }], [line("c", at("a", "left"), at("b", "left"))]);
+  const all = new Set(["a", "b", "c"]);
+  const next = patchDocument(document, all, { value: "left" });
+  assert.equal(next.widgets[0], document.widgets[0]);
+  assert.equal(next.connections, document.connections);
+  assert.equal(next.widgets[1].value, "left");
+  assert.equal(patchDocument(next, all, { value: "left" }), next);
+  assert.equal(patchDocument(next, all, { value: "sideways" }), next);
+});
+
+test("turning or resizing a symbol keeps its centre, and its automatic line width follows its size", () => {
+  const { width, height } = symbolLibrary.get("round-top-valve").size;
+  const document = read([{ kind: "asset", asset: "round-top-valve", id: "v", x: 0, y: 0, width, height }]);
+  const center = ({ x, y, width: w, height: h }) => [x + w / 2, y + h / 2];
+  const turned = patchDocument(document, new Set(["v"]), { rotation: 450 }).widgets[0];
+  assert.deepEqual([turned.rotation, turned.width, turned.height], [90, height, width]);
+  assert.deepEqual(center(turned), center(document.widgets[0]));
+  assert.equal(patchDocument(document, new Set(["v"]), { size: "xl" }).widgets[0].strokeWidth, null);
+});
+
+test("stacking moves the selection together and stops at the ends", () => {
+  const { widgets } = read(["a", "b", "c", "d"].map((id) => box(id, 0, 0)));
+  const order = (ids, move) =>
+    reorder(widgets, new Set(ids), move)
+      .map((w) => w.id)
+      .join("");
+  assert.equal(order(["a", "c"], "forward"), "badc");
+  assert.equal(order(["b", "d"], "back"), "bdac");
+  assert.equal(order(["b"], "backward"), "bacd");
+  assert.equal(reorder(widgets, new Set(["d"]), "front"), widgets);
+});
+
+test("copies get new ids that still point at each other", () => {
+  const document = read(
+    [box("a", 0, 0), box("b", 300, 0)],
+    [line("main", at("a", "right"), at("b", "left")), line("branch", tap("main", 0.5), at("a", "bottom"))],
+  );
+  const { widgets, connections } = cloneDocument(document, { x: 20, y: 20 });
+  assert.equal(connections[0].from.widgetId, widgets[0].id);
+  assert.equal(connections[1].from.connectionId, connections[0].id);
+  assert.equal(new Set([...widgets, ...connections, ...document.widgets, ...document.connections].map((item) => item.id)).size, 8);
+});
+
+// Lining up and resizing
+
+const snapRect = (x, y, width, height) => ({ rect: { x, y, width, height }, flow: { x: 0.5, y: 0.5 } });
+
+test("a dragged widget snaps to the closest edge or middle within reach", () => {
+  const { offset, guides } = snapMove(snapRect(3, 200, 44, 50), [snapRect(0, 0, 100, 100)], [], 4);
+  assert.deepEqual(offset, { x: -3, y: 0 });
+  assert.deepEqual(guides, [{ axis: "x", position: 0, anchors: [0, 100, 200, 250] }]);
+  assert.deepEqual(snapMove(snapRect(3, 200, 44, 50), [snapRect(0, 0, 100, 100)], [], 4, "x").offset, { x: 0, y: 0 });
+});
+
+test("resizing keeps the opposite edge, or the centre and proportions when asked", () => {
+  const origin = { x: 100, y: 100, width: 100, height: 50 };
+  const resize = (handle, by, more) =>
+    resizeRect(origin, handle, by, { min: { width: 16, height: 16 }, fromCenter: false, keepAspect: false, others: [], reach: 4, ...more }).rect;
+  assert.deepEqual(resize({ x: -1, y: 0 }, { x: -20, y: 9 }), { x: 80, y: 100, width: 120, height: 50 });
+  assert.deepEqual(resize({ x: -1, y: -1 }, { x: 500, y: 500 }), { x: 184, y: 134, width: 16, height: 16 });
+  assert.deepEqual(resize({ x: 1, y: 1 }, { x: 10, y: 0 }, { fromCenter: true }), { x: 90, y: 100, width: 120, height: 50 });
+  assert.deepEqual(resize({ x: 1, y: 1 }, { x: 100, y: 0 }, { keepAspect: true }), { x: 100, y: 100, width: 200, height: 100 });
+  assert.deepEqual(resize({ x: 1, y: 0 }, { x: 8, y: 0 }, { others: [snapRect(210, 0, 40, 40)] }).width, 110);
+});
+
+// Connections
+
+const isOrthogonal = (route) => route.every((p, i) => i === 0 || p.x === route[i - 1].x || p.y === route[i - 1].y);
+
+test("routes run straight when possible and go around widgets that are in the way", () => {
+  const connections = [line("c", at("a", "right"), at("b", "left"))];
+  const free = layoutOf(read([box("a", 0, 0), box("b", 400, 0)], connections));
+  assert.deepEqual(free.routes.get("c"), [
+    { x: 100, y: 30 },
+    { x: 400, y: 30 },
+  ]);
+
+  const { placed, routes } = layoutOf(read([box("a", 0, 0), box("b", 400, 0), box("wall", 200, -50, { height: 160 })], connections));
+  assert.ok(isOrthogonal(routes.get("c")));
+  for (const { rect } of placed.values()) assert.ok(!lineCrossesRect(routes.get("c"), growRect(rect, -0.5)));
+});
+
+test("hand-placed corners are followed until a widget blocks them", () => {
+  const waypoints = [
+    { x: 250, y: 0 },
+    { x: 250, y: 330 },
+  ];
+  const connections = [line("c", at("a", "right"), at("b", "left"), { waypoints })];
+  const parts = [box("a", 0, 0), box("b", 400, 300)];
+  const manual = [
+    { x: 100, y: 30 },
+    { x: 250, y: 30 },
+    { x: 250, y: 330 },
+    { x: 400, y: 330 },
+  ];
+  assert.deepEqual(layoutOf(read(parts, connections)).routes.get("c"), manual);
+  assert.notDeepEqual(layoutOf(read([...parts, box("wall", 220, 150)], connections)).routes.get("c"), manual);
+});
+
+test("connections that hang from each other in a circle do not hang the router", () => {
+  const document = read([box("a", 0, 0)]);
+  const [c] = read([box("a", 0, 0), box("b", 200, 0)], [line("c", at("a", "right"), at("b", "left"))]).connections;
+  const loop = [
+    { ...c, id: "x", to: { connectionId: "y", t: 0.5 } },
+    { ...c, id: "y", to: { connectionId: "x", t: 0.5 } },
+  ];
+  assert.equal(resolveRoutes(loop, placeWidgets(document.widgets)).size, 2);
+});
+
+test("a dragged connection end finds ports and lines, but not where it would be invalid", () => {
+  const document = read([box("a", 0, 0), box("b", 400, 0), box("c", 0, 300)], [line("main", at("a", "right"), at("b", "left"))]);
+  const layout = layoutOf(document);
+  const target = (anchor, pointer) =>
+    findTarget({
+      draft: { anchor, anchorPoint: { x: 50, y: 300 }, pointer, target: null },
+      widgets: [...layout.placed.values()],
+      connections: document.connections,
+      layout,
+      otherRoutes: [],
+      scale: 1,
+      snaps: true,
+    })?.end;
+  assert.deepEqual(target(at("c", "top"), { x: 455, y: 64 }), at("b", "bottom"));
+  assert.deepEqual(target(at("c", "top"), { x: 250, y: 34 }), { connectionId: "main", t: 0.5 });
+  assert.equal(target(at("c", "top"), { x: 250, y: 150 }), undefined);
+  assert.notDeepEqual(target(at("a", "right"), { x: 398, y: 30 }), at("b", "left"), "the same connection twice");
+});
+
+// Symbols
+
+const svg = (body, viewBox = "0 0 40 40") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${body}</svg>`;
+
+test("shapes of an SVG are measured with their transforms", () => {
+  const { bounds, shapes } = parseSvg(
+    svg('<g transform="translate(10 0) scale(2)" stroke="#000" stroke-width="1"><rect x="1" y="1" width="8" height="4" fill="none"/></g>'),
+  );
+  assert.equal(shapes.length, 1);
+  assert.ok(shapes[0].isClosed);
+  assert.ok(bounds.x <= 12 && bounds.x + bounds.width >= 28);
+});
+
+test("broken or hostile SVG text is rejected or read as far as possible, without hanging", () => {
+  assert.equal(parseSvg("not an image"), null);
+  assert.equal(parseSvg(svg("<script>alert(1)</script>")), null);
+  for (const d of ["M 0 0 L 10 10 Z 5", "M 0 0 L 10", "M 0 0 C 1 2 3", "L"]) {
+    const drawing = parseSvg(svg(`<path d="${d}" stroke="#000"/>`));
+    if (drawing) assert.ok(Object.values(drawing.bounds).every(Number.isFinite), d);
+  }
+});
+
+test("symbols survive exporting and importing, and get ids that are not taken", () => {
+  const symbol = createSymbol({ name: "My Pump", svg: svg('<circle cx="20" cy="20" r="15" stroke="#fff"/>') }, new Set(["my-pump"]));
+  assert.equal(symbol.id, "my-pump-2");
+  assert.deepEqual(readSymbolFile(JSON.parse(saveSymbolFile([symbol]))), [symbol]);
+  assert.deepEqual(readSymbolFile({ symbols: [{ id: "../x", name: "x", folder: "x", svg: symbol.svg }] }), []);
+});
+
+test("a user's own symbol is stored in the schematic, so it loads in other browsers", () => {
+  const symbol = createSymbol({ name: "Own", svg: svg('<circle cx="20" cy="20" r="15" stroke="#fff"/>') }, new Set());
+  symbolLibrary.save([symbol]);
+  const saved = JSON.parse(JSON.stringify(saveDocument({ widgets: [createSymbolWidget(symbol.id, { x: 0, y: 0 })], connections: [] })));
+  symbolLibrary.remove(symbol.id);
+  assert.equal(createSymbolWidget(symbol.id, { x: 0, y: 0 }), null);
+  assert.equal(readDocument(saved).skipped, 0);
+});

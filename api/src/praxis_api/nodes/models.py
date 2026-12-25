@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
@@ -75,20 +76,13 @@ def create_roots(session: Session) -> None:
     session.commit()
 
 
+def lineage(session: Session, node: Node | None) -> Iterator[Node]:
+    """`node`, its parent, and so on up to the ROOT."""
+    while node is not None:
+        yield node
+        node = session.get(Node, node.parent_id) if node.parent_id is not None else None
+
+
 def get_tree(session: Session, node: Node) -> Tree:
-    """Walk up to the ROOT node and return which tree `node` belongs to."""
-    while node.parent_id is not None:
-        parent = session.get(Node, node.parent_id)
-        assert parent is not None  # guaranteed by the foreign key
-        node = parent
-    return Tree(node.name)
-
-
-def has_ancestor(session: Session, node: Node, ancestor_id: UUID) -> bool:
-    """Return True if `node` is `ancestor_id` or lies underneath it."""
-    current: Node | None = node
-    while current is not None:
-        if current.id == ancestor_id:
-            return True
-        current = session.get(Node, current.parent_id) if current.parent_id is not None else None
-    return False
+    *_, root = lineage(session, node)
+    return Tree(root.name)

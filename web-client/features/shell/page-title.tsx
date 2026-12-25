@@ -1,0 +1,54 @@
+"use client";
+
+import type { CarbonIconType } from "@carbon/icons-react";
+import { CircularDots } from "loading-dev";
+import { usePathname } from "next/navigation";
+import { findDevice } from "@/features/devices/devices";
+import { isLeaf, type TreeName } from "@/features/nodes/node";
+import { NODE_TREES, NODE_TYPES } from "@/features/nodes/node-trees";
+import { useNodes, useNodesContext } from "@/features/nodes/nodes-context";
+import { cn } from "@/lib/cn";
+import { parseItemPath } from "@/lib/routes";
+
+/** Name of the open item, in the header and on the browser tab. */
+export function PageTitle() {
+  const path = parseItemPath(usePathname());
+  switch (path?.tab) {
+    case "explorer":
+      return <NodeTitle tree="Workspaces" id={path.id} />;
+    case "channels":
+      return <NodeTitle tree="Channels" id={path.id} />;
+    case "devices": {
+      const device = findDevice(path.id);
+      return <Title name={device?.name} icon={device?.icon} />;
+    }
+    default:
+      return <Title />;
+  }
+}
+
+function NodeTitle({ tree, id }: { tree: TreeName; id: string }) {
+  const node = useNodes(tree).find((other) => other.id === id);
+  const { pendingIds } = useNodesContext();
+  if (!node || !isLeaf(node)) return <Title />;
+  return <Title name={node.name} icon={NODE_TYPES[node.type].icon} isMono={NODE_TREES[tree].isMono} isPending={pendingIds.has(id)} />;
+}
+
+function Title({ name, icon: Icon, isMono, isPending }: { name?: string; icon?: CarbonIconType; isMono?: boolean; isPending?: boolean }) {
+  return (
+    <>
+      {/* React moves this to the document's head. */}
+      <title>{name ?? "Praxis"}</title>
+      {name && (
+        <div className="flex min-w-0 items-center gap-2 pl-[9px]">
+          {isPending ? (
+            <CircularDots size={16} className="shrink-0 text-neutral-400" />
+          ) : (
+            Icon && <Icon size={16} aria-hidden="true" className="shrink-0 text-neutral-400" />
+          )}
+          <h1 className={cn("truncate text-[13px] text-neutral-200", isMono && "font-mono")}>{name}</h1>
+        </div>
+      )}
+    </>
+  );
+}

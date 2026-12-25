@@ -1,3 +1,5 @@
-export default function DashboardPage() {
-  return null;
+import { PageFrame } from "@/components/page-frame";
+
+export default function HomePage() {
+  return <PageFrame />;
 }

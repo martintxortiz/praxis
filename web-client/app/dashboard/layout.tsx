@@ -1,42 +1,28 @@
-import { ActivityBar } from "@/components/dashboard/activity-bar";
-import { DashboardProvider } from "@/components/dashboard/dashboard-provider";
-import { DashboardHeader } from "@/components/dashboard/header";
-import { RightPanel, RightRail } from "@/components/dashboard/right-rail";
-import { DashboardSidebar } from "@/components/dashboard/sidebar";
-import { NodeTreePanel, StaticTreePanel } from "@/components/dashboard/sidebar-loaders";
-import { getNodes } from "@/lib/praxis-api";
+import { DeviceTreePanel } from "@/features/devices/device-tree-panel";
+import { getNodes } from "@/features/nodes/api";
+import { NodeTreePanel } from "@/features/nodes/node-tree-panel";
+import { NodesProvider } from "@/features/nodes/nodes-context";
+import { RunTree } from "@/features/runs/run-tree";
+import { Header } from "@/features/shell/header";
+import { Sidebar } from "@/features/shell/sidebar";
 
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
-  const workspacesPromise = getNodes("Workspaces");
-  const channelsPromise = getNodes("Channels");
-
   return (
-    <DashboardProvider
-      workspacesPromise={workspacesPromise}
-      channelsPromise={channelsPromise}
-    >
+    <NodesProvider promises={{ Workspaces: getNodes("Workspaces"), Channels: getNodes("Channels") }}>
       <div className="flex h-screen w-full flex-col overflow-hidden bg-surface text-white">
-        <DashboardHeader />
-
+        <Header />
         <div className="flex min-h-0 flex-1">
-          <ActivityBar />
-          <DashboardSidebar
+          <Sidebar
             panels={{
               explorer: <NodeTreePanel tree="Workspaces" />,
               channels: <NodeTreePanel tree="Channels" />,
-              runs: <StaticTreePanel tab="runs" />,
-              devices: <StaticTreePanel tab="devices" />,
+              runs: <RunTree />,
+              devices: <DeviceTreePanel />,
             }}
           />
-          <div className="relative flex min-h-0 min-w-0 flex-1">
-            <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-              {children}
-            </main>
-            <RightPanel />
-          </div>
-          <RightRail />
+          {children}
         </div>
       </div>
-    </DashboardProvider>
+    </NodesProvider>
   );
 }

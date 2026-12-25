@@ -1,0 +1,65 @@
+"use client";
+
+import { Edit } from "@carbon/icons-react";
+import { Suspense, useEffect, useState } from "react";
+import { PageFrame } from "@/components/page-frame";
+import { IconButton } from "@/components/ui/icon-button";
+import { channelUnits } from "@/features/channels/units";
+import { channelKey, type StoredNode } from "@/features/nodes/node";
+import { useNodes } from "@/features/nodes/nodes-context";
+import { CanvasView } from "./canvas/canvas-view";
+import { SchematicCanvas } from "./canvas/schematic-canvas";
+import { SchematicEditor } from "./editing/editor";
+import { SidePanel } from "./panels/side-panel";
+import { saveSchematic } from "./save";
+import { useEditorState } from "./use-editor-state";
+
+/**
+ * Schematics opened since the page was loaded. Next.js can show an earlier version of a page when the user returns to it.
+ * Keeping the editors means that recent changes, the undo history and the zoom are still there.
+ */
+const opened = new Map<string, CanvasView>();
+
+function openSchematic(node: StoredNode): CanvasView {
+  const view = opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content) => saveSchematic(node.id, content)));
+  opened.set(node.id, view);
+  return view;
+}
+
+export function SchematicWorkspace({ node }: { node: StoredNode }) {
+  const [view] = useState(() => openSchematic(node));
+  const { editor } = view;
+  const { isEditing } = useEditorState(editor);
+  useEffect(() => editor.receive(node), [editor, node]);
+
+  return (
+    <PageFrame
+      sidePanel={isEditing && <SidePanel editor={editor} />}
+      railButtons={
+        <IconButton
+          icon={Edit}
+          label={isEditing ? "Exit edit mode" : "Edit"}
+          active={isEditing}
+          // Do not change: active edit button must keep solid blue background and white icon.
+          activeClassName="bg-accent text-white hover:brightness-110"
+          onClick={() => editor.toggleEditing()}
+        />
+      }
+    >
+      <SchematicCanvas view={view} />
+      <Suspense>
+        <ChannelUnits view={view} />
+      </Suspense>
+    </PageFrame>
+  );
+}
+
+/** Hands the units of the channels to the canvas. Renders nothing, so that the schematic does not wait for the channels. */
+function ChannelUnits({ view }: { view: CanvasView }) {
+  const channels = useNodes("Channels");
+  useEffect(() => {
+    channelUnits.set(new Map(channels.map((channel) => [channelKey(channel), channel.unit])));
+    view.refresh();
+  }, [channels, view]);
+  return null;
+}

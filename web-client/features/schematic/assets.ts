@@ -1,0 +1,37 @@
+import { defineDragData } from "../../lib/drag-data.ts";
+import { isRecord } from "../../lib/values.ts";
+import { createSymbolWidget, createWidget } from "./model/document.ts";
+import type { Point } from "./model/geometry.ts";
+import type { SchematicSymbol } from "./symbols/symbol.ts";
+import { WIDGETS, isWidgetKind, type Widget, type WidgetKind } from "./widgets/registry.ts";
+
+/** What can be dragged onto a schematic: every kind of widget, and every symbol in the library. */
+export interface Asset {
+  readonly kind: WidgetKind;
+  readonly name: string;
+  readonly folder: string;
+  /** Only for the kind "symbol". */
+  readonly symbol?: SchematicSymbol;
+}
+
+/** The assets that match the search, by folder. */
+export function findAssets(symbols: readonly SchematicSymbol[], query = ""): ReadonlyMap<string, readonly Asset[]> {
+  const kinds: readonly Asset[] = Object.values(WIDGETS).filter(({ kind }) => kind !== "symbol");
+  const fromLibrary = symbols.map((symbol): Asset => ({ kind: "symbol", name: symbol.name, folder: symbol.folder, symbol }));
+  const text = query.trim().toLowerCase();
+  const matches = ({ kind, name, folder, symbol }: Asset) => [name, folder, symbol?.id ?? kind].some((part) => part.toLowerCase().includes(text));
+  return Map.groupBy([...kinds, ...fromLibrary].filter(matches), ({ folder }) => folder);
+}
+
+interface DraggedAsset {
+  readonly kind: WidgetKind;
+  readonly symbolId?: string;
+}
+
+export const assetDrag = defineDragData<DraggedAsset>("application/x-praxis-asset", (raw) => {
+  if (!isRecord(raw) || !isWidgetKind(raw.kind)) return null;
+  return { kind: raw.kind, symbolId: typeof raw.symbolId === "string" ? raw.symbolId : undefined };
+});
+
+export const createAsset = ({ kind, symbolId }: DraggedAsset, center: Point): Widget | null =>
+  kind === "symbol" ? createSymbolWidget(symbolId ?? "", center) : createWidget(kind, center);

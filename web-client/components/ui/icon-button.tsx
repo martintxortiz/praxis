@@ -1,7 +1,7 @@
 import type { CarbonIconType } from "@carbon/icons-react";
 import type { ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
-import { FOCUS_RING } from "@/lib/ui";
+import { FOCUS_RING } from "./styles";
 
 type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: CarbonIconType;
@@ -14,14 +14,7 @@ type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
  * Standard 28px (`size-7`) icon button with Carbon's native 16px icon tier,
  * matching the 28px control height across headers, toolbars, rail, and dialogs.
  */
-export function IconButton({
-  icon: Icon,
-  label,
-  active,
-  activeClassName,
-  className,
-  ...props
-}: IconButtonProps) {
+export function IconButton({ icon: Icon, label, active, activeClassName, className, ...props }: IconButtonProps) {
   return (
     <button
       type="button"
@@ -31,9 +24,7 @@ export function IconButton({
       className={cn(
         "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px]",
         FOCUS_RING,
-        active
-          ? (activeClassName ?? "bg-surface-active text-neutral-100")
-          : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
+        active ? (activeClassName ?? "bg-surface-active text-neutral-100") : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
         className,
       )}
       {...props}

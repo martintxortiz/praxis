@@ -4,14 +4,11 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Close, ErrorFilled } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
 import type { ReactNode } from "react";
-import { IconButton } from "@/components/ui/icon-button";
+import { IconButton } from "./icon-button";
 import { cn } from "@/lib/cn";
-import { FOCUS_RING, POPUP_MOTION } from "@/lib/ui";
+import { FOCUS_RING, FADE } from "./styles";
 
-const BUTTON_CLASS = cn(
-  "inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-[2px] px-3",
-  FOCUS_RING,
-);
+const BUTTON_CLASS = cn("inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-[2px] px-3", FOCUS_RING);
 
 export function ModalDialog({
   open,
@@ -29,29 +26,17 @@ export function ModalDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Backdrop
-          className={cn("fixed inset-0 z-40 bg-black/20", POPUP_MOTION)}
-        />
+        <Dialog.Backdrop className={cn("fixed inset-0 z-40 bg-black/20", FADE)} />
         <Dialog.Popup
           className={cn(
             "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-[2px] bg-surface-dialog px-3 pt-1.5 pb-3 text-[13px] text-neutral-100",
             size === "sm" ? "w-112" : "h-132 w-180",
-            POPUP_MOTION,
+            FADE,
           )}
         >
           <div className="flex h-10 shrink-0 items-center justify-between pl-2">
-            <Dialog.Title className="truncate text-[15px] font-normal text-neutral-100">
-              {title}
-            </Dialog.Title>
-            <Dialog.Close
-              render={
-                <IconButton
-                  icon={Close}
-                  label="Close"
-                  className="hover:bg-surface-control"
-                />
-              }
-            />
+            <Dialog.Title className="truncate text-[15px] font-normal text-neutral-100">{title}</Dialog.Title>
+            <Dialog.Close render={<IconButton icon={Close} label="Close" className="hover:bg-surface-control" />} />
           </div>
           {children}
         </Dialog.Popup>
@@ -63,10 +48,7 @@ export function ModalDialog({
 export function DialogError({ message }: { message: string | null | undefined }) {
   if (!message) return null;
   return (
-    <div
-      role="alert"
-      className="flex shrink-0 items-center gap-2 text-[13px] text-danger"
-    >
+    <div role="alert" className="flex shrink-0 items-center gap-2 text-[13px] text-danger">
       <ErrorFilled size={16} className="shrink-0" />
       <span>{message}</span>
     </div>
@@ -86,13 +68,7 @@ export function DialogFooter({
 }) {
   return (
     <div className="grid shrink-0 grid-cols-2 gap-2 pt-4">
-      <Dialog.Close
-        type="button"
-        className={cn(
-          BUTTON_CLASS,
-          "bg-surface-raised text-neutral-200 hover:bg-surface-raised-hover",
-        )}
-      >
+      <Dialog.Close type="button" className={cn(BUTTON_CLASS, "bg-surface-raised text-neutral-200 hover:bg-surface-raised-hover")}>
         Cancel
       </Dialog.Close>
       <button

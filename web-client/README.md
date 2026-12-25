@@ -1,36 +1,70 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Praxis web client
 
-## Getting Started
-
-First, run the development server:
+Mission control dashboard: workspaces (schematics and grids), channels, runs and devices.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run dev     # http://localhost:3000, needs the API (PRAXIS_API_URL, default http://127.0.0.1:8000)
+npm test        # logic
+npm run lint
+npm run build   # also checks the types
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Where things are
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Folder        | What is in it                                                                      | May import from          |
+| ------------- | ---------------------------------------------------------------------------------- | ------------------------ |
+| `app/`        | Addresses and pages. Only puts features together.                                  | everything               |
+| `features/`   | One folder for each part of the product, with its data, its logic and its screens. | features, components, lib |
+| `components/` | Building blocks that know nothing about Praxis: buttons, dialogs, the tree.        | lib                      |
+| `lib/`        | Small functions without any screen: storage, colors, addresses, checking values.   | nothing                  |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Feature     | What it does                                                                                                    |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `nodes`     | Everything stored in a tree: workspaces, channels and folders. Loads and changes them through the API.          |
+| `channels`  | Live values from the API (`telemetry.ts`, `live.ts`) and dragging channels.                                     |
+| `schematic` | The schematic workspace, see below.                                                                             |
+| `grid`      | The grid workspace. It has no panels yet.                                                                       |
+| `shell`     | Header with the connection status, and sidebar.                                                                 |
+| `devices`, `runs` | Placeholders without real data.                                                                           |
 
-## Learn More
+## How data flows
 
-To learn more about Next.js, take a look at the following resources:
+- **Reading:** `app/dashboard/layout.tsx` asks `nodes/api.ts` for the trees on the server. Any component reads them with `useNodes("Channels")`.
+- **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
+- **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. Without a connection, `latest` returns nothing.
+- **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
+- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Data from outside (the API, browser storage, a drop, a file) is `unknown` until a function in the code has checked it.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## The schematic
 
-## Deploy on Vercel
+| Folder     | Job                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------- |
+| `model/`   | What a schematic is, and how it is loaded and saved.                                   |
+| `widgets/` | One file for each kind of widget.                                                      |
+| `symbols/` | The symbol library, and reading SVG.                                                   |
+| `routing/` | Finds the path of a connection.                                                        |
+| `editing/` | `SchematicEditor`: the document, the selection, undo and saving. No screen, no browser. |
+| `canvas/`  | Draws the editor's state, and turns the mouse and keyboard into calls to the editor.   |
+| `panels/`  | The panel on the right: assets and properties.                                         |
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Every change goes the same way: `canvas/` or `panels/` → a method of `SchematicEditor` → new state → redraw and save.
+While something is dragged the editor only shows a preview. The document changes once, on the drop.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## How to add…
+
+Follow the steps in order. If you forget one, TypeScript almost always reports it.
+
+- **A kind of widget:** write its definition in `schematic/widgets/`, add it to `registry.ts`, and give it a picture in `panels/asset-preview.tsx`. Loading, saving, undo and resizing follow from the definition. A property that no other widget has also needs a row in `panels/properties-panel.tsx`.
+- **A type of node:** add it to `LEAF_TYPES` in `nodes/node.ts` and to `NODE_TYPES` in `nodes/node-trees.ts`. The API has to know it too.
+- **A type of workspace:** a type of node, and its page in `VIEWS` in `app/dashboard/workspace/[id]/workspace-view.tsx`.
+- **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard/layout.tsx`.
+- **Another source of telemetry:** write a `TelemetrySource`, and use it instead of `createLiveSource()` in `channels/telemetry.ts`.
+- **A page for channels:** fill in `app/dashboard/channel/[id]/page.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.
+
+## Tests
+
+Tests sit next to the code as `*.test.mjs` and run in Node without a browser or a build. For that, files without a screen import each other
+with a relative path and the extension (`"../model/geometry.ts"`). Files with a screen can use `@/`.

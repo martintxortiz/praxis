@@ -1,0 +1,143 @@
+import { axisOfDirection, growRect, segmentCrossesRect, type Point, type Rect } from "../model/geometry.ts";
+
+/** Finds the cheapest path along a grid of horizontal and vertical lines (the A* algorithm). */
+
+/** Lines closer than this to a widget are allowed but discouraged. */
+export const CLEARANCE = 3;
+const BEND_COST = 120;
+const TIGHT_GAP_COST = 240;
+const REVERSE_COST = BEND_COST * 2;
+/** High enough to only cross a widget when there is no other way. */
+const CROSSING_COST = 1e9;
+
+interface GridPosition {
+  /** Indexes into the grid's `xs` and `ys`. */
+  readonly column: number;
+  readonly row: number;
+  /** Direction pointing away from the widget. */
+  readonly out: Point;
+}
+
+const DIRECTIONS: readonly Point[] = [
+  { x: 1, y: 0 },
+  { x: -1, y: 0 },
+  { x: 0, y: 1 },
+  { x: 0, y: -1 },
+];
+
+export function findGridPath(
+  xs: readonly number[],
+  ys: readonly number[],
+  start: GridPosition,
+  end: GridPosition,
+  obstacles: readonly Rect[],
+): Point[] {
+  // A state is a grid crossing plus the axis the path arrived on, so that bends can be charged for.
+  const stateOf = (column: number, row: number, direction: Point) => (row * xs.length + column) * 2 + (axisOfDirection(direction) === "x" ? 0 : 1);
+  const columnOf = (state: number) => (state >> 1) % xs.length;
+  const rowOf = (state: number) => Math.floor((state >> 1) / xs.length);
+  const straightEnd = stateOf(end.column, end.row, end.out);
+  const bentEnd = straightEnd ^ 1;
+
+  const cost = new Float64Array(xs.length * ys.length * 2).fill(Infinity);
+  const previous = new Int32Array(cost.length).fill(-1);
+  const isDone = new Uint8Array(cost.length);
+  const distanceLeft = (column: number, row: number) => Math.abs(xs[column] - xs[end.column]) + Math.abs(ys[row] - ys[end.row]);
+
+  // Only obstacles near a grid line can be in the way of a step along it.
+  const roomy = obstacles.map((r) => growRect(r, CLEARANCE));
+  const nearColumn = xs.map((x) => roomy.filter((r) => x > r.x && x < r.x + r.width));
+  const nearRow = ys.map((y) => roomy.filter((r) => y > r.y && y < r.y + r.height));
+
+  const queue = new PriorityQueue();
+  const startState = stateOf(start.column, start.row, start.out);
+  cost[startState] = 0;
+  queue.push(startState, distanceLeft(start.column, start.row));
+  let bestTotal = Infinity;
+
+  while (queue.lowestCost < bestTotal) {
+    const state = queue.pop();
+    if (isDone[state]) continue;
+    isDone[state] = 1;
+    if (state === straightEnd || state === bentEnd) {
+      bestTotal = Math.min(bestTotal, cost[state] + (state === bentEnd ? BEND_COST : 0));
+      continue;
+    }
+
+    const column = columnOf(state),
+      row = rowOf(state);
+    const from = { x: xs[column], y: ys[row] };
+    for (const direction of DIRECTIONS) {
+      const nextColumn = column + direction.x,
+        nextRow = row + direction.y;
+      if (nextColumn < 0 || nextColumn >= xs.length || nextRow < 0 || nextRow >= ys.length) continue;
+      const next = stateOf(nextColumn, nextRow, direction);
+      if (isDone[next]) continue;
+
+      const to = { x: xs[nextColumn], y: ys[nextRow] };
+      const goesBack = column === start.column && row === start.row && direction.x === -start.out.x && direction.y === -start.out.y;
+      const arrivesFromBehind = nextColumn === end.column && nextRow === end.row && direction.x === end.out.x && direction.y === end.out.y;
+      let stepCost = Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+      if ((next & 1) !== (state & 1)) stepCost += BEND_COST;
+      stepCost += obstacleCost(from, to, direction.x !== 0 ? nearRow[row] : nearColumn[column]);
+      if (goesBack) stepCost += REVERSE_COST;
+      if (arrivesFromBehind) stepCost += REVERSE_COST;
+      const total = cost[state] + stepCost;
+      if (total >= cost[next]) continue;
+      cost[next] = total;
+      previous[next] = state;
+      queue.push(next, total + distanceLeft(nextColumn, nextRow));
+    }
+  }
+
+  let state = cost[straightEnd] <= cost[bentEnd] + BEND_COST ? straightEnd : bentEnd;
+  const path: Point[] = [];
+  if (cost[state] === Infinity) return path;
+  for (; state !== -1; state = previous[state]) path.push({ x: xs[columnOf(state)], y: ys[rowOf(state)] });
+  return path.reverse();
+}
+
+/** `roomy` are obstacles that include their clearance. */
+function obstacleCost(from: Point, to: Point, roomy: readonly Rect[]): number {
+  if (roomy.some((r) => segmentCrossesRect(from, to, growRect(r, -CLEARANCE - 0.5)))) return CROSSING_COST;
+  return roomy.some((r) => segmentCrossesRect(from, to, r)) ? TIGHT_GAP_COST : 0;
+}
+
+/** Binary heap: `pop` returns the state with the lowest cost. */
+class PriorityQueue {
+  private readonly items: { state: number; cost: number }[] = [];
+
+  get lowestCost() {
+    return this.items.length > 0 ? this.items[0].cost : Infinity;
+  }
+
+  push(state: number, cost: number) {
+    const { items } = this;
+    let i = items.length;
+    items.push({ state, cost });
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (items[parent].cost <= cost) break;
+      items[i] = items[parent];
+      i = parent;
+    }
+    items[i] = { state, cost };
+  }
+
+  pop(): number {
+    const { items } = this;
+    const { state } = items[0];
+    const last = items.pop()!;
+    if (items.length === 0) return state;
+    let i = 0;
+    for (;;) {
+      let child = i * 2 + 1;
+      if (child + 1 < items.length && items[child + 1].cost < items[child].cost) child++;
+      if (child >= items.length || last.cost <= items[child].cost) break;
+      items[i] = items[child];
+      i = child;
+    }
+    items[i] = last;
+    return state;
+  }
+}

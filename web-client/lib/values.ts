@@ -1,0 +1,56 @@
+/** Small helpers for checking and shaping plain values. Everything that enters the app from outside goes through these. */
+
+export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+export const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+
+export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+export function roundTo(value: number, decimals: number): number {
+  const scale = 10 ** decimals;
+  return Math.round(value * scale) / scale;
+}
+
+/** Copy of `source` with `item` added, or removed if it was already there. */
+export function toggled<T>(source: ReadonlySet<T>, item: T): Set<T> {
+  const next = new Set(source);
+  if (!next.delete(item)) next.add(item);
+  return next;
+}
+
+/** The item with the lowest `costOf`, if any is within `limit`. The first one wins a tie. */
+export function lowestBy<T>(items: Iterable<T>, costOf: (item: T) => number, limit = Infinity): T | undefined {
+  let best: T | undefined;
+  let bestCost = Infinity;
+  for (const item of items) {
+    const cost = costOf(item);
+    if (cost <= limit + 1e-9 && cost < bestCost) [best, bestCost] = [item, cost];
+  }
+  return best;
+}
+
+/** Leaves out what could not be read (null), and repeats of an id. */
+export function uniqueById<T extends { readonly id: string }>(items: readonly (T | null)[]): T[] {
+  const byId = new Map<string, T>();
+  for (const item of items) if (item && !byId.has(item.id)) byId.set(item.id, item);
+  return [...byId.values()];
+}
+
+/** `JSON.parse` that returns undefined instead of throwing. */
+export function parseJson(text: string | null | undefined): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Such as "12.3 MB". */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB"];
+  const power = Math.min(units.length - 1, Math.floor(Math.log10(Math.max(1, bytes)) / 3));
+  return `${(bytes / 1000 ** power).toFixed(power > 0 ? 1 : 0)} ${units[power]}`;
+}

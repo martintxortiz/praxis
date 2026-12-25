@@ -9,6 +9,9 @@
     "lint": "eslint",
     "test": "node --experimental-strip-types --test"
   },
+  "prettier": {
+    "printWidth": 150
+  },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
     "@carbon/icons-react": "^11.94.0",

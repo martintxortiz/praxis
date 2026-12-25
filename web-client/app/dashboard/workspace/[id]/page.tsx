@@ -1,46 +1,27 @@
 import { Suspense } from "react";
-import { WorkspaceLoading } from "@/components/workspace/workspace-loading";
-import { WorkspaceView } from "@/components/workspace/workspace-view";
-import { decodeRouteParam, findLeafNode } from "@/lib/nodes";
-import { getNodeContent, getNodes } from "@/lib/praxis-api";
-import { parseSchematicConnections, parseSchematicWidgets } from "@/lib/schematic";
+import { PageFrame } from "@/components/page-frame";
+import { fetchNode } from "@/features/nodes/api";
+import { decodeSegment } from "@/lib/routes";
+import { LoadingWorkspace, WorkspaceView } from "./workspace-view";
 
-async function WorkspaceContent({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const workspace = findLeafNode(
-    await getNodes("Workspaces"),
-    decodeRouteParam(id),
-  );
-  if (!workspace) return null;
-
-  if (workspace.type === "SCHEMATIC") {
-    const content = await getNodeContent(workspace.id);
-    if (!content) return null;
-    const initialWidgets = parseSchematicWidgets(content.components);
-    const initialConnections = parseSchematicConnections(content.connections, initialWidgets);
-    return (
-      <WorkspaceView
-        key={workspace.id}
-        workspace={workspace}
-        initialWidgets={initialWidgets}
-        initialConnections={initialConnections}
-      />
-    );
-  }
-
-  return <WorkspaceView key={workspace.id} workspace={workspace} />;
-}
-
-export default function WorkspacePage({
-  params,
-}: PageProps<"/dashboard/workspace/[id]">) {
+export default function WorkspacePage({ params }: PageProps<"/dashboard/workspace/[id]">) {
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
-      <WorkspaceContent params={params} />
+    <Suspense fallback={<LoadingWorkspace />}>
+      <Workspace params={params} />
     </Suspense>
   );
+}
+
+async function Workspace({ params }: Pick<PageProps<"/dashboard/workspace/[id]">, "params">) {
+  const node = await fetchNode(decodeSegment((await params).id));
+  if (!node.ok) {
+    return (
+      <PageFrame>
+        <p role="alert" className="m-auto text-[13px] text-neutral-400">
+          {node.error}
+        </p>
+      </PageFrame>
+    );
+  }
+  return node.value.isArchived ? <PageFrame /> : <WorkspaceView key={node.value.id} node={node.value} />;
 }

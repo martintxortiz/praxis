@@ -1,0 +1,396 @@
+import type { Connection, ConnectionEnd } from "../model/connection.ts";
+import {
+  cloneDocument,
+  copySelection,
+  createConnection,
+  mapChanged,
+  moveWidgets,
+  offsetToCenter,
+  patchDocument,
+  readDocument,
+  reorder,
+  resetWaypoints,
+  reverseConnections,
+  saveDocument,
+  stackingOptions,
+  withChanges,
+  type PatchSource,
+  type SavedSchematic,
+  type SchematicDocument,
+  type SchematicItem,
+  type StackingMove,
+} from "../model/document.ts";
+import { boundsOf, unionRects, type Point, type Rect } from "../model/geometry.ts";
+import { placeWidgets, type Layout, type PlacedWidget } from "../model/ports.ts";
+import { anchorJunctions, moveAnchors, type JunctionAnchors } from "../routing/junctions.ts";
+import { applyAnchors, resolveRoutes } from "../routing/routes.ts";
+import { failure, type Result } from "../../../lib/result.ts";
+import { rectOf, type Widget } from "../widgets/registry.ts";
+import { createHistory, record, redo, undo, type History } from "./history.ts";
+import { removeItems } from "./remove.ts";
+import { Saver } from "./saver.ts";
+
+interface Notice {
+  readonly text: string;
+  /** Stays until dismissed instead of disappearing by itself. */
+  readonly stays?: boolean;
+}
+
+/** Everything the panels and the canvas show. Replaced as a whole on every change, never modified. */
+export interface EditorState {
+  readonly document: SchematicDocument;
+  /** Ids of the selected widgets and connections. */
+  readonly selectedIds: ReadonlySet<string>;
+  /** Selected widgets are shown in front, until the user changes the stacking order. */
+  readonly raisesSelection: boolean;
+  readonly isEditing: boolean;
+  readonly isPropertiesOpen: boolean;
+  readonly notice: Notice | null;
+  readonly saveError: string | null;
+}
+
+interface CommitOptions {
+  /** Keeps junctions where these anchors say. */
+  readonly anchors?: JunctionAnchors;
+  /** Changes of the same group in quick succession are undone together. */
+  readonly group?: string;
+  readonly saveDelay?: number;
+}
+
+/** Content as stored on the server, and the ISO time it was stored. */
+interface StoredVersion {
+  readonly content: Readonly<Record<string, unknown>>;
+  readonly updatedAt: string;
+}
+
+const NOTHING: ReadonlySet<string> = new Set();
+/** Waits for a pause in typing or nudging before saving. */
+const SAVE_DELAY_MS = 250;
+const PASTE_STEP = 20;
+
+/** Shared by all schematics, so that parts can be copied from one to another. */
+let clipboard: { readonly copied: SchematicDocument; pasteCount: number } | null = null;
+
+/** One open schematic: its content, selection and undo history, and every command that changes them. */
+export class SchematicEditor {
+  private current: EditorState;
+  private history: History<SchematicDocument>;
+  private readonly saver: Saver<SchematicDocument, Result<string>>;
+  /** Time of the newest version on the server that this editor knows about. */
+  private updatedAt: string;
+  private readonly listeners = new Set<() => void>();
+  /** The document as it would be if the user let go now, while something is being dragged. */
+  private preview: { readonly document: SchematicDocument; readonly anchors?: JunctionAnchors } | null = null;
+  private cachedLayout: { readonly source: object; readonly layout: Layout; readonly autoSized: readonly PlacedWidget[] } | null = null;
+
+  /** `save` stores the content and returns the time it was stored. */
+  constructor({ content, updatedAt }: StoredVersion, save: (content: SavedSchematic) => Promise<Result<string>>) {
+    const { document, skipped } = readDocument(content);
+    this.updatedAt = updatedAt;
+    this.history = createHistory(document);
+    this.saver = new Saver(
+      (version) => save(saveDocument(version)).catch(() => failure("Couldn’t save schematic.")),
+      (result) => {
+        if (result.ok) this.updatedAt = result.value;
+        this.update({ saveError: result.ok ? null : result.error });
+      },
+    );
+    this.current = {
+      document,
+      selectedIds: NOTHING,
+      raisesSelection: true,
+      isEditing: false,
+      isPropertiesOpen: false,
+      notice:
+        skipped > 0
+          ? { text: `${skipped} ${skipped === 1 ? "item" : "items"} could not be read and will be removed by the next change.`, stays: true }
+          : null,
+      saveError: null,
+    };
+  }
+
+  // State. `subscribe` and `getState` are what React's useSyncExternalStore needs.
+
+  readonly getState = () => this.current;
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  private update(changes: Partial<EditorState>) {
+    this.current = { ...this.current, ...changes };
+    for (const listener of this.listeners) listener();
+  }
+
+  get selectedWidgets(): readonly Widget[] {
+    const { document, selectedIds } = this.current;
+    return selectedIds.size === 0 ? [] : document.widgets.filter((w) => selectedIds.has(w.id));
+  }
+
+  get selectedConnections(): readonly Connection[] {
+    const { document, selectedIds } = this.current;
+    return selectedIds.size === 0 ? [] : document.connections.filter((c) => selectedIds.has(c.id));
+  }
+
+  get canUndo() {
+    return this.history.past.length > 0;
+  }
+  get canRedo() {
+    return this.history.future.length > 0;
+  }
+  get canPaste() {
+    return clipboard !== null;
+  }
+  get stacking() {
+    return stackingOptions(this.current.document.widgets, this.current.selectedIds);
+  }
+
+  /** Where everything is now, including what is being dragged. */
+  get layout(): Layout {
+    const source = this.preview ?? this.current.document;
+    const cached = this.cachedLayout;
+    // Widgets without a size of their own grow and shrink with the live values they show.
+    const isCurrent = cached?.source === source && cached.autoSized.every(({ widget, rect }) => rectOf(widget).width === rect.width);
+    if (isCurrent) return cached.layout;
+
+    const { widgets, connections } = this.shownDocument;
+    const placed = placeWidgets(widgets);
+    const layout = { placed, routes: resolveRoutes(connections, placed, this.preview?.anchors) };
+    const autoSized = [...placed.values()].filter(({ widget }) => widget.width === undefined);
+    this.cachedLayout = { source, layout, autoSized };
+    return layout;
+  }
+
+  get shownDocument(): SchematicDocument {
+    return this.preview?.document ?? this.current.document;
+  }
+
+  /** Call when fonts or symbols change, because sizes and ports depend on them. */
+  forgetLayout() {
+    this.cachedLayout = null;
+  }
+
+  // Changing the document
+
+  /** Takes over a newer version from the server, unless there are changes here that still have to be saved. */
+  receive({ content, updatedAt }: StoredVersion) {
+    if (updatedAt <= this.updatedAt || this.saver.isBusy || this.current.saveError) return;
+    this.updatedAt = updatedAt;
+    const { document } = readDocument(content);
+    const isSame = JSON.stringify(saveDocument(document)) === JSON.stringify(saveDocument(this.current.document));
+    if (isSame) return; // Something else about the schematic changed, such as its name.
+    this.history = createHistory(document);
+    this.update({ document });
+    this.select(NOTHING);
+  }
+
+  showPreview(document: SchematicDocument, anchors?: JunctionAnchors) {
+    this.preview = { document, anchors };
+  }
+
+  clearPreview() {
+    this.preview = null;
+  }
+
+  /** Makes a new version of the document current, adds it to the undo history and saves it. */
+  commit(next: SchematicDocument, { anchors, group, saveDelay }: CommitOptions = {}): boolean {
+    this.preview = null;
+    if (next === this.current.document) return false;
+    const document = anchors ? { ...next, connections: applyAnchors(next.connections, placeWidgets(next.widgets), anchors) } : next;
+    this.history = record(this.history, document, group);
+    this.update({ document });
+    this.saver.schedule(document, saveDelay);
+    return true;
+  }
+
+  retrySave() {
+    this.saver.schedule(this.current.document);
+  }
+
+  /** Saves changes that are still waiting for a pause. */
+  flush() {
+    void this.saver.flush();
+  }
+
+  /** Remembers where junctions are, so they stay in place when these widgets move. */
+  anchorJunctions(movingIds: ReadonlySet<string> = NOTHING): JunctionAnchors {
+    return anchorJunctions(this.current.document.connections, this.layout.routes, movingIds);
+  }
+
+  /** Changes properties of the selection, or of the given items. */
+  edit(patch: PatchSource, ids: ReadonlySet<string> = this.current.selectedIds) {
+    const { document } = this.current;
+    const example = [...document.widgets, ...document.connections].find(({ id }) => ids.has(id));
+    if (!example) return;
+    const properties = Object.keys(typeof patch === "function" ? patch(example) : patch);
+    const group = `edit:${properties.join()}:${[...ids].join()}`;
+    this.commit(patchDocument(document, ids, patch), { anchors: this.anchorJunctions(ids), group, saveDelay: SAVE_DELAY_MS });
+  }
+
+  /** Turns each symbol from the angle it has now. */
+  rotateSelected(degrees: number) {
+    this.edit((item) => (item.kind === "symbol" ? { rotation: item.rotation + degrees } : {}));
+  }
+
+  nudge(by: Point) {
+    const { document, selectedIds } = this.current;
+    const anchors = moveAnchors(this.anchorJunctions(selectedIds), by);
+    const group = `nudge:${[...selectedIds].join()}`;
+    this.commit(moveWidgets(document, selectedIds, by), { anchors, group, saveDelay: SAVE_DELAY_MS });
+  }
+
+  add(added: SchematicDocument) {
+    if (added.widgets.length === 0) return;
+    const { widgets, connections } = this.current.document;
+    this.commit({ widgets: [...widgets, ...added.widgets], connections: [...connections, ...added.connections] });
+    this.select(idsOf([...added.widgets, ...added.connections]), { openProperties: true });
+  }
+
+  connect(from: ConnectionEnd, to: ConnectionEnd) {
+    const { document } = this.current;
+    const connection = createConnection(from, to);
+    this.commit({ ...document, connections: [...document.connections, connection] });
+    this.select(new Set([connection.id]), { openProperties: true });
+  }
+
+  /** Attaches one end of a connection somewhere else. */
+  reconnect(id: string, end: "from" | "to", to: ConnectionEnd) {
+    const { document } = this.current;
+    const anchors = new Map(this.anchorJunctions());
+    anchors.delete(id);
+    const connections = mapChanged(document.connections, (c) => (c.id === id ? { ...c, [end]: to, waypoints: undefined } : c));
+    this.commit({ ...document, connections }, { anchors });
+    this.select(new Set([id]), { openProperties: true });
+  }
+
+  reverseSelected() {
+    const { document, selectedIds } = this.current;
+    const connections = reverseConnections(document.connections, selectedIds);
+    this.commit(withChanges(document, { ...document, connections }), { anchors: this.anchorJunctions() });
+  }
+
+  resetSelectedPaths() {
+    const { document, selectedIds } = this.current;
+    const connections = resetWaypoints(document.connections, selectedIds);
+    this.commit(withChanges(document, { ...document, connections }), { anchors: this.anchorJunctions() });
+  }
+
+  reorderSelected(move: StackingMove) {
+    const { document, selectedIds } = this.current;
+    const widgets = reorder(document.widgets, selectedIds, move);
+    if (this.commit(withChanges(document, { ...document, widgets }))) this.update({ raisesSelection: false });
+  }
+
+  deleteSelected() {
+    this.remove(this.current.selectedIds);
+  }
+
+  private remove(ids: ReadonlySet<string>) {
+    const { document, blockedIds } = removeItems(this.current.document, ids, this.layout);
+    this.commit(document);
+    this.select(blockedIds);
+    const text = "Can’t remove a line while another connection taps into it. Detach or select the branched line too.";
+    this.update({ notice: blockedIds.size > 0 ? { text } : null });
+  }
+
+  private stepHistory(next: History<SchematicDocument> | null) {
+    if (!next) return;
+    const before = idsOf(allItems(this.current.document));
+    const items = allItems(next.present);
+    const restored = items.filter(({ id }) => !before.has(id));
+    const { selectedIds } = this.current;
+    this.history = next;
+    this.update({ document: next.present });
+    this.select(idsOf(restored.length > 0 ? restored : items.filter(({ id }) => selectedIds.has(id))));
+    this.saver.schedule(next.present, SAVE_DELAY_MS);
+  }
+
+  undo() {
+    this.stepHistory(undo(this.history));
+  }
+
+  redo() {
+    this.stepHistory(redo(this.history));
+  }
+
+  // Copying
+
+  copySelected(isCut = false): boolean {
+    const copied = copySelection(this.current.document, this.current.selectedIds);
+    if (!copied) return false;
+    // What was cut goes back to the same place first. A copy is always shown next to the original.
+    clipboard = { copied, pasteCount: isCut ? 0 : 1 };
+    return true;
+  }
+
+  cutSelected() {
+    if (this.copySelected(true)) this.remove(idsOf(this.selectedWidgets));
+  }
+
+  /** Pastes centred on `at`, or next to the previous paste. */
+  paste(at?: Point) {
+    if (!clipboard) return;
+    const { copied } = clipboard;
+    const step = { x: PASTE_STEP, y: PASTE_STEP };
+    if (!at) {
+      this.add(cloneDocument(copied, { x: step.x * clipboard.pasteCount, y: step.y * clipboard.pasteCount }));
+      clipboard.pasteCount++;
+      return;
+    }
+    const offset = offsetToCenter(copied, at);
+    const isOnOriginals = offset.x === 0 && offset.y === 0 && copied.widgets.every((w) => this.current.document.widgets.includes(w));
+    this.add(cloneDocument(copied, isOnOriginals ? step : offset));
+  }
+
+  duplicateSelected() {
+    const copied = copySelection(this.current.document, this.current.selectedIds);
+    if (copied) this.add(cloneDocument(copied, { x: PASTE_STEP, y: PASTE_STEP }));
+  }
+
+  // Selection and modes
+
+  select(ids: ReadonlySet<string>, { openProperties = false } = {}) {
+    const isPropertiesOpen = ids.size > 0 && (openProperties || this.current.isPropertiesOpen);
+    this.update({ selectedIds: ids, isPropertiesOpen, raisesSelection: true });
+  }
+
+  selectAll() {
+    this.select(idsOf(allItems(this.current.document)), { openProperties: true });
+  }
+
+  closeProperties() {
+    this.update({ isPropertiesOpen: false });
+  }
+
+  setEditing(isEditing: boolean) {
+    if (isEditing === this.current.isEditing) return;
+    if (!isEditing) {
+      this.flush();
+      this.select(NOTHING);
+    }
+    this.update({ isEditing });
+  }
+
+  toggleEditing() {
+    this.setEditing(!this.current.isEditing);
+  }
+
+  dismissNotice() {
+    this.update({ notice: null });
+  }
+
+  /** The area covered by the whole schematic, or by the selection. */
+  boundsOf(scope: "all" | "selection"): Rect | null {
+    const { selectedIds } = this.current;
+    const isIncluded = ([id]: readonly [string, unknown]) => scope === "all" || selectedIds.has(id);
+    const { placed, routes } = this.layout;
+    return unionRects([
+      ...[...placed].filter(isIncluded).map(([, { rect }]) => rect),
+      ...[...routes].filter(isIncluded).flatMap(([, route]) => boundsOf(route) ?? []),
+    ]);
+  }
+}
+
+const allItems = ({ widgets, connections }: SchematicDocument): readonly SchematicItem[] => [...widgets, ...connections];
+const idsOf = (items: readonly { readonly id: string }[]): ReadonlySet<string> => new Set(items.map(({ id }) => id));

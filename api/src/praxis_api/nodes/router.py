@@ -13,7 +13,7 @@ from praxis_api.nodes.models import (
     NodeUpdate,
     Tree,
     get_tree,
-    has_ancestor,
+    lineage,
 )
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -34,26 +34,20 @@ def list_nodes(
     /nodes?type=GROUP&type=SCHEMATIC   only these types
     /nodes?archived=true               only archived nodes (default: false)
     """
-    query = select(Node).order_by(col(Node.created_at))
+    roots = select(Node.id).where(col(Node.type) == NodeType.ROOT)
+    if tree:
+        roots = roots.where(col(Node.name) == tree)
+    subtree = roots.cte(recursive=True)
+    children = select(Node.id).where(col(Node.parent_id) == subtree.c.id)
     if not archived:
-        # Walk from active ROOT(s) through non-archived nodes so children of an archived GROUP aren't orphaned.
-        root_filters = [col(Node.type) == NodeType.ROOT, col(Node.archived).is_(False)]
-        if tree:
-            root_filters.append(col(Node.name) == tree)
-        subtree = select(Node.id).where(*root_filters).cte(recursive=True)
-        subtree = subtree.union_all(
-            select(Node.id).where(col(Node.parent_id) == subtree.c.id, col(Node.archived).is_(False))
-        )
-        query = query.where(col(Node.id).in_(select(subtree.c.id)))
-    else:
-        query = query.where(col(Node.archived).is_(True))
-        if tree:
-            subtree = select(Node.id).where(col(Node.type) == NodeType.ROOT, col(Node.name) == tree).cte(recursive=True)
-            subtree = subtree.union_all(select(Node.id).where(col(Node.parent_id) == subtree.c.id))
-            query = query.where(col(Node.id).in_(select(subtree.c.id)))
+        # Whatever is inside an archived GROUP is hidden along with it.
+        children = children.where(col(Node.archived).is_(False))
+    subtree = subtree.union_all(children)
+
+    query = select(Node).where(col(Node.id).in_(select(subtree.c.id)), col(Node.archived).is_(archived))
     if type:
         query = query.where(col(Node.type).in_(type))
-    return session.exec(query).all()
+    return session.exec(query.order_by(col(Node.created_at))).all()
 
 
 @nodes_router.get("/{node_id}", response_model=Node)
@@ -83,9 +77,7 @@ def create_node(node: NodeCreate, session: SessionDep):
 
 @nodes_router.patch("/{node_id}", response_model=Node)
 def update_node(node_id: UUID, patch: NodeUpdate, session: SessionDep):
-    db_node = session.get(Node, node_id)
-    if db_node is None:
-        raise HTTPException(status_code=404, detail="Node not found")
+    db_node = get_node(node_id, session)
     if db_node.type == NodeType.ROOT:
         raise HTTPException(status_code=422, detail="Root nodes cannot be modified")
 
@@ -94,7 +86,7 @@ def update_node(node_id: UUID, patch: NodeUpdate, session: SessionDep):
         parent = session.get(Node, updates["parent_id"])
         if parent is None:
             raise HTTPException(status_code=422, detail="Parent node not found")
-        if has_ancestor(session, parent, db_node.id):
+        if db_node in lineage(session, parent):
             raise HTTPException(status_code=422, detail="Cannot move a node into itself or its descendant")
         if get_tree(session, parent) != get_tree(session, db_node):
             raise HTTPException(status_code=422, detail="Cannot move a node to a different tree")

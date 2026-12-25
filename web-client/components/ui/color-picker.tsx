@@ -2,77 +2,75 @@
 
 import { Popover } from "@base-ui/react/popover";
 import { Close } from "@carbon/icons-react";
-import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/cn";
-import { hexToHsva, hsvaToHex, normalizeHexColor, type HsvaColor } from "@/lib/color";
-import { FOCUS_RING, POPUP_MOTION } from "@/lib/ui";
+import { hexToHsva, hsvaToHex, normalizeHexColor, type Hsva } from "@/lib/color";
+import { clamp } from "@/lib/values";
+import { FADE, FOCUS_RING, PANEL_FIELD } from "./styles";
 
-const CHECKER_STYLE: CSSProperties = {
-  backgroundColor: "#1b1b1b",
-  backgroundImage:
-    "linear-gradient(45deg, #2d2d2d 25%, transparent 25%), linear-gradient(-45deg, #2d2d2d 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #2d2d2d 75%), linear-gradient(-45deg, transparent 75%, #2d2d2d 75%)",
-  backgroundSize: "8px 8px",
-  backgroundPosition: "0 0, 0 4px, 4px -4px, -4px 0",
-};
-
-const HUE_GRADIENT =
-  "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
-const MIXED_SWATCH = "linear-gradient(135deg, #525252 0%, #525252 50%, #262626 50%, #262626 100%)";
+const CHECKERBOARD: CSSProperties = { background: "repeating-conic-gradient(#2d2d2d 0% 25%, #1b1b1b 0% 50%) 0 0 / 8px 8px" };
+const RAINBOW = "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
+const MIXED_SWATCH = "linear-gradient(135deg, #525252 50%, #262626 50%)";
 const NONE_SWATCH = "linear-gradient(135deg, transparent 44%, #525252 44%, #525252 56%, transparent 56%)";
+const THUMB = "pointer-events-none absolute rounded-[1px] border border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]";
 
-const SWATCH_PALETTE: readonly string[] = [
-  "#ffffff", "#dbdbdb", "#b8b8b8", "#9c9c9c", "#808080",
-  "#636363", "#464646", "#222222", "#141414", "#000000",
-  "#f23645", "#ff9800", "#ffeb3b", "#4caf50", "#089981",
-  "#00bcd4", "#2962ff", "#673ab7", "#9c27b0", "#e91e63",
-  "#fccbcd", "#ffe0b2", "#fff9c4", "#c8e6c9", "#ace5dc",
-  "#b2ebf2", "#bbd9fb", "#d1c4e9", "#e1bee7", "#f8bbd0",
-];
+const PRESETS = [
+  ["#ffffff", "#dbdbdb", "#b8b8b8", "#9c9c9c", "#808080", "#636363", "#464646", "#222222", "#141414", "#000000"],
+  ["#f23645", "#ff9800", "#ffeb3b", "#4caf50", "#089981", "#00bcd4", "#2962ff", "#673ab7", "#9c27b0", "#e91e63"],
+  ["#fccbcd", "#ffe0b2", "#fff9c4", "#c8e6c9", "#ace5dc", "#b2ebf2", "#bbd9fb", "#d1c4e9", "#e1bee7", "#f8bbd0"],
+].flat();
 
-const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+const unit = (n: number) => clamp(n, 0, 1);
 
-function dragSurface(onSample: (rx: number, ry: number) => void) {
-  const sample = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      onSample(clamp01((e.clientX - rect.left) / rect.width), clamp01((e.clientY - rect.top) / rect.height));
-    }
+/** Follows the pointer while it is pressed. Reports its position as fractions of the element's size. */
+function dragHandlers(onMove: (x: number, y: number) => void) {
+  const report = (e: PointerEvent<HTMLElement>) => {
+    const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
+    onMove(unit((e.clientX - left) / width), unit((e.clientY - top) / height));
   };
   return {
-    onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => {
+    onPointerDown(e: PointerEvent<HTMLElement>) {
       if (e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
-      sample(e);
+      report(e);
     },
-    onPointerMove: (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) sample(e);
+    onPointerMove(e: PointerEvent<HTMLElement>) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) report(e);
     },
   };
 }
 
-function ColorBarSlider({
+/** Which way an arrow key points, as [right, up]. */
+function arrowDirection(e: KeyboardEvent): [number, number] | null {
+  const direction = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as const)[e.key];
+  if (!direction) return null;
+  e.preventDefault();
+  return [...direction];
+}
+
+function Slider({
   label,
-  ratio,
+  value,
   max,
   step,
-  shiftStep,
-  wrap = false,
+  fastStep,
   thumbColor,
   style,
-  overlayGradient,
-  onRatioChange,
+  overlay,
+  onChange,
 }: {
   label: string;
-  ratio: number;
+  /** From 0 to 1. */
+  value: number;
+  /** What a value of 1 is called, such as 360 degrees. The steps use the same unit. */
   max: number;
   step: number;
-  shiftStep: number;
-  wrap?: boolean;
+  fastStep: number;
   thumbColor: string;
   style: CSSProperties;
-  overlayGradient?: string;
-  onRatioChange: (nextRatio: number) => void;
+  overlay?: string;
+  onChange: (value: number) => void;
 }) {
   return (
     <div
@@ -80,65 +78,37 @@ function ColorBarSlider({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={max}
-      aria-valuenow={Math.round(ratio * max)}
+      aria-valuenow={Math.round(value * max)}
       tabIndex={0}
-      {...dragSurface((rx) => onRatioChange(rx))}
+      {...dragHandlers(onChange)}
       onKeyDown={(e) => {
-        const d = (e.shiftKey ? shiftStep : step) / max;
-        if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-          e.preventDefault();
-          onRatioChange(wrap ? (ratio - d + 1) % 1 : clamp01(ratio - d));
-        } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-          e.preventDefault();
-          onRatioChange(wrap ? (ratio + d) % 1 : clamp01(ratio + d));
-        }
+        const direction = arrowDirection(e);
+        if (direction) onChange(value + ((direction[0] + direction[1]) * (e.shiftKey ? fastStep : step)) / max);
       }}
-      className={cn("relative h-3.5 w-full cursor-ew-resize select-none touch-none rounded-[2px]", FOCUS_RING)}
+      className={cn("relative h-3.5 w-full cursor-ew-resize touch-none select-none rounded-[2px]", FOCUS_RING)}
       style={style}
     >
-      {overlayGradient && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-[2px]"
-          style={{ background: overlayGradient }}
-        />
-      )}
+      {overlay && <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[2px]" style={{ background: overlay }} />}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 size-3.5 rounded-[1px] border border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]"
-        style={{ left: `calc(${clamp01(ratio)} * (100% - 14px))`, backgroundColor: thumbColor }}
+        className={cn(THUMB, "top-0 size-3.5")}
+        style={{ left: `calc(${value} * (100% - 14px))`, backgroundColor: thumbColor }}
       />
     </div>
   );
 }
 
-function ColorPickerContent({
-  value,
-  pickerFallback,
-  onChange,
-}: {
-  value: string | null;
-  pickerFallback: string;
-  onChange: (hex: string) => void;
-}) {
-  const [hsva, setHsva] = useState<HsvaColor>(() => hexToHsva(value ?? pickerFallback));
-  const externalHex = value ? normalizeHexColor(value) : null;
-  const active: HsvaColor =
-    externalHex && externalHex !== hsvaToHex(hsva)
-      ? (() => {
-          const parsed = hexToHsva(externalHex);
-          return parsed.s === 0 ? { ...parsed, h: hsva.h } : parsed;
-        })()
-      : hsva;
-
-  const commit = (next: HsvaColor) => {
-    setHsva(next);
+function ColorPicker({ value, isSet, onChange }: { value: string; isSet: boolean; onChange: (hex: string) => void }) {
+  const [picked, setPicked] = useState<Hsva>(() => hexToHsva(value));
+  // A hex code cannot tell the hue of a grey, so what was picked is kept for as long as it matches `value`.
+  const color = hsvaToHex(picked) === normalizeHexColor(value) ? picked : withKnownHue(hexToHsva(value), picked);
+  const pick = (changes: Partial<Hsva>) => {
+    const next = { ...color, ...changes };
+    setPicked(next);
     onChange(hsvaToHex(next));
   };
-
-  const hueColor = `hsl(${Math.round(active.h)}, 100%, 50%)`;
-  const opaqueHex = hsvaToHex({ ...active, a: 1 });
-  const liveHex = hsvaToHex(active);
+  const hueColor = `hsl(${Math.round(color.h)}, 100%, 50%)`;
+  const opaque = hsvaToHex({ ...color, a: 1 });
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -147,18 +117,16 @@ function ColorPickerContent({
         aria-label="Color saturation and brightness"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(active.s * 100)}
-        aria-valuetext={liveHex}
+        aria-valuenow={Math.round(color.s * 100)}
+        aria-valuetext={hsvaToHex(color)}
         tabIndex={0}
-        {...dragSurface((rx, ry) => commit({ ...active, s: rx, v: 1 - ry }))}
+        {...dragHandlers((x, y) => pick({ s: x, v: 1 - y }))}
         onKeyDown={(e) => {
-          const d = e.shiftKey ? 0.1 : 0.02;
-          if (e.key === "ArrowLeft") { e.preventDefault(); commit({ ...active, s: clamp01(active.s - d) }); }
-          else if (e.key === "ArrowRight") { e.preventDefault(); commit({ ...active, s: clamp01(active.s + d) }); }
-          else if (e.key === "ArrowUp") { e.preventDefault(); commit({ ...active, v: clamp01(active.v + d) }); }
-          else if (e.key === "ArrowDown") { e.preventDefault(); commit({ ...active, v: clamp01(active.v - d) }); }
+          const direction = arrowDirection(e);
+          const step = e.shiftKey ? 0.1 : 0.02;
+          if (direction) pick({ s: unit(color.s + direction[0] * step), v: unit(color.v + direction[1] * step) });
         }}
-        className={cn("relative h-36 w-full cursor-crosshair select-none touch-none rounded-[2px]", FOCUS_RING)}
+        className={cn("relative h-36 w-full cursor-crosshair touch-none select-none rounded-[2px]", FOCUS_RING)}
         style={{ backgroundColor: hueColor }}
       >
         <div
@@ -168,54 +136,50 @@ function ColorPickerContent({
         />
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-[1px] border border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]"
-          style={{ left: `${active.s * 100}%`, top: `${(1 - active.v) * 100}%`, backgroundColor: opaqueHex }}
+          className={cn(THUMB, "size-3 -translate-x-1/2 -translate-y-1/2")}
+          style={{ left: `${color.s * 100}%`, top: `${(1 - color.v) * 100}%`, backgroundColor: opaque }}
         />
       </div>
 
-      <ColorBarSlider
+      <Slider
         label="Hue"
-        ratio={active.h / 360}
+        value={color.h / 360}
         max={360}
         step={3}
-        shiftStep={15}
-        wrap
+        fastStep={15}
         thumbColor={hueColor}
-        style={{ background: HUE_GRADIENT }}
-        onRatioChange={(rx) => commit({ ...active, h: rx * 360 })}
+        style={{ background: RAINBOW }}
+        // Past either end it continues at the other one. Dragging can reach 1 itself.
+        onChange={(hue) => pick({ h: (hue < 0 || hue > 1 ? (hue + 1) % 1 : hue) * 360 })}
       />
-
-      <ColorBarSlider
+      <Slider
         label="Opacity"
-        ratio={active.a}
+        value={color.a}
         max={100}
         step={2}
-        shiftStep={10}
-        thumbColor={liveHex}
-        style={CHECKER_STYLE}
-        overlayGradient={`linear-gradient(to right, transparent, ${opaqueHex})`}
-        onRatioChange={(rx) => commit({ ...active, a: rx })}
+        fastStep={10}
+        thumbColor={hsvaToHex(color)}
+        style={CHECKERBOARD}
+        overlay={`linear-gradient(to right, transparent, ${opaque})`}
+        onChange={(alpha) => pick({ a: unit(alpha) })}
       />
 
       <div role="group" aria-label="Color presets" className="grid grid-cols-10 gap-1 pt-0.5">
-        {SWATCH_PALETTE.map((swatch) => {
-          const isCurrent = value !== null && opaqueHex === swatch && active.a > 0;
+        {PRESETS.map((preset) => {
+          const isCurrent = isSet && opaque === preset && color.a > 0;
           return (
             <button
-              key={swatch}
+              key={preset}
               type="button"
-              aria-label={swatch}
+              aria-label={preset}
               aria-pressed={isCurrent}
-              onClick={() => {
-                const p = hexToHsva(swatch);
-                commit({ h: p.s === 0 ? active.h : p.h, s: p.s, v: p.v, a: active.a > 0 ? active.a : 1 });
-              }}
+              onClick={() => pick({ ...withKnownHue(hexToHsva(preset), color), a: color.a || 1 })}
               className={cn(
                 "h-4.5 w-full cursor-pointer rounded-[2px] transition-transform hover:scale-110",
                 FOCUS_RING,
                 isCurrent && "ring-1 ring-white ring-offset-1 ring-offset-surface-dialog",
               )}
-              style={{ backgroundColor: swatch }}
+              style={{ backgroundColor: preset }}
             />
           );
         })}
@@ -224,90 +188,70 @@ function ColorPickerContent({
   );
 }
 
-export function ColorPickerField({
-  inputId,
+const withKnownHue = (color: Hsva, previous: Hsva): Hsva => (color.s === 0 ? { ...color, h: previous.h } : color);
+
+/** Text field for a hex colour, with a swatch that opens the picker. */
+export function ColorField({
+  id,
   label,
   value,
-  mixed,
-  pickerFallback,
-  allowClear = false,
-  surfaceClassName = "rounded-[2px] bg-surface-hover hover:bg-surface-active",
+  fallback,
+  canClear,
   onChange,
 }: {
-  inputId: string;
+  id: string;
   label: string;
-  value: string | null;
-  mixed: boolean;
-  pickerFallback: string;
-  allowClear?: boolean;
-  surfaceClassName?: string;
-  onChange: (next: string) => void;
+  /** Null means no colour, undefined means that the edited items differ. */
+  value: string | null | undefined;
+  /** Where the picker starts when there is no colour yet. */
+  fallback: string;
+  canClear: boolean;
+  /** Called with an empty string when the colour is cleared. */
+  onChange: (value: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
-
-  const commitDraft = () => {
-    if (draft !== null && allowClear && draft.trim() === "") onChange("");
+  const change = (next: string) => {
     setDraft(null);
+    onChange(next);
   };
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <div
-        className={cn(
-          surfaceClassName,
-          "flex h-7 w-full min-w-0 items-center gap-2 px-1.5 focus-within:outline-1 focus-within:outline-neutral-400",
-        )}
-      >
+    <Popover.Root>
+      <div className={cn(PANEL_FIELD, "flex h-7 w-full min-w-0 items-center gap-2 px-1.5 focus-within:outline-1 focus-within:outline-neutral-400")}>
         <Popover.Trigger
           aria-label={`Pick ${label.toLowerCase()}`}
           className={cn("relative size-4 shrink-0 cursor-pointer overflow-hidden rounded-[2px]", FOCUS_RING)}
-          style={value && !mixed ? CHECKER_STYLE : { backgroundColor: "#151515" }}
+          style={value ? CHECKERBOARD : { backgroundColor: "#151515" }}
         >
-          <span
-            aria-hidden="true"
-            className="absolute inset-0"
-            style={
-              mixed
-                ? { background: MIXED_SWATCH }
-                : value
-                  ? { backgroundColor: value }
-                  : { backgroundImage: NONE_SWATCH }
-            }
-          />
+          <span aria-hidden="true" className="absolute inset-0" style={{ background: value ?? (value === null ? NONE_SWATCH : MIXED_SWATCH) }} />
         </Popover.Trigger>
 
         <input
-          id={inputId}
+          id={id}
           type="text"
           spellCheck={false}
           autoComplete="off"
-          value={draft ?? (mixed ? "" : (value ?? ""))}
-          placeholder={mixed ? "Mixed" : allowClear ? "None" : pickerFallback}
+          value={draft ?? value ?? ""}
+          placeholder={value === undefined ? "Mixed" : canClear ? "None" : fallback}
           onChange={(e) => {
-            const raw = e.target.value;
-            setDraft(raw);
-            if (allowClear && raw.trim() === "") {
-              onChange("");
-              return;
-            }
-            const normalized = normalizeHexColor(raw);
-            if (normalized) onChange(normalized);
+            setDraft(e.target.value);
+            const isCleared = canClear && e.target.value.trim() === "";
+            const next = isCleared ? "" : normalizeHexColor(e.target.value);
+            if (next !== null) onChange(next);
           }}
           onFocus={(e) => e.currentTarget.select()}
-          onBlur={commitDraft}
+          onBlur={() => setDraft(null)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { commitDraft(); e.currentTarget.blur(); }
-            else if (e.key === "Escape") { setDraft(null); e.currentTarget.blur(); }
+            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
           }}
           className="w-full min-w-0 bg-transparent font-mono text-[13px] text-neutral-100 placeholder:font-sans placeholder:text-neutral-500 focus:outline-none"
         />
 
-        {allowClear && (value !== null || mixed) && (
+        {canClear && value !== null && (
           <button
             type="button"
             aria-label={`Clear ${label.toLowerCase()}`}
-            onClick={() => { setDraft(null); onChange(""); }}
+            onClick={() => change("")}
             className={cn(
               "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[2px] text-neutral-400 hover:text-neutral-100",
               FOCUS_RING,
@@ -320,12 +264,8 @@ export function ColorPickerField({
 
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50 outline-none">
-          <Popover.Popup className={cn("w-61 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none", POPUP_MOTION)}>
-            <ColorPickerContent
-              value={mixed ? null : value}
-              pickerFallback={pickerFallback}
-              onChange={(hex) => { setDraft(null); onChange(hex); }}
-            />
+          <Popover.Popup className={cn("w-61 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none", FADE)}>
+            <ColorPicker value={value ?? fallback} isSet={Boolean(value)} onChange={change} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

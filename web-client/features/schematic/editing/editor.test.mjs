@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { endPoint } from "../model/ports.ts";
+import { SchematicEditor } from "./editor.ts";
+import { Saver } from "./saver.ts";
+
+const box = (id, x, y) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60 });
+const at = (widgetId, side) => ({ widgetId, side });
+const tap = (connectionId, t) => ({ kind: "tap", connectionId, t });
+const CONTENT = {
+  components: [box("a", 0, 0), box("b", 400, 0), box("c", 200, 300)],
+  connections: [
+    { id: "main", from: at("a", "right"), to: at("b", "left") },
+    { id: "branch", from: tap("main", 0.5), to: at("c", "top") },
+  ],
+};
+const open = (content = CONTENT, save = async () => ({ ok: true, value: "2" })) => new SchematicEditor({ content, updatedAt: "1" }, save);
+const idsIn = (editor) => [...editor.getState().document.widgets, ...editor.getState().document.connections].map((item) => item.id);
+const select = (editor, ...ids) => editor.select(new Set(ids));
+const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("undo and redo step through edits, and quick repeats of one edit are a single step", () => {
+  const editor = open();
+  select(editor, "a");
+  editor.edit({ label: "T" });
+  editor.edit({ label: "Ta" });
+  editor.nudge({ x: 1, y: 0 });
+  editor.undo();
+  assert.deepEqual([editor.selectedWidgets[0].x, editor.selectedWidgets[0].label], [0, "Ta"]);
+  editor.undo();
+  assert.equal(editor.selectedWidgets[0].label, "");
+  assert.ok(!editor.canUndo);
+  editor.redo();
+  editor.redo();
+  assert.equal(editor.selectedWidgets[0].x, 1);
+});
+
+test("junctions stay where they are when their line changes shape", () => {
+  const editor = open();
+  const junction = () => endPoint(editor.getState().document.connections[1].from, editor.layout);
+  const before = junction();
+  select(editor, "b");
+  editor.nudge({ x: 150, y: 0 });
+  assert.ok(Math.abs(junction().x - before.x) < 0.5);
+  select(editor, "main");
+  editor.reverseSelected();
+  assert.ok(Math.abs(junction().x - before.x) < 0.5);
+});
+
+test("a line that another one branches from is kept, and the user is told why", () => {
+  const editor = open();
+  select(editor, "main");
+  editor.deleteSelected();
+  assert.ok(idsIn(editor).includes("main"));
+  assert.match(editor.getState().notice.text, /taps into it/);
+  select(editor, "main", "branch");
+  editor.deleteSelected();
+  assert.deepEqual(idsIn(editor), ["a", "b", "c"]);
+  assert.equal(editor.getState().notice, null);
+});
+
+test("deleting a widget joins the lines that met at its connection", () => {
+  const editor = open();
+  select(editor, "b");
+  editor.deleteSelected();
+  const { connections } = editor.getState().document;
+  assert.equal(connections.length, 1);
+  assert.deepEqual([connections[0].from.widgetId, connections[0].to.widgetId].sort(), ["a", "c"]);
+});
+
+test("copied parts can be pasted into another schematic, and cut parts return to their place", () => {
+  const source = open(),
+    target = open({});
+  select(source, "a", "b");
+  source.cutSelected();
+  assert.deepEqual(idsIn(source), ["c"]);
+  target.paste();
+  assert.deepEqual(
+    target.selectedWidgets.map((w) => w.x),
+    [0, 400],
+  );
+  assert.equal(target.selectedConnections.length, 1);
+  target.paste();
+  assert.deepEqual(
+    target.selectedWidgets.map((w) => w.x),
+    [20, 420],
+  );
+});
+
+test("changes are saved, and a failed save is reported until a retry works", async () => {
+  const results = [
+      { ok: false, error: "Offline" },
+      { ok: true, value: "2" },
+    ],
+    saved = [];
+  const editor = open(CONTENT, async (content) => (saved.push(content), results.shift()));
+  select(editor, "a");
+  editor.edit({ label: "Tank" });
+  editor.flush();
+  await pause();
+  assert.equal(editor.getState().saveError, "Offline");
+  editor.retrySave();
+  await pause();
+  assert.equal(editor.getState().saveError, null);
+  assert.deepEqual(
+    saved.map((content) => content.components[0].label),
+    ["Tank", "Tank"],
+  );
+});
+
+test("a newer version from the server replaces the content, but never unsaved changes", async () => {
+  const editor = open();
+  const newer = (updatedAt) => ({ content: { components: [box("z", 0, 0)] }, updatedAt });
+  editor.receive(newer("0"));
+  assert.ok(idsIn(editor).includes("a"), "older than what is shown");
+  select(editor, "a");
+  editor.edit({ label: "Mine" });
+  editor.receive(newer("3"));
+  assert.equal(editor.selectedWidgets[0].label, "Mine");
+  editor.flush();
+  await pause();
+  editor.receive(newer("3"));
+  assert.deepEqual(idsIn(editor), ["z"]);
+  assert.ok(!editor.canUndo);
+});
+
+test("only the latest version is saved when several arrive during a save", async () => {
+  const saved = [],
+    reported = [];
+  let finish;
+  const saver = new Saver(
+    (value) => (saved.push(value), new Promise((resolve) => (finish = resolve))),
+    (result) => reported.push(result),
+  );
+  saver.schedule("first");
+  void saver.flush();
+  saver.schedule("second");
+  saver.schedule("third");
+  assert.ok(saver.isBusy);
+  finish("one");
+  await pause();
+  finish("three");
+  await pause();
+  assert.deepEqual([saved, reported, saver.isBusy], [["first", "third"], ["three"], false]);
+});
