@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { LiveTelemetryConfig } from "@/features/channels/live-config";
 import { DeviceTreePanel } from "@/features/devices/device-tree-panel";
 import { getNodes } from "@/features/nodes/api";
 import { NodeTreePanel } from "@/features/nodes/node-tree-panel";
@@ -9,6 +11,9 @@ import { Sidebar } from "@/features/shell/sidebar";
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
     <NodesProvider promises={{ Workspaces: getNodes("Workspaces"), Channels: getNodes("Channels") }}>
+      <Suspense fallback={null}>
+        <LiveTelemetryConfig />
+      </Suspense>
       <div className="flex h-screen w-full flex-col overflow-hidden bg-surface text-white">
         <Header />
         <div className="flex min-h-0 flex-1">

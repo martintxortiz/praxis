@@ -17,6 +17,7 @@ export function createSimulator(): TelemetrySource {
 
   return {
     latest: (channel) => values.get(channel),
+    time: () => Date.now(),
     subscribe(channel, listener) {
       const channelListeners = listeners.get(channel) ?? new Set();
       listeners.set(channel, channelListeners.add(listener));

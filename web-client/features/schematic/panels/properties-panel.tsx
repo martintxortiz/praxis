@@ -2,26 +2,41 @@
 
 import { ArrowLeft, ArrowsHorizontal, Reset, RotateClockwise, RotateCounterclockwise } from "@carbon/icons-react";
 import { Suspense, type ReactNode } from "react";
-import { SelectControl, type Option } from "@/components/ui/form-controls";
+import { SearchSelectControl, type Option } from "@/components/ui/form-controls";
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PANEL_FIELD, SECTION_HEADER } from "@/components/ui/styles";
+import { channelUnits } from "@/features/channels/units";
 import { channelKey, isLeaf } from "@/features/nodes/node";
 import { NODE_TYPES } from "@/features/nodes/node-trees";
 import { useNodes } from "@/features/nodes/nodes-context";
 import { cn } from "@/lib/cn";
 import type { SchematicEditor } from "../editing/editor";
+import { connectionFields } from "../model/connection";
 import type { ItemPatch, SchematicItem } from "../model/document";
 import { COLORS } from "../model/style";
 import { channelWidget } from "../widgets/channel";
-import type { WidgetOf } from "../widgets/definition";
+import { chartWidget } from "../widgets/chart";
+import { labelFields } from "../widgets/outside-label";
 import { definitionOf } from "../widgets/registry";
 import { sequenceWidget } from "../widgets/sequence";
 import { isValve, symbolOf, symbolPreset, symbolStrokeWidth } from "../widgets/symbol";
 import { toggleWidget } from "../widgets/toggle";
 import { useEditorState } from "../use-editor-state";
 import { CheckboxRow, ChoiceRow, ColorRow, NumberRow, Row, TextRow, commonValue } from "./fields";
-import { ARROWS, LABEL_POSITIONS, LABEL_SHAPES, LINE_STYLES, SEQUENCE_STATES, SIZES, TEXT_ALIGNMENTS, VALVE_STATES } from "./options";
+import {
+  ARROWS,
+  CURVES,
+  LABEL_POSITIONS,
+  LABEL_SHAPES,
+  LINE_STYLES,
+  RANGES,
+  SEQUENCE_STATES,
+  SIZES,
+  TEXT_ALIGNMENTS,
+  VALVE_STATES,
+  labelSizeFor,
+} from "./options";
 
 /** Edits what is selected on the schematic. */
 export function PropertiesPanel({ editor }: { editor: SchematicEditor }) {
@@ -64,6 +79,12 @@ function nameOf(item: SchematicItem): string {
   return (item.kind === "symbol" && symbolOf(item)?.name) || definitionOf(item.kind).name;
 }
 
+const mediumLabelSize = (item: SchematicItem) => (item.kind === "connection" ? connectionFields : labelFields).labelSize.fallback;
+
+/** The preset matching the item's label size, or null for a size that was typed before there were presets. */
+const labelPreset = (item: SchematicItem) =>
+  SIZES.find(({ value }) => "labelSize" in item && item.labelSize === labelSizeFor(value, mediumLabelSize(item)))?.value ?? null;
+
 /** Most properties are shown when everything that is selected has them. */
 function Properties({ editor, items }: { editor: SchematicEditor; items: readonly SchematicItem[] }) {
   type Key = keyof ItemPatch;
@@ -80,10 +101,12 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
   const allAre = (kind: SchematicItem["kind"]) => items.every((item) => item.kind === kind);
   const hasConnections = items.some((item) => item.kind === "connection");
   const hasCard = (item: SchematicItem) => "size" in item;
+  const haveOwnSize = items.every((item) => item.kind === "box" || item.kind === "chart");
   const single = items.length === 1 ? items[0] : null;
   /** The corners of arrow-shaped labels cannot be rounded. */
   const radii = items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []));
   const sizes = items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null));
+  const levelUnit = channelUnits.get(commonValue(valuesOf("channel")) ?? "");
   const toggleSides = [
     { value: "left", label: commonValue(valuesOf("leftLabel")) || "Left" },
     { value: "right", label: commonValue(valuesOf("rightLabel")) || "Right" },
@@ -101,12 +124,19 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
       <TextRow
         label="Text"
         values={valuesOf("label")}
-        placeholder={single?.kind === "channel" ? single.channel || "Value" : undefined}
+        placeholder={single?.kind === "channel" || single?.kind === "chart" ? single.channel || nameOf(single) : undefined}
         onChange={setLabel}
       />
       {valuesOf("showLabel").length > 0 && <CheckboxRow label="Show" {...bind("showLabel")} />}
       {allHave("labelPosition") && <ChoiceRow label="Position" options={LABEL_POSITIONS} {...bind("labelPosition")} />}
-      {allHave("labelSize") && <NumberRow label="Size" {...bind("labelSize")} />}
+      {allHave("labelSize") && (
+        <ChoiceRow
+          label="Size"
+          options={SIZES}
+          values={items.map(labelPreset)}
+          onChange={(size) => editor.edit((item) => ({ labelSize: labelSizeFor(size, mediumLabelSize(item)) }))}
+        />
+      )}
 
       <Heading>Appearance</Heading>
       {allHave("fillColor") && <ColorRow label="Fill Color" fallback={COLORS.card} canClear={!items.every(hasCard)} {...bind("fillColor")} />}
@@ -127,9 +157,9 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
           <ChoiceRow label="Arrows" options={ARROWS} {...bind("arrow")} />
         </>
       ) : (
-        !hasConnections && (allAre("box") || !items.some((item) => item.kind === "box")) && <Heading>Element</Heading>
+        !hasConnections && (haveOwnSize || !items.some((item) => item.kind === "box")) && <Heading>Element</Heading>
       )}
-      {allAre("box") && (
+      {haveOwnSize && (
         <>
           <NumberRow label="Width" fastStep={10} values={valuesOf("width")} onChange={(width) => editor.edit({ width })} />
           <NumberRow label="Height" fastStep={10} values={valuesOf("height")} onChange={(height) => editor.edit({ height })} />
@@ -163,12 +193,28 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
           <TextRow label="Subtitle" placeholder={sequenceWidget.fields.subtitle.fallback} {...bind("subtitle")} />
         </>
       )}
-      {allAre("channel") && (
+      {allHave("channel") && (
         <>
           <Heading>Source</Heading>
           <Suspense>
-            <ChannelRow editor={editor} widgets={items.filter((item) => item.kind === "channel")} />
+            <ChannelRow editor={editor} widgets={items.filter((item) => "channel" in item)} />
           </Suspense>
+          {allAre("box") && valuesOf("channel").some(Boolean) && (
+            <>
+              <ColorRow label="Level Color" fallback={COLORS.accent} {...bind("levelColor")} />
+              <NumberRow label="Min" unit={levelUnit} fastStep={10} {...bind("minValue")} />
+              <NumberRow label="Max" unit={levelUnit} fastStep={10} {...bind("maxValue")} />
+            </>
+          )}
+          {allAre("chart") && (
+            <>
+              <ChoiceRow label="Time Range" options={RANGES} {...bind("timeRange")} />
+              <Heading>Line</Heading>
+              <ColorRow label="Line Color" fallback={chartWidget.fields.lineColor.fallback} {...bind("lineColor")} />
+              <NumberRow label="Line Width" step={0.5} fastStep={2} {...bind("lineWidth")} />
+              <ChoiceRow label="Curve" options={CURVES} {...bind("curve")} />
+            </>
+          )}
         </>
       )}
     </div>
@@ -191,8 +237,8 @@ function RotateButton({ degrees, editor }: { degrees: 90 | -90; editor: Schemati
   );
 }
 
-/** Chooses the telemetry channel that value widgets show. */
-function ChannelRow({ editor, widgets }: { editor: SchematicEditor; widgets: readonly WidgetOf<typeof channelWidget>[] }) {
+/** Chooses the telemetry channel that value widgets, charts and boxes show. */
+function ChannelRow({ editor, widgets }: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { channel: string }>[] }) {
   const channels = useNodes("Channels").filter(isLeaf);
   const value = commonValue(widgets.map((widget) => widget.channel));
   const options: Option<string>[] = [
@@ -204,12 +250,12 @@ function ChannelRow({ editor, widgets }: { editor: SchematicEditor; widgets: rea
 
   const choose = (channel: string) => {
     const name = options.find((option) => option.value === channel)?.label;
-    const isUntitled = widgets.length === 1 && ["", channelWidget.initial?.label].includes(widgets[0].label);
+    const isUntitled = widgets.length === 1 && widgets[0].kind === "channel" && ["", channelWidget.initial?.label].includes(widgets[0].label);
     editor.edit(channel && isUntitled ? { channel, label: name } : { channel });
   };
   return (
     <Row label="Channel">
-      <SelectControl label="Channel" options={options} value={value} onChange={choose} />
+      <SearchSelectControl label="Channel" options={options} value={value} onChange={choose} />
     </Row>
   );
 }

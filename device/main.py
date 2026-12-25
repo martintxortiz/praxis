@@ -11,7 +11,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
 device = Device(
     os.getenv("DEVICE_ID", "simulator"),
-    url=os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest"),
+    # url=os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest"),
+    url=os.getenv("PRAXIS_INGEST_URL", "wss://api.atalase.tech/api/v1/ws/ingest"),
 )
 device.create_channel("sim_tank_p", unit="bar", type=float)
 device.create_channel("sim_tank_t", unit="°K", type=float)
@@ -27,7 +28,7 @@ while True:
             "sim_tank_t": 90 + 2 * math.sin(0.2 * t),
             "sim_flow": 12 + 3 * math.sin(0.8 * t),
             "sim_bus_v": 28 + 0.3 * math.sin(2 * t),
-            "tank_fill_pct": 50 + 45 * math.sin(0.1 * t),
+            "tank_fill_pct": 50 + 50 * math.sin(0.1 * t),
         }
     )
     time.sleep(0.05)

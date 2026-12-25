@@ -1,4 +1,4 @@
-import { isRecord, parseJson } from "../../lib/values.ts";
+import { isFiniteNumber, isRecord, parseJson } from "../../lib/values.ts";
 import type { TelemetrySource, TelemetryValue } from "./telemetry.ts";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
@@ -14,34 +14,67 @@ const isValue = (value: unknown): value is TelemetryValue => value === null || [
  * The API only sends the channels someone listens to, and only when they change.
  * Without a connection there are no values, so an old value is never shown as if it were live.
  */
-export function createLiveSource(url: string) {
+export function createLiveSource(initialUrl = "") {
   const listeners = new Map<string, Set<() => void>>();
   const values = new Map<string, TelemetryValue>();
+  const times = new Map<string, number>();
   const stateListeners = new Set<() => void>();
   const treeListeners = new Set<() => void>();
   const bytes = { received: 0, sent: 0 };
+  let url = initialUrl;
   let state: ConnectionState = "connecting";
   let socket: WebSocket | null = null;
   let isStarted = false;
   let wasLost = false;
   let isChoiceQueued = false;
   let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const notifyState = () => {
+    for (const listener of stateListeners) listener();
+  };
 
   const setState = (next: ConnectionState) => {
     if (state === next) return;
     state = next;
-    for (const listener of stateListeners) listener();
+    notifyState();
   };
+
+  function setUrl(nextUrl: string) {
+    if (!nextUrl || nextUrl === url) return;
+    url = nextUrl;
+    clearTimeout(silenceTimer);
+    clearTimeout(retryTimer);
+    if (socket) {
+      const previous = socket;
+      socket = null;
+      previous.close();
+      const lost = [...values.keys()];
+      values.clear();
+      for (const channel of lost) notify(channel);
+    }
+    state = "connecting";
+    notifyState();
+    if (isStarted) connect();
+  }
 
   function start() {
     if (isStarted) return;
     isStarted = true;
-    connect();
+    if (url) connect();
   }
 
   function connect() {
+    if (!url) return;
+    clearTimeout(retryTimer);
     setState("connecting");
-    const opened = new WebSocket(url);
+    let opened: WebSocket;
+    try {
+      opened = new WebSocket(url);
+    } catch {
+      disconnect();
+      return;
+    }
     socket = opened;
     expectMessage();
     opened.onopen = () => {
@@ -76,7 +109,7 @@ export function createLiveSource(url: string) {
     values.clear();
     setState("disconnected");
     for (const channel of lost) notify(channel);
-    setTimeout(connect, RETRY_MS);
+    retryTimer = setTimeout(connect, RETRY_MS);
   }
 
   function receive(data: unknown) {
@@ -86,9 +119,12 @@ export function createLiveSource(url: string) {
     const message = parseJson(data);
     if (!isRecord(message)) return;
     if (isRecord(message.values)) {
+      const measuredAt = isRecord(message.times) ? message.times : {};
       for (const [channel, value] of Object.entries(message.values)) {
         if (!listeners.has(channel) || !isValue(value)) continue;
+        const time = measuredAt[channel];
         values.set(channel, value);
+        times.set(channel, isFiniteNumber(time) ? time : Date.now());
         notify(channel);
       }
     }
@@ -122,6 +158,7 @@ export function createLiveSource(url: string) {
 
   const source: TelemetrySource = {
     latest: (channel) => values.get(channel),
+    time: (channel) => times.get(channel),
     subscribe(channel, listener) {
       const channelListeners = listeners.get(channel) ?? new Set();
       if (channelListeners.size === 0) queueChoice();
@@ -131,6 +168,7 @@ export function createLiveSource(url: string) {
         if (!channelListeners.delete(listener) || channelListeners.size > 0) return;
         listeners.delete(channel);
         values.delete(channel);
+        times.delete(channel);
         queueChoice();
       };
     },
@@ -138,7 +176,10 @@ export function createLiveSource(url: string) {
 
   return {
     ...source,
-    url,
+    get url() {
+      return url;
+    },
+    setUrl,
     state: () => state,
     /** Total size of the messages since the page was loaded. */
     bytes: (direction: keyof typeof bytes) => bytes[direction],

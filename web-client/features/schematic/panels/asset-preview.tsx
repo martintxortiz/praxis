@@ -30,6 +30,12 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
       {text(22, 14.5, 10, COLORS.text, "00.0")}
     </>
   ),
+  chart: (
+    <>
+      {card(0, 22)}
+      <path d="M4 15L11 9L17 13L25 5L32 11L40 7" fill="none" stroke={COLORS.accent} strokeWidth="1.5" strokeLinejoin="round" />
+    </>
+  ),
   toggle: (
     <>
       {card(3, 16)}

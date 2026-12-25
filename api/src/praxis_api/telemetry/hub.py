@@ -1,4 +1,5 @@
 import asyncio
+import time
 from typing import NamedTuple
 
 from praxis_api.telemetry.models import Value
@@ -21,6 +22,7 @@ class DeviceLink:
 class Reading(NamedTuple):
     version: int
     value: Value
+    time: int  # Unix nanoseconds, by the clock of the device
     link: DeviceLink
 
 
@@ -32,14 +34,15 @@ class Hub:
         self.tree_version = 0  # goes up when a device adds or changes channels in the tree
         self.latest: dict[str, Reading] = {}
 
-    def publish(self, link: DeviceLink, values: dict[str, Value]) -> None:
+    def publish(self, link: DeviceLink, values: dict[str, Value], measured_at: int) -> None:
         self.version += 1
         for channel, value in values.items():
-            self.latest[channel] = Reading(self.version, value, link)
+            self.latest[channel] = Reading(self.version, value, measured_at, link)
 
     def drop(self, link: DeviceLink) -> None:
         """Clears what this connection reported last. Otherwise a lost device would look like a steady one."""
-        self.publish(link, {channel: None for channel, reading in self.latest.items() if reading.link is link})
+        lost = {channel: None for channel, reading in self.latest.items() if reading.link is link}
+        self.publish(link, lost, time.time_ns())
 
 
 hub = Hub()

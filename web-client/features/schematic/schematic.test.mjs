@@ -10,6 +10,8 @@ import { resolveRoutes } from "./routing/routes.ts";
 import { symbolLibrary } from "./symbols/library.ts";
 import { parseSvg } from "./symbols/svg.ts";
 import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
+import { levelOf } from "./widgets/box.ts";
+import { decimalsOf, stableRange } from "./widgets/plot-scale.ts";
 import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
 
 const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
@@ -78,6 +80,33 @@ test("every kind of widget can be created, saved and loaded", () => {
     const saved = JSON.stringify(saveDocument({ widgets: [widget], connections: [] }));
     assert.equal(JSON.stringify(saveDocument(readDocument(JSON.parse(saved)).document)), saved);
   }
+});
+
+test("a box keeps its source, and fills in proportion to the channel's range", () => {
+  const source = { channel: "fill", levelColor: "#800080", minValue: -5, maxValue: 5, fillColor: "#ffffff" };
+  const saved = saveDocument(read([box("tank", 0, 0, source)])).components[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), box("tank", 0, 0, source));
+
+  const levels = [50, -20, 130].map((value) => levelOf(value, 0, 100));
+  assert.deepEqual(levels, [0.5, 0, 1]);
+  assert.equal(levelOf(0, -5, 5), 0.5);
+  assert.equal(levelOf(25, 100, 0), 0.75); // A swapped range fills the other way around.
+  // No value is not the same as an empty tank.
+  for (const value of [undefined, null, "50", true, NaN]) assert.equal(levelOf(value, 0, 100), null);
+  assert.equal(levelOf(5, 5, 5), null);
+});
+
+test("the scale of a chart has round limits and only changes when it has to", () => {
+  const range = stableRange(null, 40.2, 59.9);
+  assert.deepEqual(range, [38, 62]);
+  assert.equal(stableRange(range, 45, 61), range);
+  assert.deepEqual(stableRange(range, 36, 66), [30, 70]);
+  assert.deepEqual(stableRange(range, 50, 54), [49.5, 54.5]);
+  for (const value of [0, -3, 28]) {
+    const [min, max] = stableRange(null, value, value);
+    assert.ok(min < value && value < max);
+  }
+  assert.deepEqual([5, 0.5, 0.02, 200].map(decimalsOf), [0, 1, 2, 0]);
 });
 
 test("a value is sized to fit the unit of its channel", (t) => {

@@ -21,7 +21,8 @@
     "loading-dev": "^0.6.0",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "uplot": "^1.6.32"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

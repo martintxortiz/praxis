@@ -7,7 +7,8 @@ function fakeSockets(t) {
   const sockets = [];
   globalThis.WebSocket = class {
     sent = [];
-    constructor() {
+    constructor(url) {
+      this.url = url;
       sockets.push(this);
     }
     send(message) {
@@ -88,4 +89,31 @@ test("tells when a device added channels to the tree", (t) => {
   t.mock.timers.tick(1000);
   sockets[1].onopen(); // it could have missed one
   assert.equal(changes, 2);
+});
+
+test("waits until a URL is configured at runtime and switches cleanly when updated", async (t) => {
+  const sockets = fakeSockets(t);
+  const source = createLiveSource();
+  const stateUpdates = [];
+  source.onStateChange(() => stateUpdates.push([source.url, source.state()]));
+  source.subscribe("a", () => {});
+  assert.equal(sockets.length, 0);
+
+  source.setUrl("wss://api.atalase.tech/api/v1/ws/live");
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].url, "wss://api.atalase.tech/api/v1/ws/live");
+  sockets[0].onopen();
+  await null;
+  assert.deepEqual(sockets[0].sent.at(-1), { channels: ["a"] });
+
+  // Setting the same URL is a no-op.
+  source.setUrl("wss://api.atalase.tech/api/v1/ws/live");
+  assert.equal(sockets.length, 1);
+
+  // Switching to a different URL closes the previous socket and connects to the new one.
+  source.setUrl("wss://api2.atalase.tech/api/v1/ws/live");
+  assert.ok(sockets[0].isClosed);
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1].url, "wss://api2.atalase.tech/api/v1/ws/live");
+  assert.ok(stateUpdates.some(([url]) => url === "wss://api.atalase.tech/api/v1/ws/live"));
 });

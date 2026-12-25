@@ -6,7 +6,9 @@ import type { SchematicEditor } from "../editing/editor.ts";
 import { applyWheel, fitTo, resetZoom, toCanvas, visibleArea, zoomBy, type Viewport } from "../editing/viewport.ts";
 import { planMove, snapPlan } from "../editing/moving.ts";
 import { symbolLibrary } from "../symbols/library.ts";
+import { channelHistory } from "../../channels/history.ts";
 import { telemetry } from "../../channels/telemetry.ts";
+import { TIME_RANGES } from "../widgets/chart.ts";
 import { drawCanvas } from "./draw.ts";
 import { pointerWithKeys, trackDrag, type Drag, type PointerInput } from "./drag.ts";
 import { clickActionAt, cursorFor, pick, type Hover } from "./pick.ts";
@@ -99,14 +101,24 @@ export class CanvasView {
 
   /** Redraws whenever a channel shown on the schematic has a new value. */
   private watchChannels() {
-    const shown = new Set(this.editor.getState().document.widgets.flatMap((w) => (w.kind === "channel" && w.channel ? [w.channel] : [])));
-    for (const [channel, unsubscribe] of this.channelSubscriptions) {
-      if (shown.has(channel)) continue;
-      unsubscribe();
-      this.channelSubscriptions.delete(channel);
+    const shown = new Map<string, () => () => void>();
+    for (const w of this.editor.getState().document.widgets) {
+      if (!("channel" in w) || !w.channel) continue;
+      const { channel } = w;
+      if (w.kind === "chart") {
+        const range = TIME_RANGES[w.timeRange];
+        shown.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
+      } else {
+        shown.set(channel, () => telemetry.subscribe(channel, this.redraw));
+      }
     }
-    for (const channel of shown) {
-      if (!this.channelSubscriptions.has(channel)) this.channelSubscriptions.set(channel, telemetry.subscribe(channel, this.redraw));
+    for (const [key, unsubscribe] of this.channelSubscriptions) {
+      if (shown.has(key)) continue;
+      unsubscribe();
+      this.channelSubscriptions.delete(key);
+    }
+    for (const [key, subscribe] of shown) {
+      if (!this.channelSubscriptions.has(key)) this.channelSubscriptions.set(key, subscribe());
     }
   }
 

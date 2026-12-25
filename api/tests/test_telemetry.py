@@ -25,11 +25,12 @@ START = 1_798_000_000_123_456_000
 
 def receive_until(viewer, is_done, seconds: float = 4) -> dict:
     """Collects live messages until the merged result is as expected."""
-    seen: dict = {"values": {}, "treeChanged": False}
+    seen: dict = {"values": {}, "times": {}, "treeChanged": False}
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         message = json.loads(viewer.recv(timeout=seconds))
         seen["values"] |= message["values"]
+        seen["times"] |= message.get("times", {})
         seen["treeChanged"] |= message.get("treeChanged", False)
         if is_done(seen):
             return seen
@@ -113,6 +114,22 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(channels["s_num"], ("daq", 2))
         self.assertEqual([channels[key][1] for key in ("s_text", "s_flag", "s_none")], ["ARMED", 1, None])
 
+    def test_sampled_history_keeps_the_peaks(self) -> None:
+        second = START // 10**9 * 10**9
+        values = [5, 1, 9, 5, None, 7]  # two samples per second
+        with self.device("peaks") as device:
+            for seq, value in enumerate(values):
+                self.send(device, seq, {"h_a": value}, time_ns=second + seq * 5 * 10**8)
+            self.wait_for_ack(device, len(values) - 1)
+            self.send(device, 6, {"h_a": None}, time_ns=second + 9 * 10**9)
+            self.wait_for_ack(device, 6)
+
+        def sampled(step: float) -> list:
+            return [sample["value"] for sample in self.http.get("/channels/h_a/history", params={"step": step}).json()]
+
+        self.assertEqual(sampled(1), [None, 7, 5, 9, 1, 5])
+        self.assertEqual(sampled(100), [9, 1])
+
     def test_new_channels_appear_in_the_tree_once(self) -> None:
         def nodes(**params) -> dict:
             found = self.http.get("/nodes", params={"tree": "Channels", **params}).json()
@@ -159,7 +176,8 @@ class TelemetryTests(unittest.TestCase):
                 self.send(device, 4, {"l_a": -1})  # measured while offline
                 self.wait_for_ack(device, 4)
                 self.send(device, 5, {"l_a": 1, "l_b": 1})
-                self.assertEqual(receive_until(viewer, lambda seen: seen["values"])["values"], {"l_a": 1})
+                seen = receive_until(viewer, lambda seen: seen["values"])
+                self.assertEqual((seen["values"], seen["times"]), ({"l_a": 1}, {"l_a": START // 10**6}))
                 self.send(device, 6, {"l_b": 2})
                 viewer.send(json.dumps({"channels": ["l_a", "l_b"]}))
                 receive_until(viewer, lambda seen: seen["values"] == {"l_a": 1, "l_b": 2})

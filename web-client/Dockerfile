@@ -15,8 +15,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Baked into the client bundle at build time; configure as a Build Variable in Coolify.
-ARG NEXT_PUBLIC_PRAXIS_WS_URL=ws://127.0.0.1:8000/api/v1/ws/live
+# Optional build-time fallback; runtime PRAXIS_WS_URL / NEXT_PUBLIC_PRAXIS_WS_URL take precedence.
+ARG NEXT_PUBLIC_PRAXIS_WS_URL=
 ENV NEXT_PUBLIC_PRAXIS_WS_URL=${NEXT_PUBLIC_PRAXIS_WS_URL} \
     NEXT_TELEMETRY_DISABLED=1
 

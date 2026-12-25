@@ -86,6 +86,8 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
           onDoubleClick={(e) => doubleClick(view, e)}
           className="block h-full w-full"
         />
+        {/* Blue frame around the viewport while editing. */}
+        {isEditing && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />}
         <Messages view={view} />
       </ContextMenu.Trigger>
       {menuPoint && <CanvasMenu editor={editor} point={menuPoint} />}

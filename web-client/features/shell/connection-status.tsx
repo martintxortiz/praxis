@@ -16,9 +16,13 @@ const STATES: Record<ConnectionState, { readonly label: string; readonly short: 
   disconnected: { label: "Disconnected", short: "KO", dot: "bg-disconnected", text: "text-disconnected" },
 };
 
+const getTelemetryUrl = () => telemetry.url;
+const getEmptyUrl = () => "";
+
 /** Whether the live connection to the API works, and how much goes over it. */
 export function ConnectionStatus() {
   const { label, short, dot, text } = STATES[useSyncExternalStore(telemetry.onStateChange, telemetry.state, () => "connecting" as const)];
+  const url = useSyncExternalStore(telemetry.onStateChange, getTelemetryUrl, getEmptyUrl);
   return (
     <Popover.Root>
       <div className="relative">
@@ -29,7 +33,7 @@ export function ConnectionStatus() {
         <Popover.Positioner align="end" sideOffset={8} className="z-50">
           <Popover.Popup aria-label="Connection" className={cn(POPUP, FADE, "w-72 max-w-[calc(100vw-1rem)]")}>
             <dl className="whitespace-nowrap">
-              <Row label={telemetry.url}>
+              <Row label={url || "Connecting..."}>
                 <span title={label} aria-label={label} className={text}>
                   {short}
                 </span>

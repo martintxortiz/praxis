@@ -2,6 +2,7 @@ import type { FieldSet } from "../model/fields.ts";
 import type { Rect } from "../model/geometry.ts";
 import { boxWidget } from "./box.ts";
 import { channelWidget } from "./channel.ts";
+import { chartWidget } from "./chart.ts";
 import type { WidgetDefinition, WidgetOf } from "./definition.ts";
 import { labelWidget } from "./label.ts";
 import { sequenceWidget } from "./sequence.ts";
@@ -13,6 +14,7 @@ export const WIDGETS = {
   box: boxWidget,
   label: labelWidget,
   channel: channelWidget,
+  chart: chartWidget,
   toggle: toggleWidget,
   sequence: sequenceWidget,
   symbol: symbolWidget,

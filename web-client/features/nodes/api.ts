@@ -9,10 +9,10 @@ import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
 
 const TIMEOUT_MS = 10_000;
 
-async function request(path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown): Promise<Result<unknown>> {
+export async function request(path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown): Promise<Result<unknown>> {
   let response: Response;
   try {
-    response = await fetch(new URL(`/api/v1/nodes${path}`, process.env.PRAXIS_API_URL || "http://127.0.0.1:8000"), {
+    response = await fetch(new URL(`/api/v1${path}`, process.env.PRAXIS_API_URL || "http://127.0.0.1:8000"), {
       method,
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -53,12 +53,12 @@ export interface NodeChanges {
   readonly archived?: boolean;
 }
 
-export const fetchNode = async (id: string) => readStoredNode(await request(`/${encodeURIComponent(id)}`));
-export const patchNode = async (id: string, changes: NodeChanges) => readStoredNode(await request(`/${encodeURIComponent(id)}`, "PATCH", changes));
-export const postNode = async (node: NodeChanges & { readonly type: string }) => readStoredNode(await request("", "POST", node));
+export const fetchNode = async (id: string) => readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`));
+export const patchNode = async (id: string, changes: NodeChanges) => readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`, "PATCH", changes));
+export const postNode = async (node: NodeChanges & { readonly type: string }) => readStoredNode(await request("/nodes", "POST", node));
 
 export async function fetchNodes<T extends TreeName>(tree: T): Promise<Result<Node<T>[]>> {
-  const result = await request(`?tree=${tree}`);
+  const result = await request(`/nodes?tree=${tree}`);
   if (!result.ok) return result;
   const nodes = readNodes(result.value, tree);
   return nodes ? success(nodes) : failure("Unexpected response from the Praxis API.");

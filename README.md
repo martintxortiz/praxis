@@ -17,10 +17,10 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> web client
 ```
 
 - **Device to API:** one JSON frame for each moment, `{"seq": 1, "time": <Unix ns>, "values": {"tank_p": 3.2}, "channels": {"tank_p": {"unit": "bar"}}}`. `channels` is only there for channels the device just defined. The API answers `{"ack": 1}` once everything up to that frame is stored. Devices keep and resend what was not confirmed. Storing a frame twice has no effect.
-- **API to web client:** the browser sends the channels it shows, and gets only the values that changed, up to 20 times per second.
+- **API to web client:** the browser sends the channels it shows, and gets only the values that changed with the time they were measured, up to 50 times per second.
 - **Channels:** devices define them, with their name and unit. New ones are added to the Channels tree in a folder named after the device. Users can move, describe and archive them, but not rename them.
 - **`--` on screen** means there is no live value. Values are cleared when the device or the API is gone for more than 5 seconds.
-- **HTTP:** `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. `GET /health` tells whether telemetry is being stored.
+- **HTTP:** `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. `GET /health` tells whether telemetry is being stored.
 
 Run the API as one process, because the live values are kept in memory. Devices are not authenticated yet, so only expose the API to a network you trust.
 
@@ -71,7 +71,7 @@ uv run python -m unittest discover -s tests
    npm run dev
    ```
    By default `web-client` connects to `PRAXIS_API_URL` (`http://127.0.0.1:8000` if unset).
-   The browser reads live values from `NEXT_PUBLIC_PRAXIS_WS_URL` (`ws://127.0.0.1:8000/api/v1/ws/live` if unset, fixed when building).
+   The browser reads live values from `PRAXIS_WS_URL` or `NEXT_PUBLIC_PRAXIS_WS_URL` at runtime (defaulting to `ws://127.0.0.1:8000/api/v1/ws/live` on localhost, or `wss://api.<domain>/api/v1/ws/live` on deployed domains).
 
 2. Run web tests and lint:
    ```bash
@@ -94,8 +94,8 @@ The repository includes a production [docker-compose.yml](docker-compose.yml) an
 3. Under **Environment Variables**, set:
    - `POSTGRES_PASSWORD=<strong-password>`
    - `ALLOWED_ORIGINS=https://praxis.example.com` (comma-separated, no spaces)
-   - `NEXT_PUBLIC_PRAXIS_WS_URL=wss://api.praxis.example.com/api/v1/ws/live` — enable **Available at Buildtime** (baked into the Next.js bundle during `next build`).
-4. Deploy (use **Force Deploy / Clear Build Cache** whenever changing `NEXT_PUBLIC_PRAXIS_WS_URL`).
+   - Optional: `PRAXIS_WS_URL=wss://api.praxis.example.com/api/v1/ws/live` (or `NEXT_PUBLIC_PRAXIS_WS_URL`) — read at runtime, so no build-time flag or build cache clear is required. When unset, `web` automatically derives `wss://api.<domain>/api/v1/ws/live` (or uses Coolify's `api` service URL if injected).
+4. Deploy.
 5. Keep `api` at **1 replica / 1 worker** because live telemetry state is held in memory.
 
 ### Local Docker Compose

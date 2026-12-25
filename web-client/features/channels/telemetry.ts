@@ -7,10 +7,12 @@ export interface TelemetrySource {
   /** Calls `listener` whenever the channel has a new value. Returns the function that stops it. */
   subscribe(channel: string, listener: () => void): () => void;
   latest(channel: string): TelemetryValue | undefined;
+  /** When the latest value was measured, in Unix milliseconds by the clock of the device. */
+  time(channel: string): number | undefined;
 }
 
-/** The browser reads live values straight from the API, so this address has to be reachable from the browser. */
-export const telemetry = createLiveSource(process.env.NEXT_PUBLIC_PRAXIS_WS_URL || "ws://127.0.0.1:8000/api/v1/ws/live");
+/** The browser reads live values straight from the API; the address is configured at runtime by the dashboard layout. */
+export const telemetry = createLiveSource();
 
 export function formatTelemetry(value: TelemetryValue | undefined, precision = 1): string {
   if (value === null || value === undefined || (typeof value === "number" && !Number.isFinite(value))) return "--";

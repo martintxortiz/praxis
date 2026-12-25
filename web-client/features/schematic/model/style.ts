@@ -18,7 +18,9 @@ export const LIMITS = {
   labelSize: [8, 72],
   strokeWidth: [0, 32],
   connectionWidth: [1, 24],
+  lineWidth: [0.5, 16],
   borderRadius: [0, 500],
+  channelValue: [-1e9, 1e9],
 } as const;
 
 /** Distances in screen pixels: divide by the zoom to get canvas units. */
@@ -38,5 +40,5 @@ export const SCREEN = {
 
 export const SIZES = ["xs", "sm", "md", "lg", "xl"] as const;
 export type SizePreset = (typeof SIZES)[number];
-/** Card and text scale for each size preset. */
+/** Card, text and label scale for each size preset. */
 export const SIZE_SCALE: Record<SizePreset, number> = { xs: 0.625, sm: 0.75, md: 1, lg: 1.35, xl: 1.75 };

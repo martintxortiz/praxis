@@ -3,15 +3,17 @@ import json
 import logging
 import os
 import time
+from collections.abc import Mapping
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from pydantic import AwareDatetime, BaseModel, ValidationError
 from sqlalchemy import text
 
 from praxis_api.nodes.router import SessionDep
-from praxis_api.telemetry.hub import DeviceLink, hub
-from praxis_api.telemetry.models import Channel, ChannelKey, DeviceId, Frame, Sample, Value
+from praxis_api.telemetry.hub import DeviceLink, Reading, hub
+from praxis_api.telemetry.models import Channel, ChannelKey, DeviceId, Frame, Sample
 from praxis_api.telemetry.recorder import recorder
 
 logger = logging.getLogger("uvicorn.error")
@@ -20,9 +22,55 @@ MAX_FRAME_CHARS = 1_000_000
 # Both sides send something every second. Longer silence means the connection is dead, even if it still looks open.
 SILENCE_SECONDS = 5
 HEARTBEAT_SECONDS = 1
-LIVE_INTERVAL_SECONDS = 0.05  # 20 updates per second
+LIVE_INTERVAL_SECONDS = 0.02  # at most 50 updates per second, so that devices sending 20 per second do not lose any in between
 # Pages that may read live values. Browsers do not protect WebSockets from other sites, so the API has to.
-ALLOWED_ORIGINS = set(os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","))
+def _normalize_origin(raw: str, *, default_scheme: str | None = None, strip_coolify_port: bool = False) -> str | None:
+    value = raw.strip().rstrip("/")
+    if not value:
+        return None
+    if "://" not in value:
+        if not default_scheme or any(ch.isspace() for ch in value) or "/" in value:
+            return None
+        value = f"{default_scheme}://{value}"
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    netloc = parsed.netloc
+    if strip_coolify_port and parsed.scheme == "https" and parsed.port == 3000 and parsed.hostname:
+        netloc = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"{parsed.scheme}://{netloc}"
+
+
+def _allowed_origins(env: Mapping[str, str] = os.environ) -> set[str]:
+    raw = env.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+    origins = {origin for item in raw.split(",") if (origin := _normalize_origin(item, default_scheme="https"))}
+    for key in ("SERVICE_URL_WEB_3000", "SERVICE_URL_WEB"):
+        for item in env.get(key, "").split(","):
+            if origin := _normalize_origin(item, strip_coolify_port=True):
+                origins.add(origin)
+    for key in ("SERVICE_FQDN_WEB_3000", "SERVICE_FQDN_WEB"):
+        for item in env.get(key, "").split(","):
+            if origin := _normalize_origin(item, default_scheme="https", strip_coolify_port=True):
+                origins.add(origin)
+    return origins
+
+
+ALLOWED_ORIGINS = _allowed_origins()
+
+HISTORY = """
+SELECT time, coalesce(to_jsonb(text), to_jsonb(value)) AS value FROM sample
+WHERE channel = :key AND time >= coalesce(:start, '-infinity'::timestamptz) AND time <= coalesce(:end, 'infinity'::timestamptz)
+ORDER BY time DESC LIMIT :limit
+"""
+# first(time, value) is the time of the lowest value. There is none when a step only has invalid readings, which stays visible as a null.
+SAMPLED_HISTORY = """
+SELECT DISTINCT unnest(ARRAY[coalesce(first(time, value), min(time)), coalesce(last(time, value), min(time))]) AS time,
+    unnest(ARRAY[min(value), max(value)]) AS value
+FROM sample
+WHERE channel = :key AND time >= coalesce(:start, '-infinity'::timestamptz) AND time <= coalesce(:end, 'infinity'::timestamptz)
+GROUP BY time_bucket(make_interval(secs => :step), time)
+ORDER BY time DESC LIMIT :limit
+"""
 
 telemetry_router = APIRouter()
 
@@ -59,7 +107,7 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
                     while recorder.is_full:
                         await asyncio.sleep(LIVE_INTERVAL_SECONDS)
                 else:
-                    hub.publish(link, frame.values)
+                    hub.publish(link, frame.values, frame.time)
                     # Trouble with the database must not stop the live values. Frames that are skipped here are not
                     # confirmed, so the device still has them, and sends them again when it reconnects.
                     skips_storing = skips_storing or recorder.is_full
@@ -95,12 +143,14 @@ class Subscription(BaseModel):
 
 @telemetry_router.websocket("/ws/live")
 async def live(socket: WebSocket) -> None:
-    """Sends current values to a viewer: `{"values": {key: value}}` with only what changed, at a fixed rate.
+    """Sends current values to a viewer: `{"values": {key: value}, "times": {key: Unix ms}}` with only what changed, at a fixed rate.
 
     The viewer sends `{"channels": [key]}` to choose the channels, which replaces its previous choice.
     `"treeChanged": true` is added when a device added channels to the tree.
     """
-    if socket.headers.get("origin") not in ALLOWED_ORIGINS:
+    origin = socket.headers.get("origin")
+    if origin not in ALLOWED_ORIGINS:
+        logger.warning("Rejected live WebSocket from origin %r", origin)
         return await socket.close(1008)
     await socket.accept()
     channels: list[str] = []
@@ -120,15 +170,17 @@ async def live(socket: WebSocket) -> None:
     sent_at = 0.0
     try:
         while not receiving.done():
-            changed: dict[str, Value] = {}
+            changed: dict[str, Reading] = {}
             if hub.version > sent_version:
                 changed = {
-                    channel: reading.value
+                    channel: reading
                     for channel in channels
                     if (reading := hub.latest.get(channel)) and reading.version > sent_version
                 }
                 sent_version = hub.version
-            message: dict[str, object] = {"values": changed}
+            message: dict[str, object] = {"values": {channel: reading.value for channel, reading in changed.items()}}
+            if changed:
+                message["times"] = {channel: reading.time // 1_000_000 for channel, reading in changed.items()}
             if hub.tree_version != tree_version:
                 tree_version = hub.tree_version
                 message["treeChanged"] = True
@@ -161,13 +213,13 @@ def channel_history(
     start: AwareDatetime | None = None,
     end: AwareDatetime | None = None,
     limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
+    step: Annotated[float | None, Query(ge=0.001, le=86_400)] = None,
 ):
-    """Recorded samples between two times, newest first. Booleans are stored as 1 and 0."""
+    """Recorded samples between two times, newest first. Booleans are stored as 1 and 0.
+
+    With `step`, only the lowest and highest number in every `step` seconds, so that a chart of a long time still shows each peak.
+    """
+    query = SAMPLED_HISTORY if step else HISTORY
     return session.connection().execute(
-        text("""
-            SELECT time, coalesce(to_jsonb(text), to_jsonb(value)) AS value FROM sample
-            WHERE channel = :key AND time >= coalesce(:start, '-infinity'::timestamptz) AND time <= coalesce(:end, 'infinity'::timestamptz)
-            ORDER BY time DESC LIMIT :limit
-        """),
-        {"key": key, "start": start, "end": end, "limit": limit},
+        text(query), {"key": key, "start": start, "end": end, "limit": limit} | ({"step": step} if step else {})
     ).mappings().all()
