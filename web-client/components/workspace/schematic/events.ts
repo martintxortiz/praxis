@@ -9,10 +9,16 @@ import {
   getZOrderAvailability,
   hasDraggedAsset,
   hitTestResizeHandle,
+  hitTestSequenceButton,
+  hitTestToggleButton,
   hitTestWidget,
+  isInteractiveValveWidget,
+  isSequenceWidget,
+  isToggleWidget,
   nudgeDeltaFromKey,
   readDraggedAsset,
   resetViewportZoom,
+  resolveWidgetSymbol,
   zoomViewportAt,
 } from "@/lib/schematic";
 import type { SchematicMenuState } from "../schematic-context-menu";
@@ -20,6 +26,7 @@ import { EMPTY_SELECTION, getSchematicClipboard, toggleInSet, type SchematicCont
 import {
   startConnectionDrag,
   startMarqueeDrag,
+  startOperateOrPanDrag,
   startPanDrag,
   startResizeDrag,
   startSegmentDrag,
@@ -53,7 +60,37 @@ export function handleCanvasMouseDown(ctrl: SchematicController, e: ReactMouseEv
 
   if (e.button === 1) { e.preventDefault(); startPanDrag(ctrl, e.clientX, e.clientY); return; }
   if (e.button !== 0) return;
-  if (!ctrl.isEditing || ctrl.spacePressed) { startPanDrag(ctrl, e.clientX, e.clientY); return; }
+  if (!ctrl.isEditing || ctrl.spacePressed) {
+    if (!ctrl.isEditing && !ctrl.spacePressed) {
+      const world = ctrl.clientToWorld(e.clientX, e.clientY);
+      if (world) {
+        const hit = hitTestWidget(ctrl.widgets, world, ctrl.getWidgetRect, SCHEMATIC_STYLE.borderHitTolerance / vp.scale);
+        if (isInteractiveValveWidget(hit)) {
+          e.preventDefault();
+          startOperateOrPanDrag(ctrl, () => ctrl.toggleInteractiveValve(hit.id), e.clientX, e.clientY);
+          return;
+        }
+        if (isToggleWidget(hit)) {
+          const side = hitTestToggleButton(ctrl.getWidgetRect(hit), world, { showLabel: hit.showLabel !== false, size: hit.size });
+          if (side) {
+            e.preventDefault();
+            startOperateOrPanDrag(ctrl, () => ctrl.setToggleValue(hit.id, side), e.clientX, e.clientY);
+            return;
+          }
+        }
+        if (isSequenceWidget(hit)) {
+          const btn = hitTestSequenceButton(ctrl.getWidgetRect(hit), world, hit.size);
+          if (btn) {
+            e.preventDefault();
+            startOperateOrPanDrag(ctrl, () => ctrl.setSequenceState(hit.id, btn), e.clientX, e.clientY);
+            return;
+          }
+        }
+      }
+    }
+    startPanDrag(ctrl, e.clientX, e.clientY);
+    return;
+  }
 
   const world = ctrl.clientToWorld(e.clientX, e.clientY);
   if (!world) return;
@@ -165,6 +202,20 @@ export function handleCanvasDoubleClick(ctrl: SchematicController, e: ReactMouse
 
   const body = hitTestCanvasBody(ctrl, world, ctrl.viewport.scale, routes);
   if (!body.widget && !body.connection) return;
+  const hitWidget = body.widget;
+  if (
+    !ctrl.isEditing &&
+    (isInteractiveValveWidget(hitWidget) ||
+      (isToggleWidget(hitWidget) &&
+        hitTestToggleButton(ctrl.getWidgetRect(hitWidget), world, {
+          showLabel: hitWidget.showLabel !== false,
+          size: hitWidget.size,
+        }) !== null) ||
+      (isSequenceWidget(hitWidget) &&
+        hitTestSequenceButton(ctrl.getWidgetRect(hitWidget), world, hitWidget.size) !== null))
+  ) {
+    return;
+  }
   e.preventDefault();
   ctrl.enterEditModeImmediate();
   ctrl.syncSelection(body.widget ? new Set([body.widget.id]) : EMPTY_SELECTION, {
@@ -174,10 +225,21 @@ export function handleCanvasDoubleClick(ctrl: SchematicController, e: ReactMouse
 }
 
 export function handleCanvasTouchStart(ctrl: SchematicController, e: ReactTouchEvent<HTMLCanvasElement>) {
-  if (!ctrl.isEditing || ctrl.spacePressed || e.touches.length !== 1) return;
+  if (ctrl.spacePressed || e.touches.length !== 1) return;
   const world = ctrl.clientToWorld(e.touches[0].clientX, e.touches[0].clientY);
   if (!world) return;
   const hit = hitTestWidget(ctrl.hitWidgets(), world, ctrl.getWidgetRect, SCHEMATIC_STYLE.borderHitTolerance / (ctrl.viewport?.scale ?? 1));
+  if (!ctrl.isEditing) {
+    if (isInteractiveValveWidget(hit)) ctrl.toggleInteractiveValve(hit.id);
+    else if (isToggleWidget(hit)) {
+      const side = hitTestToggleButton(ctrl.getWidgetRect(hit), world, { showLabel: hit.showLabel !== false, size: hit.size });
+      if (side) ctrl.setToggleValue(hit.id, side);
+    } else if (isSequenceWidget(hit)) {
+      const btn = hitTestSequenceButton(ctrl.getWidgetRect(hit), world, hit.size);
+      if (btn) ctrl.setSequenceState(hit.id, btn);
+    }
+    return;
+  }
   if (hit) ctrl.syncSelection(new Set([hit.id]), { openProperties: true });
 }
 
@@ -193,7 +255,7 @@ export function handleCanvasDrop(ctrl: SchematicController, e: ReactDragEvent<HT
     const created = createWidgetFromAsset(asset, world);
     ctrl.enterEditModeImmediate();
     ctrl.commitWidgets([...ctrl.widgets, created]);
-    ctrl.syncSelection(new Set([created.id]));
+    ctrl.syncSelection(new Set([created.id]), { openProperties: true });
     ctrl.syncTelemetry();
     return;
   }
@@ -205,7 +267,7 @@ export function handleCanvasDrop(ctrl: SchematicController, e: ReactDragEvent<HT
   blurExternalFocus(ctrl.container);
   const created = createWidgetsFromChannels(channels, world);
   ctrl.commitWidgets([...ctrl.widgets, ...created]);
-  ctrl.syncSelection(new Set(created.map((w) => w.id)));
+  ctrl.syncSelection(new Set(created.map((w) => w.id)), { openProperties: true });
   ctrl.syncTelemetry();
 }
 
@@ -299,6 +361,14 @@ export function handleKeyDown(ctrl: SchematicController, e: KeyboardEvent) {
       if (ctrl.selectedIds.size > 0 && (e.code === "BracketRight" || e.key === "]" || e.key === "}")) { e.preventDefault(); ctrl.reorderSelected(e.shiftKey ? "front" : "forward"); return; }
       if (ctrl.selectedIds.size > 0 && (e.code === "BracketLeft" || e.key === "[" || e.key === "{")) { e.preventDefault(); ctrl.reorderSelected(e.shiftKey ? "back" : "backward"); return; }
     }
+    if (!mod && !e.altKey && key === "r" && ctrl.selectedIds.size > 0) {
+      const hasSymbol = ctrl.widgets.some((w) => ctrl.selectedIds.has(w.id) && Boolean(resolveWidgetSymbol(w)));
+      if (hasSymbol) {
+        e.preventDefault();
+        ctrl.applyPatch({ widgetPatch: { rotationDelta: e.shiftKey ? -90 : 90 } });
+        return;
+      }
+    }
     if ((e.key === "Delete" || e.key === "Backspace") && (ctrl.selectedIds.size > 0 || ctrl.selectedConnectionIds.size > 0)) {
       e.preventDefault(); ctrl.deleteSelected(); return;
     }
@@ -315,7 +385,7 @@ export function handleKeyDown(ctrl: SchematicController, e: KeyboardEvent) {
     e.preventDefault();
     ctrl.spacePressed = true;
     ctrl.clearHover();
-    if (ctrl.canvas && !ctrl.isDragging()) ctrl.canvas.style.cursor = "";
+    if (ctrl.canvas && !ctrl.isDragging()) ctrl.canvas.style.cursor = "grab";
     ctrl.scheduleDraw();
   }
 }
@@ -323,6 +393,7 @@ export function handleKeyDown(ctrl: SchematicController, e: KeyboardEvent) {
 export function handleKeyUp(ctrl: SchematicController, e: KeyboardEvent) {
   if (e.code === "Space" && ctrl.spacePressed) {
     ctrl.spacePressed = false;
+    if (ctrl.canvas && !ctrl.isDragging() && ctrl.canvas.style.cursor === "grab") ctrl.canvas.style.cursor = "";
     if (ctrl.lastPointer && !ctrl.isDragging()) updateHoverAt(ctrl, ctrl.lastPointer.clientX, ctrl.lastPointer.clientY, e.shiftKey, e.altKey);
     ctrl.scheduleDraw();
   } else if ((e.key === "Shift" || e.key === "Alt") && !ctrl.isDragging()) {

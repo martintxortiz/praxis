@@ -3,6 +3,7 @@ import {
   SNAP_THRESHOLD_PX,
   alignDraftCursorAndGuides,
   beginDragSession,
+  captureTapAnchors,
   cloneEndpoint,
   collectConnectionAlignPoints,
   commitDragSession,
@@ -13,6 +14,7 @@ import {
   findNearestWidgetPerimeterTarget,
   getEndpointT,
   getExistingTapNodes,
+  getWidgetDefaultPortT,
   getWidgetMinSize,
   getWidgetPortPoint,
   getWidgetPortRadius,
@@ -49,11 +51,41 @@ export function startPanDrag(ctrl: SchematicController, startX: number, startY: 
   const vp = ctrl.viewport;
   if (!vp) return;
   const { x: ox, y: oy } = vp;
-  ctrl.beginDrag("", (ev) => {
+  ctrl.beginDrag("grabbing", (ev) => {
     if (!ctrl.viewport) return;
     ctrl.viewport = { x: ox + (ev.clientX - startX), y: oy + (ev.clientY - startY), scale: ctrl.viewport.scale };
     ctrl.scheduleDraw();
-  }, () => {});
+  }, () => {
+    if (ctrl.spacePressed && ctrl.canvas) ctrl.canvas.style.cursor = "grab";
+  });
+}
+
+export function startOperateOrPanDrag(
+  ctrl: SchematicController,
+  onOperate: () => void,
+  startX: number,
+  startY: number,
+) {
+  const vp = ctrl.viewport;
+  if (!vp) return;
+  const { x: ox, y: oy } = vp;
+  let didPan = false;
+  ctrl.beginDrag(
+    "pointer",
+    (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!didPan && Math.hypot(dx, dy) < 4) return;
+      didPan = true;
+      if (ctrl.canvas) ctrl.canvas.style.cursor = "grabbing";
+      if (!ctrl.viewport) return;
+      ctrl.viewport = { x: ox + dx, y: oy + dy, scale: ctrl.viewport.scale };
+      ctrl.scheduleDraw();
+    },
+    () => {
+      if (!didPan) onOperate();
+    },
+  );
 }
 
 export function startResizeDrag(
@@ -70,6 +102,9 @@ export function startResizeDrag(
   const otherRects = ctrl.widgets.filter((w) => w.id !== selected.id).map(measureLiveWidget).filter((r) => !visible || rectsIntersect(r, visible));
   const minSize = getWidgetMinSize(selected);
   const lockAspect = isAspectLockedWidget(selected);
+  ctrl.activeTapAnchors = captureTapAnchors(ctrl.connections, ctrl.getAllConnectionRoutes(), {
+    movingWidgetIds: new Set([selected.id]),
+  });
 
   ctrl.beginDrag(
     handle.cursor,
@@ -90,7 +125,7 @@ export function startResizeDrag(
     {
       initialPoint: { clientX: startX, clientY: startY },
       trackModifiers: true,
-      onCancel: () => { ctrl.resizing = null; ctrl.clearGuides(); ctrl.invalidateRoutes(); ctrl.scheduleDraw(); },
+      onCancel: () => { ctrl.resizing = null; ctrl.activeTapAnchors = null; ctrl.clearGuides(); ctrl.invalidateRoutes(); ctrl.scheduleDraw(); },
     },
   );
 }
@@ -122,13 +157,15 @@ export function startWidgetDrag(
           ctrl.syncSelection(new Set([...ctrl.selectedIds, hit.id]), { connectionIds: ctrl.selectedConnectionIds, openProperties: true });
         }
         const activeIds = ctrl.selectedIds.has(hit.id) ? ctrl.selectedIds : new Set([hit.id]);
+        const initRoutes = ctrl.getAllConnectionRoutes();
+        ctrl.activeTapAnchors = captureTapAnchors(ctrl.connections, initRoutes, { movingWidgetIds: activeIds });
         ctrl.dragSession = beginDragSession(
           ctrl.widgets,
           activeIds,
           hit.id,
           measureLiveWidget,
           ctrl.getVisibleBounds(),
-          collectConnectionAlignPoints(ctrl.connections, ctrl.getAllConnectionRoutes(), activeIds),
+          collectConnectionAlignPoints(ctrl.connections, initRoutes, activeIds),
         );
         leadStart = ctrl.dragSession?.startPositions.get(hit.id) ?? null;
       }
@@ -148,7 +185,8 @@ export function startWidgetDrag(
     },
     () => {
       const session = ctrl.dragSession;
-      ctrl.dragSession = ctrl.dragDelta = null;
+      const tapAnchors = ctrl.activeTapAnchors;
+      ctrl.dragSession = ctrl.dragDelta = ctrl.activeTapAnchors = null;
       ctrl.clearGuides();
       if (didDrag && session && lastLead) {
         const prev = ctrl.widgets;
@@ -156,7 +194,10 @@ export function startWidgetDrag(
         const res = commitDragSession(prev, session, hit.id, rounded);
         if (res.widgets.some((w, i) => w.x !== prev[i]?.x || w.y !== prev[i]?.y)) {
           const orig = session.startPositions.get(hit.id);
-          const nextConns = translateInternalConnectionWaypoints(ctrl.connections, new Set(res.moved.keys()), orig ? rounded.x - orig.x : 0, orig ? rounded.y - orig.y : 0);
+          const dx = orig ? rounded.x - orig.x : 0;
+          const dy = orig ? rounded.y - orig.y : 0;
+          const translated = translateInternalConnectionWaypoints(ctrl.connections, new Set(res.moved.keys()), dx, dy);
+          const nextConns = ctrl.resolveAnchoredConnections(res.widgets, translated, tapAnchors, { dx, dy });
           ctrl.commitDocument({ widgets: res.widgets, connections: nextConns });
           ctrl.syncInspector();
           return;
@@ -177,7 +218,7 @@ export function startWidgetDrag(
       initialPoint: { clientX: startX, clientY: startY },
       trackModifiers: true,
       onCancel: () => {
-        ctrl.dragSession = ctrl.dragDelta = null;
+        ctrl.dragSession = ctrl.dragDelta = ctrl.activeTapAnchors = null;
         ctrl.clearGuides();
         if (options.deferredShiftToggle && !options.wasSelected) ctrl.syncSelection(prevW, { connectionIds: prevC });
         else { ctrl.invalidateRoutes(); ctrl.scheduleDraw(); }
@@ -250,7 +291,14 @@ export function startConnectionDrag(
     ? (initRoutes.get(anchor.connectionId) ? (samplePolylineAtT(initRoutes.get(anchor.connectionId)!, anchor.t)?.point ?? null) : null)
     : (() => {
         const w = ctrl.widgets.find((item) => item.id === anchor.widgetId);
-        return w ? getWidgetPortPoint(ctrl.getWidgetRect(w), anchor.side, getEndpointT(anchor), getWidgetPortRadius(w)) : null;
+        return w
+          ? getWidgetPortPoint(
+              ctrl.getWidgetRect(w),
+              anchor.side,
+              getEndpointT(anchor, getWidgetDefaultPortT(w, anchor.side)),
+              getWidgetPortRadius(w),
+            )
+          : null;
       })();
 
   ctrl.draftConnection = { mode, connectionId, anchor, cursor: initialCursor, snapped: null };
@@ -267,7 +315,7 @@ export function startConnectionDrag(
       const alignTol = ev.altKey ? 0 : SNAP_THRESHOLD_PX / scale;
 
       const portSnap = findNearestWidgetPerimeterTarget(ctrl.hitWidgets(), cur, ctrl.getWidgetRect, snapR, anchor, ctrl.connections, {
-        ignoreConnectionId: connectionId, anchorPoint: anchorPt, alignThresholdWorld: alignTol, centerSnapThresholdWorld: ev.altKey ? 0 : 6 / scale, otherRoutes,
+        ignoreConnectionId: connectionId, anchorPoint: anchorPt, alignThresholdWorld: alignTol, centerSnapThresholdWorld: ev.altKey ? 0 : 12 / scale, otherRoutes,
       });
       const tapSnap = findNearestTapNodeTarget(initTaps, cur, snapR, anchor, ctrl.connections, connectionId);
       const tapWins = tapSnap && (!portSnap || Math.hypot(cur.x - tapSnap.point.x, cur.y - tapSnap.point.y) < Math.hypot(cur.x - portSnap.point.x, cur.y - portSnap.point.y));
@@ -300,7 +348,7 @@ export function startConnectionDrag(
         if (draft.mode === "create" && isValidConnectionTarget(draft.anchor, ep, ctrl.connections)) {
           const created = createConnection(draft.anchor, ep);
           ctrl.commitConnections([...ctrl.connections, created]);
-          ctrl.syncSelection(EMPTY_SELECTION, { connectionIds: new Set([created.id]) });
+          ctrl.syncSelection(EMPTY_SELECTION, { connectionIds: new Set([created.id]), openProperties: true });
           return;
         }
         const existing = draft.connectionId ? ctrl.connections.find((c) => c.id === draft.connectionId) : undefined;
@@ -308,15 +356,15 @@ export function startConnectionDrag(
           const nextFrom = draft.mode === "reconnect-from" ? ep : draft.anchor;
           const nextTo = draft.mode === "reconnect-to" ? ep : draft.anchor;
           if ((!sameEndpoint(existing.from, nextFrom) || !sameEndpoint(existing.to, nextTo)) && isValidConnectionTarget(nextFrom, nextTo, ctrl.connections, existing.id)) {
-            ctrl.commitConnections(
-              ctrl.connections.map((c) => {
-                if (c.id !== existing.id) return c;
-                const u: SchematicConnection = { ...c, from: cloneEndpoint(nextFrom), to: cloneEndpoint(nextTo) };
-                delete u.waypoints;
-                return u;
-              }),
-            );
-            ctrl.syncSelection(EMPTY_SELECTION, { connectionIds: new Set([existing.id]) });
+            const tapAnchors = captureTapAnchors(ctrl.connections, initRoutes, { changedConnectionIds: new Set([existing.id]) });
+            const updatedConns = ctrl.connections.map((c) => {
+              if (c.id !== existing.id) return c;
+              const u: SchematicConnection = { ...c, from: cloneEndpoint(nextFrom), to: cloneEndpoint(nextTo) };
+              delete u.waypoints;
+              return u;
+            });
+            ctrl.commitConnections(ctrl.resolveAnchoredConnections(ctrl.widgets, updatedConns, tapAnchors));
+            ctrl.syncSelection(EMPTY_SELECTION, { connectionIds: new Set([existing.id]), openProperties: true });
             return;
           }
         }
@@ -342,10 +390,14 @@ export function startSegmentDrag(
   const visible = ctrl.getVisibleBounds();
   const obstacleRects = ctrl.widgets.map((w) => ctrl.getWidgetRect(w));
   const extraRects = visible ? obstacleRects.filter((r) => rectsIntersect(r, visible)) : obstacleRects;
-  const otherRoutes = [...ctrl.getAllConnectionRoutes().entries()]
+  const initRoutes = ctrl.getAllConnectionRoutes();
+  const otherRoutes = [...initRoutes.entries()]
     .filter(([id, pts]) => id !== conn.id && pts.length >= 2 && (!visible || polylineIntersectsRect(pts, visible)))
     .map(([, pts]) => pts);
 
+  ctrl.activeTapAnchors = captureTapAnchors(ctrl.connections, initRoutes, {
+    changedConnectionIds: new Set([conn.id]),
+  });
   ctrl.draggingSegment = { connectionId: conn.id, index: handle.index, waypoints: origPoints.slice(1, -1).map((p) => ({ ...p })) };
   ctrl.scheduleDraw();
 
@@ -364,23 +416,24 @@ export function startSegmentDrag(
     },
     () => {
       const active = ctrl.draggingSegment;
+      const tapAnchors = ctrl.activeTapAnchors;
       ctrl.draggingSegment = null;
+      ctrl.activeTapAnchors = null;
       ctrl.clearGuides();
       if (!active) { ctrl.scheduleDraw(); return; }
-      ctrl.commitConnections(
-        ctrl.connections.map((c) => {
-          if (c.id !== active.connectionId) return c;
-          const u: SchematicConnection = { ...c };
-          if (active.waypoints.length > 0) u.waypoints = active.waypoints.map((p) => ({ ...p }));
-          else delete u.waypoints;
-          return u;
-        }),
-      );
+      const updatedConns = ctrl.connections.map((c) => {
+        if (c.id !== active.connectionId) return c;
+        const u: SchematicConnection = { ...c };
+        if (active.waypoints.length > 0) u.waypoints = active.waypoints.map((p) => ({ ...p }));
+        else delete u.waypoints;
+        return u;
+      });
+      ctrl.commitConnections(ctrl.resolveAnchoredConnections(ctrl.widgets, updatedConns, tapAnchors));
     },
     {
       initialPoint: initialClient,
       trackModifiers: true,
-      onCancel: () => { ctrl.draggingSegment = null; ctrl.clearGuides(); ctrl.scheduleDraw(); },
+      onCancel: () => { ctrl.draggingSegment = null; ctrl.activeTapAnchors = null; ctrl.clearGuides(); ctrl.scheduleDraw(); },
     },
   );
 }

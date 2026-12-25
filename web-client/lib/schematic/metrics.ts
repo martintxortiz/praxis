@@ -8,13 +8,18 @@ import {
   getConnectionLabelSize,
   getConnectionShowLabel,
   getWidgetLabelSize,
+  getWidgetSequenceSubtitle,
   getWidgetShowLabel,
+  getWidgetToggleLeft,
+  getWidgetToggleRight,
   type LabelDirection,
   type Point,
   type Rect,
   type SchematicAssetWidget,
   type SchematicConnection,
   type SchematicWidget,
+  type SequenceState,
+  type ToggleSide,
   type ValueSizePreset,
 } from "./types.ts";
 
@@ -196,8 +201,220 @@ export function measureLabelSize({
   };
 }
 
+export function getToggleMetrics(size: ValueSizePreset = DEFAULTS.valueSize) {
+  const m = CARD_METRICS[size];
+  const k = m.scale;
+  const paddingX = Math.max(4, Math.round(7 * k));
+  const paddingY = Math.max(4, Math.round(6 * k));
+  const contentGap = Math.max(3, Math.round(4 * k));
+  const optFontSize = Math.max(8, Math.round(13 * k));
+  const optPadX = Math.max(4, Math.round(7 * k));
+  const trackPad = 0;
+  const pillHeight = Math.max(16, Math.round(22 * k));
+  const trackHeight = pillHeight;
+  const minHalfWidth = Math.max(28, Math.round(36 * k));
+  return {
+    ...m,
+    paddingX,
+    paddingY,
+    contentGap,
+    optFontSize,
+    optPadX,
+    trackPad,
+    pillHeight,
+    trackHeight,
+    minHalfWidth,
+    minHeight: paddingY * 2 + m.titleHeight + contentGap + trackHeight,
+    compactMinHeight: trackHeight,
+    minWidth: minHalfWidth * 2 + trackPad * 2 + paddingX * 2,
+    compactMinWidth: minHalfWidth * 2 + trackPad * 2,
+  };
+}
+
+export function measureToggleSize({
+  label = "",
+  leftLabel = DEFAULTS.toggleLeftLabel,
+  rightLabel = DEFAULTS.toggleRightLabel,
+  width,
+  height,
+  showLabel = true,
+  size = DEFAULTS.valueSize,
+}: {
+  label?: string;
+  leftLabel?: string;
+  rightLabel?: string;
+  width?: number;
+  height?: number;
+  showLabel?: boolean;
+  size?: ValueSizePreset;
+}): { width: number; height: number } {
+  const m = getToggleMetrics(size);
+  const leftW = Math.ceil(measureMonoWidth(leftLabel, m.optFontSize));
+  const rightW = Math.ceil(measureMonoWidth(rightLabel, m.optFontSize));
+  const halfW = Math.max(m.minHalfWidth, Math.max(leftW, rightW) + m.optPadX * 2);
+  const trackW = halfW * 2 + m.trackPad * 2;
+  if (!showLabel) {
+    return {
+      width: width ?? trackW,
+      height: height ?? m.compactMinHeight,
+    };
+  }
+  const titleW = Math.ceil(measureMonoWidth(label, m.titleFontSize)) + 2;
+  return {
+    width: width ?? Math.max(trackW, titleW) + m.paddingX * 2,
+    height: height ?? m.minHeight,
+  };
+}
+
+export function getToggleButtonRects(
+  rect: Rect,
+  { showLabel = true, size = DEFAULTS.valueSize }: { showLabel?: boolean; size?: ValueSizePreset } = {},
+): { track: Rect; buttons: { side: ToggleSide; rect: Rect }[] } {
+  const m = getToggleMetrics(size);
+  const track: Rect = showLabel
+    ? {
+        x: rect.x + m.paddingX,
+        y: rect.y + m.paddingY + m.titleHeight + m.contentGap,
+        width: Math.max(0, rect.width - m.paddingX * 2),
+        height: Math.max(0, rect.height - m.paddingY * 2 - m.titleHeight - m.contentGap),
+      }
+    : { ...rect };
+  if (track.width <= 0 || track.height <= 0) {
+    return { track, buttons: [] };
+  }
+  const pillW = track.width / 2;
+  return {
+    track,
+    buttons: [
+      { side: "left", rect: { x: track.x, y: track.y, width: pillW, height: track.height } },
+      { side: "right", rect: { x: track.x + pillW, y: track.y, width: pillW, height: track.height } },
+    ],
+  };
+}
+
+export function hitTestToggleButton(
+  rect: Rect,
+  world: Point,
+  options?: { showLabel?: boolean; size?: ValueSizePreset },
+): ToggleSide | null {
+  for (const btn of getToggleButtonRects(rect, options).buttons) {
+    if (
+      world.x >= btn.rect.x &&
+      world.x <= btn.rect.x + btn.rect.width &&
+      world.y >= btn.rect.y &&
+      world.y <= btn.rect.y + btn.rect.height
+    ) {
+      return btn.side;
+    }
+  }
+  return null;
+}
+
+export function getSequenceMetrics(size: ValueSizePreset = DEFAULTS.valueSize) {
+  const m = CARD_METRICS[size];
+  const k = m.scale;
+  const paddingX = Math.max(6, Math.round(10 * k));
+  const paddingY = Math.max(5, Math.round(7 * k));
+  const rowGap = Math.max(3, Math.round(4 * k));
+  const nameFontSize = Math.max(10, Math.round(14 * k));
+  const nameHeight = Math.max(12, Math.round(16 * k));
+  const linkSize = Math.max(9, Math.round(nameFontSize * 0.85));
+  const linkGap = Math.max(4, Math.round(6 * k));
+  const btnSize = Math.max(18, Math.round(24 * k));
+  const btnGap = Math.max(3, Math.round(4 * k));
+  const controlsGap = Math.max(8, Math.round(14 * k));
+  const controlsWidth = btnSize * 3 + btnGap * 2;
+  return {
+    ...m,
+    paddingX,
+    paddingY,
+    rowGap,
+    nameFontSize,
+    nameHeight,
+    linkSize,
+    linkGap,
+    btnSize,
+    btnGap,
+    controlsGap,
+    controlsWidth,
+    minWidth: paddingX * 2 + linkSize + linkGap + Math.round(44 * k) + controlsGap + controlsWidth,
+    minHeight: Math.max(paddingY * 2 + m.titleHeight + rowGap + nameHeight, paddingY * 2 + btnSize),
+    compactMinHeight: paddingY * 2 + btnSize,
+  };
+}
+
+export function measureSequenceSize({
+  label = DEFAULTS.sequenceLabel,
+  subtitle = DEFAULTS.sequenceSubtitle,
+  width,
+  height,
+  showLabel = true,
+  size = DEFAULTS.valueSize,
+}: {
+  label?: string;
+  subtitle?: string;
+  width?: number;
+  height?: number;
+  showLabel?: boolean;
+  size?: ValueSizePreset;
+}): { width: number; height: number } {
+  const m = getSequenceMetrics(size);
+  const nameW = m.linkSize + m.linkGap + Math.ceil(measureMonoWidth(label, m.nameFontSize)) + 2;
+  const subW = showLabel ? Math.ceil(measureMonoWidth(subtitle, m.titleFontSize)) + 2 : 0;
+  const textW = Math.max(nameW, subW);
+  return {
+    width: width ?? Math.max(m.minWidth, m.paddingX * 2 + textW + m.controlsGap + m.controlsWidth),
+    height: height ?? (showLabel ? m.minHeight : m.compactMinHeight),
+  };
+}
+
+export function getSequenceButtonRects(
+  rect: Rect,
+  size: ValueSizePreset = DEFAULTS.valueSize,
+): { action: SequenceState; rect: Rect }[] {
+  const m = getSequenceMetrics(size);
+  const btnSize = Math.min(m.btnSize, Math.max(12, rect.height - m.paddingY * 2));
+  const btnGap = m.btnGap;
+  const totalW = btnSize * 3 + btnGap * 2;
+  const startX = rect.x + rect.width - m.paddingX - totalW;
+  const y = rect.y + (rect.height - btnSize) / 2;
+  return [
+    { action: "paused", rect: { x: startX, y, width: btnSize, height: btnSize } },
+    { action: "running", rect: { x: startX + btnSize + btnGap, y, width: btnSize, height: btnSize } },
+    { action: "stopped", rect: { x: startX + (btnSize + btnGap) * 2, y, width: btnSize, height: btnSize } },
+  ];
+}
+
+export function hitTestSequenceButton(
+  rect: Rect,
+  world: Point,
+  size: ValueSizePreset = DEFAULTS.valueSize,
+): SequenceState | null {
+  for (const btn of getSequenceButtonRects(rect, size)) {
+    if (
+      world.x >= btn.rect.x &&
+      world.x <= btn.rect.x + btn.rect.width &&
+      world.y >= btn.rect.y &&
+      world.y <= btn.rect.y + btn.rect.height
+    ) {
+      return btn.action;
+    }
+  }
+  return null;
+}
+
 export function getWidgetMinSize(widget: SchematicWidget): { minWidth: number; minHeight: number } {
   if (widget.kind === "asset") return { minWidth: LIMITS.assetMinSize, minHeight: LIMITS.assetMinSize };
+  if (widget.kind === "toggle") {
+    const m = getToggleMetrics(widget.size);
+    return widget.showLabel === false
+      ? { minWidth: m.compactMinWidth, minHeight: m.compactMinHeight }
+      : { minWidth: m.minWidth, minHeight: m.minHeight };
+  }
+  if (widget.kind === "sequence") {
+    const m = getSequenceMetrics(widget.size);
+    return { minWidth: m.minWidth, minHeight: widget.showLabel === false ? m.compactMinHeight : m.minHeight };
+  }
   const m = getCardMetrics(widget.size);
   return widget.kind === "label" || widget.showLabel === false
     ? { minWidth: m.compactMinWidth, minHeight: m.compactMinHeight }
@@ -214,6 +431,29 @@ export function measureWidgetRect(widget: SchematicWidget, text = ""): Rect {
       width: widget.width,
       height: widget.height,
       direction: widget.direction,
+      size: widget.size,
+    });
+    return { x: widget.x, y: widget.y, ...size };
+  }
+  if (widget.kind === "toggle") {
+    const size = measureToggleSize({
+      label: widget.label ?? "Toggle",
+      leftLabel: getWidgetToggleLeft(widget),
+      rightLabel: getWidgetToggleRight(widget),
+      width: widget.width,
+      height: widget.height,
+      showLabel: widget.showLabel !== false,
+      size: widget.size,
+    });
+    return { x: widget.x, y: widget.y, ...size };
+  }
+  if (widget.kind === "sequence") {
+    const size = measureSequenceSize({
+      label: widget.label ?? DEFAULTS.sequenceLabel,
+      subtitle: getWidgetSequenceSubtitle(widget),
+      width: widget.width,
+      height: widget.height,
+      showLabel: widget.showLabel !== false,
       size: widget.size,
     });
     return { x: widget.x, y: widget.y, ...size };

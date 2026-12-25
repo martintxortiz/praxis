@@ -7,6 +7,10 @@ import {
   getChevronDepth,
   getFontMetrics,
   getLabelHorizontalInsets,
+  getSequenceButtonRects,
+  getSequenceMetrics,
+  getToggleButtonRects,
+  getToggleMetrics,
   layoutBoxLabelBadge,
   layoutConnectionLabelBadge,
   measureLabelSize,
@@ -27,6 +31,7 @@ import {
 } from "./ports.ts";
 import { routeDraftPoints } from "./routing.ts";
 import { getConnectionSegmentHandles } from "./segment-drag.ts";
+import { drawParsedSvgSymbol } from "./svg-symbol.ts";
 import {
   CONNECTION_SIDES,
   GUIDE_ANCHOR_RADIUS_PX,
@@ -37,18 +42,26 @@ import {
   getConnectionStrokeWidth,
   getWidgetBorderRadius,
   getWidgetBorderWidth,
+  getWidgetDefaultPortT,
   getWidgetFillColor,
   getWidgetLabelDirection,
+  getWidgetMirror,
   getWidgetPortRadius,
+  getWidgetSequenceState,
+  getWidgetSequenceSubtitle,
   getWidgetStrokeColor,
-  getWidgetValveOrientation,
+  getWidgetToggleLeft,
+  getWidgetToggleRight,
+  getWidgetToggleValue,
+  getWidgetValveRotation,
+  getWidgetValveState,
+  resolveWidgetSymbol,
   type AlignmentGuide,
   type ConnectionEndpoint,
   type ConnectionSide,
   type DraftConnection,
   type Point,
   type Rect,
-  type SchematicAssetWidget,
   type SchematicConnection,
   type SchematicWidget,
   type TapNode,
@@ -104,7 +117,9 @@ export function measureLiveWidget(widget: SchematicWidget): Rect {
   if (widget.width !== undefined && widget.height !== undefined) {
     return { x: widget.x, y: widget.y, width: widget.width, height: widget.height };
   }
-  if (widget.kind === "asset" || widget.kind === "label") return measureWidgetRect(widget);
+  if (widget.kind === "asset" || widget.kind === "label" || widget.kind === "toggle" || widget.kind === "sequence") {
+    return measureWidgetRect(widget);
+  }
   return measureWidgetRect(
     widget,
     formatTelemetryValue(widget.channel ? telemetry.getLatest(widget.channel) : undefined, { precision: widget.precision }),
@@ -275,56 +290,6 @@ function drawConnections(ctx: CanvasRenderingContext2D, state: SchematicRenderSt
   return singleConn;
 }
 
-function drawFlowValve(ctx: CanvasRenderingContext2D, w: SchematicAssetWidget, r: Rect) {
-  const d = Math.min(r.width, r.height);
-  if (d <= 0) return;
-  const cx = r.x + r.width / 2;
-  const cy = r.y + r.height / 2;
-  const k = d / S.valveBaseSize;
-  const sw = getWidgetBorderWidth(w);
-  const outerR = Math.max(0.5, d / 2 - sw / 2);
-  const innerR = outerR * (16 / 20);
-  const fillHex = getWidgetFillColor(w);
-  const strokeHex = getWidgetStrokeColor(w);
-
-  if (fillHex) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, d / 2, 0, Math.PI * 2);
-    ctx.fillStyle = fillHex;
-    ctx.fill();
-  }
-
-  ctx.setLineDash([]);
-  if (sw > 0) {
-    ctx.strokeStyle = strokeHex;
-    ctx.lineWidth = sw;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    if (innerR > sw * 0.5) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-
-  const barThickness = Math.min(outerR * 1.4, Math.max(sw, S.valveBarThickness * k));
-  const halfThick = barThickness / 2;
-  const halfLen = Math.sqrt(Math.max(0, outerR * outerR - halfThick * halfThick));
-  if (halfLen > 0 && barThickness > 0) {
-    ctx.fillStyle = strokeHex;
-    if (getWidgetValveOrientation(w) === "vertical") {
-      ctx.fillRect(cx - halfThick, cy - halfLen, barThickness, halfLen * 2);
-    } else {
-      ctx.fillRect(cx - halfLen, cy - halfThick, halfLen * 2, barThickness);
-    }
-  }
-}
-
 function drawWidget(ctx: CanvasRenderingContext2D, w: SchematicWidget, r: Rect, state: SchematicRenderState, view: ViewBounds) {
   const scale = state.viewport.scale;
   const { x, y, width: cardW, height: h } = r;
@@ -332,8 +297,28 @@ function drawWidget(ctx: CanvasRenderingContext2D, w: SchematicWidget, r: Rect, 
   if (w.kind === "asset") {
     const badge = layoutBoxLabelBadge(w, r);
     if (inView(x, y, cardW, h, view)) {
-      if (w.asset === "flow-valve") {
-        drawFlowValve(ctx, w, r);
+      const sym = resolveWidgetSymbol(w);
+      if (sym) {
+        const isValveState = sym.interactiveState === "valve";
+        const isClosed = isValveState && getWidgetValveState(w) === "closed";
+        const stateColor = isValveState ? (isClosed ? S.valveClosedColor : S.valveOpenColor) : null;
+        const renderRotation = getWidgetValveRotation(w) + (isClosed ? 90 : 0);
+        drawParsedSvgSymbol(ctx, sym.parsed, r, {
+          rotationDeg: renderRotation,
+          mirror: getWidgetMirror(w),
+          pinchX: sym.pinchX,
+          pinchY: sym.pinchY,
+          originX: sym.originX,
+          originY: sym.originY,
+          left: sym.left,
+          right: sym.right,
+          above: sym.above,
+          below: sym.below,
+          strokeColor: getWidgetStrokeColor(w),
+          fillColor: getWidgetFillColor(w),
+          stateColor,
+          strokeWidth: getWidgetBorderWidth(w),
+        });
       } else {
         const rad = getWidgetBorderRadius(w);
         const fillHex = getWidgetFillColor(w);
@@ -403,6 +388,156 @@ function drawWidget(ctx: CanvasRenderingContext2D, w: SchematicWidget, r: Rect, 
     return;
   }
 
+  if (w.kind === "toggle") {
+    const showLabel = w.showLabel !== false;
+    const m = getToggleMetrics(w.size);
+    const rad = getWidgetBorderRadius(w);
+    const active = getWidgetToggleValue(w);
+    fillRoundedRect(ctx, x, y, cardW, h, rad, getWidgetFillColor(w) ?? S.background);
+    strokeInsetRect(ctx, x, y, cardW, h, rad, getWidgetBorderWidth(w), getWidgetStrokeColor(w));
+
+    const { track, buttons } = getToggleButtonRects(r, { showLabel, size: w.size });
+
+    if (showLabel && m.titleFontSize * scale >= MIN_TEXT_PX) {
+      const tm = getFontMetrics(m.titleFontSize);
+      const titleText = truncateMono(w.label ?? "", track.width, m.titleFontSize);
+      if (titleText) {
+        ctx.font = `${m.titleFontSize}px ${S.fontFamily}`;
+        ctx.fillStyle = S.titleFill;
+        ctx.fillText(titleText, track.x, y + m.paddingY + tm.baselineOffset);
+      }
+    }
+
+    if (buttons.length === 2) {
+      const [leftBtn, rightBtn] = buttons;
+      const trackRad = Math.min(rad, track.height / 2);
+      if (showLabel) fillRoundedRect(ctx, track.x, track.y, track.width, track.height, trackRad, S.toggleTrack);
+
+      const activeRect = active === "left" ? leftBtn.rect : rightBtn.rect;
+      fillRoundedRect(ctx, activeRect.x, activeRect.y, activeRect.width, activeRect.height, trackRad, S.toggleActive);
+
+      if (m.optFontSize * scale >= MIN_TEXT_PX) {
+        const om = getFontMetrics(m.optFontSize);
+        const maxOptW = Math.max(0, leftBtn.rect.width - m.optPadX);
+        const baselineY = leftBtn.rect.y + (leftBtn.rect.height - m.optFontSize) / 2 + om.baselineOffset;
+        ctx.font = `${m.optFontSize}px ${S.fontFamily}`;
+        const drawOpt = (raw: string, b: Rect, isActive: boolean) => {
+          const text = truncateMono(raw, maxOptW, m.optFontSize);
+          if (!text) return;
+          const tw = Math.min(text.length * om.charWidth, maxOptW);
+          ctx.fillStyle = isActive ? S.textFill : S.unitFill;
+          ctx.fillText(text, b.x + Math.max(0, (b.width - tw) / 2), baselineY);
+        };
+        drawOpt(getWidgetToggleLeft(w), leftBtn.rect, active === "left");
+        drawOpt(getWidgetToggleRight(w), rightBtn.rect, active === "right");
+      }
+    }
+    return;
+  }
+
+  if (w.kind === "sequence") {
+    const showSub = w.showLabel !== false;
+    const m = getSequenceMetrics(w.size);
+    const rad = getWidgetBorderRadius(w);
+    const seqState = getWidgetSequenceState(w);
+    fillRoundedRect(ctx, x, y, cardW, h, rad, getWidgetFillColor(w) ?? S.background);
+    strokeInsetRect(ctx, x, y, cardW, h, rad, getWidgetBorderWidth(w), getWidgetStrokeColor(w));
+
+    const buttons = getSequenceButtonRects(r, w.size);
+    const textMaxW = Math.max(0, (buttons[0]?.rect.x ?? x + cardW - m.paddingX) - (x + m.paddingX) - m.controlsGap);
+
+    const drawLinkIcon = (cx: number, cy: number, s: number) => {
+      const rLoop = s * 0.19;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-Math.PI / 4);
+      ctx.strokeStyle = S.titleFill;
+      ctx.lineWidth = Math.max(1, s * 0.12);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.1, -rLoop);
+      ctx.lineTo(-s * 0.28, -rLoop);
+      ctx.arc(-s * 0.28, 0, rLoop, -Math.PI / 2, Math.PI / 2, true);
+      ctx.lineTo(-s * 0.1, rLoop);
+      ctx.moveTo(s * 0.1, -rLoop);
+      ctx.lineTo(s * 0.28, -rLoop);
+      ctx.arc(s * 0.28, 0, rLoop, -Math.PI / 2, Math.PI / 2, false);
+      ctx.lineTo(s * 0.1, rLoop);
+      ctx.moveTo(-s * 0.18, 0);
+      ctx.lineTo(s * 0.18, 0);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    if (textMaxW > 0 && m.nameFontSize * scale >= MIN_TEXT_PX) {
+      const subText = showSub ? truncateMono(getWidgetSequenceSubtitle(w), textMaxW, m.titleFontSize) : "";
+      const hasLink = textMaxW >= m.linkSize + m.linkGap + 6;
+      const nameX = x + m.paddingX + (hasLink ? m.linkSize + m.linkGap : 0);
+      const nameMaxW = Math.max(0, textMaxW - (hasLink ? m.linkSize + m.linkGap : 0));
+      const nameText = truncateMono(w.label ?? "SEQUENCE", nameMaxW, m.nameFontSize);
+      const hasSubRow = showSub && subText.length > 0;
+      const nm = getFontMetrics(m.nameFontSize);
+      const nameRowTop =
+        hasSubRow && m.titleFontSize * scale >= MIN_TEXT_PX
+          ? y + (h - (m.titleHeight + m.rowGap + m.nameHeight)) / 2 + m.titleHeight + m.rowGap
+          : y + (h - m.nameHeight) / 2;
+
+      if (hasSubRow && m.titleFontSize * scale >= MIN_TEXT_PX) {
+        const tm = getFontMetrics(m.titleFontSize);
+        const topY = y + (h - (m.titleHeight + m.rowGap + m.nameHeight)) / 2;
+        ctx.font = `${m.titleFontSize}px ${S.fontFamily}`;
+        ctx.fillStyle = S.titleFill;
+        ctx.fillText(subText, x + m.paddingX, topY + tm.baselineOffset);
+      }
+      const nameBaselineY = nameRowTop + nm.baselineOffset;
+      if (hasLink) drawLinkIcon(x + m.paddingX + m.linkSize / 2, nameBaselineY - m.nameFontSize * 0.36, m.linkSize);
+      if (nameText) {
+        ctx.font = `${m.nameFontSize}px ${S.fontFamily}`;
+        ctx.fillStyle = S.textFill;
+        ctx.fillText(nameText, nameX, nameBaselineY);
+      }
+    }
+
+    for (const { action, rect: b } of buttons) {
+      const isActive = action === seqState;
+      const bg = isActive
+        ? action === "running"
+          ? S.sequenceRunBg
+          : action === "paused"
+            ? S.sequencePauseBg
+            : S.sequenceStopBg
+        : S.sequenceButtonBg;
+      const fg = isActive ? "#ffffff" : S.unitFill;
+      fillRoundedRect(ctx, b.x, b.y, b.width, b.height, Math.min(rad, b.width / 2), bg);
+
+      const cx = b.x + b.width / 2;
+      const cy = b.y + b.height / 2;
+      const glyph = b.width * 0.36;
+      ctx.fillStyle = fg;
+      if (action === "paused") {
+        const barW = Math.max(1.5, glyph * 0.32);
+        const gap = Math.max(1.5, glyph * 0.28);
+        const barH = glyph * 1.15;
+        ctx.fillRect(cx - gap / 2 - barW, cy - barH / 2, barW, barH);
+        ctx.fillRect(cx + gap / 2, cy - barH / 2, barW, barH);
+      } else if (action === "running") {
+        const rTri = glyph * 0.62;
+        ctx.beginPath();
+        ctx.moveTo(cx - rTri * 0.7, cy - rTri);
+        ctx.lineTo(cx + rTri * 1.05, cy);
+        ctx.lineTo(cx - rTri * 0.7, cy + rTri);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        const sq = glyph * 1.05;
+        ctx.fillRect(cx - sq / 2, cy - sq / 2, sq, sq);
+      }
+    }
+    return;
+  }
+
   const showLabel = w.showLabel !== false;
   const m = getCardMetrics(w.size);
   const rad = getWidgetBorderRadius(w);
@@ -446,6 +581,7 @@ function resolveDraftEndpoint(
   routes: ReadonlyMap<string, readonly Point[]>,
   getRect: (id: string) => Rect | null,
   getRadius: (id: string) => number,
+  getDefaultT: (id: string, side: ConnectionSide) => number,
 ): { rect: Rect; side: ConnectionSide; point: Point; t?: number; borderRadius?: number } | null {
   if (isTapEndpoint(ep)) {
     const pts = routes.get(ep.connectionId);
@@ -456,7 +592,7 @@ function resolveDraftEndpoint(
   }
   const rect = getRect(ep.widgetId);
   if (!rect) return null;
-  const t = getEndpointT(ep);
+  const t = getEndpointT(ep, getDefaultT(ep.widgetId, ep.side));
   const borderRadius = getRadius(ep.widgetId);
   return { rect, side: ep.side, point: getWidgetPortPoint(rect, ep.side, t, borderRadius), t, borderRadius };
 }
@@ -468,6 +604,7 @@ function drawEditOverlays(
   canEdit: boolean,
   getRect: (id: string) => Rect | null,
   getRadius: (id: string) => number,
+  getDefaultT: (id: string, side: ConnectionSide) => number,
   singleConn: { conn: SchematicConnection; points: Point[] } | null,
 ) {
   const scale = state.viewport.scale;
@@ -522,34 +659,52 @@ function drawEditOverlays(
   let draftAnchorPt: Point | null = null;
   if (state.draftConnection) {
     const draft = state.draftConnection;
-    const anchor = resolveDraftEndpoint(draft.anchor, draft.snapped?.point ?? draft.cursor, state.routes, getRect, getRadius);
+    const anchor = resolveDraftEndpoint(draft.anchor, draft.snapped?.point ?? draft.cursor, state.routes, getRect, getRadius, getDefaultT);
     if (anchor) {
       draftAnchorPt = anchor.point;
-      const snapped = draft.snapped ? resolveDraftEndpoint(draft.snapped, anchor.point, state.routes, getRect, getRadius) : null;
+      const snapped = draft.snapped ? resolveDraftEndpoint(draft.snapped, anchor.point, state.routes, getRect, getRadius, getDefaultT) : null;
       const pts = routeDraftPoints(anchor.rect, anchor.side, draft.cursor, snapped, {
         t: anchor.t,
         borderRadius: anchor.borderRadius,
         obstacles: state.obstacleRects,
       });
-      drawPolyline(ctx, pts, "rgba(255, 255, 255, 0.5)", S.connectionWidth, scale, true);
+      if (snapped) {
+        drawPolyline(ctx, pts, S.accent, S.connectionWidth + 1 / scale, scale, false);
+      } else {
+        drawPolyline(ctx, pts, "rgba(255, 255, 255, 0.45)", S.connectionWidth, scale, true);
+      }
     }
   }
 
   if (!state.draftConnection && !state.dragStartPositions && !state.resizing && !state.marquee && singleConn) {
+    const activeSegIdx =
+      state.draggingSegment?.connectionId === singleConn.conn.id
+        ? state.draggingSegment.index
+        : state.hoveredSegmentHandle?.connectionId === singleConn.conn.id
+          ? state.hoveredSegmentHandle.index
+          : null;
+    if (activeSegIdx !== null && activeSegIdx >= 0 && activeSegIdx < singleConn.points.length - 1) {
+      const segW = Math.max(getConnectionStrokeWidth(singleConn.conn), 1 / scale) + 4 / scale;
+      drawPolyline(
+        ctx,
+        [singleConn.points[activeSegIdx], singleConn.points[activeSegIdx + 1]],
+        "rgba(50, 93, 205, 0.45)",
+        segW,
+        scale,
+      );
+    }
     const hLen = S.segmentHandleLength / scale;
     const hThick = S.segmentHandleThickness / scale;
     for (const h of getConnectionSegmentHandles(singleConn.points, scale)) {
       const wDim = h.orientation === "horizontal" ? hLen : hThick;
       const hDim = h.orientation === "horizontal" ? hThick : hLen;
-      const active =
-        (state.draggingSegment?.connectionId === singleConn.conn.id && state.draggingSegment.index === h.index) ||
-        (state.hoveredSegmentHandle?.connectionId === singleConn.conn.id && state.hoveredSegmentHandle.index === h.index);
+      const active = activeSegIdx === h.index;
       fillRoundedRect(ctx, h.midpoint.x - wDim / 2, h.midpoint.y - hDim / 2, wDim, hDim, 1 / scale, active ? S.accent : "#ffffff");
       if (!active) strokeInsetRect(ctx, h.midpoint.x - wDim / 2, h.midpoint.y - hDim / 2, wDim, hDim, 1 / scale, 1 / scale, S.accent);
     }
   }
 
-  // Port dots (either valid draft targets or hovered/selected widgets).
+  // Port dots (either nearby valid draft targets or hovered/selected widgets).
   const dots: { point: Point; highlighted: boolean }[] = [];
   const widgetPorts = (id: string, customs: ReadonlyMap<string, WidgetConnectionEndpoint[]>): WidgetConnectionEndpoint[] => [
     ...CONNECTION_SIDES.map((side) => ({ widgetId: id, side })),
@@ -558,23 +713,34 @@ function drawEditOverlays(
 
   if (state.draftConnection) {
     const draft = state.draftConnection;
+    const nearbyPad = 140 / scale;
+    const snappedWidgetId = draft.snapped && isWidgetEndpoint(draft.snapped) ? draft.snapped.widgetId : null;
     if (draftAnchorPt) dots.push({ point: draftAnchorPt, highlighted: true });
-    const customs = getWidgetCustomPorts(state.connections);
+    const customs = getWidgetCustomPorts(state.connections, undefined, getDefaultT);
     for (const w of state.widgets) {
       const r = getRect(w.id);
       if (!r || !inView(r.x, r.y, r.width, r.height, view)) continue;
+      const nearCursor =
+        w.id === snappedWidgetId ||
+        (draft.cursor.x >= r.x - nearbyPad &&
+          draft.cursor.x <= r.x + r.width + nearbyPad &&
+          draft.cursor.y >= r.y - nearbyPad &&
+          draft.cursor.y <= r.y + r.height + nearbyPad);
+      if (!nearCursor) continue;
       const rad = getWidgetPortRadius(w);
       for (const ep of widgetPorts(w.id, customs)) {
         if (!sameEndpoint(ep, draft.anchor) && isValidConnectionTarget(draft.anchor, ep, state.connections, draft.connectionId)) {
-          dots.push({ point: getWidgetPortPoint(r, ep.side, getEndpointT(ep), rad), highlighted: draft.snapped !== null && sameEndpoint(draft.snapped, ep) });
+          dots.push({ point: getWidgetPortPoint(r, ep.side, getEndpointT(ep, getWidgetDefaultPortT(w, ep.side)), rad), highlighted: draft.snapped !== null && sameEndpoint(draft.snapped, ep) });
         }
       }
     }
     for (const node of getExistingTapNodes(state.connections, state.routes)) {
       if (!inView(node.point.x, node.point.y, 0, 0, view)) continue;
+      const isSnappedTap = draft.snapped !== null && isTapEndpoint(draft.snapped) && sameEndpoint(draft.snapped, { kind: "tap", connectionId: node.connectionId, t: node.t });
+      if (!isSnappedTap && Math.hypot(draft.cursor.x - node.point.x, draft.cursor.y - node.point.y) > nearbyPad) continue;
       const cand: ConnectionEndpoint = { kind: "tap", connectionId: node.connectionId, t: node.t };
       if (!sameEndpoint(cand, draft.anchor) && isValidConnectionTarget(draft.anchor, cand, state.connections, draft.connectionId)) {
-        dots.push({ point: node.point, highlighted: draft.snapped !== null && sameEndpoint(draft.snapped, cand) });
+        dots.push({ point: node.point, highlighted: isSnappedTap });
       }
     }
     if (draft.snapped && (isTapEndpoint(draft.snapped) || (isWidgetEndpoint(draft.snapped) && draft.snapped.t !== undefined))) {
@@ -583,13 +749,13 @@ function drawEditOverlays(
   } else if (!state.dragStartPositions && !state.resizing && !state.marquee) {
     const portIds = new Set<string>(state.selectedIds);
     if (state.hoveredWidgetId) portIds.add(state.hoveredWidgetId);
-    const customs = getWidgetCustomPorts(state.connections, portIds);
+    const customs = getWidgetCustomPorts(state.connections, portIds, getDefaultT);
     for (const id of portIds) {
       const r = getRect(id);
       if (!r || !inView(r.x, r.y, r.width, r.height, view)) continue;
       const rad = getRadius(id);
       for (const ep of widgetPorts(id, customs)) {
-        dots.push({ point: getWidgetPortPoint(r, ep.side, getEndpointT(ep), rad), highlighted: state.hoveredPort !== null && sameEndpoint(state.hoveredPort, ep) });
+        dots.push({ point: getWidgetPortPoint(r, ep.side, getEndpointT(ep, getDefaultT(id, ep.side)), rad), highlighted: state.hoveredPort !== null && sameEndpoint(state.hoveredPort, ep) });
       }
     }
     if (state.hoveredTapNode) dots.push({ point: state.hoveredTapNode.point, highlighted: true });
@@ -656,11 +822,12 @@ export function renderSchematicCanvas(canvas: HTMLCanvasElement, state: Schemati
     return r;
   };
   const getRadius = (id: string) => getWidgetPortRadius(widgetById.get(id));
+  const getDefaultT = (id: string, side: ConnectionSide) => getWidgetDefaultPortT(widgetById.get(id), side);
 
   const singleConn = drawConnections(ctx, state, view, canEdit);
   const drawOrder = state.isEditing && state.elevateSelected && state.selectedIds.size > 0
     ? reorderItems(state.widgets, state.selectedIds, "front")
     : state.widgets;
   for (const w of drawOrder) drawWidget(ctx, w, getRect(w.id)!, state, view);
-  drawEditOverlays(ctx, state, view, canEdit, getRect, getRadius, singleConn);
+  drawEditOverlays(ctx, state, view, canEdit, getRect, getRadius, getDefaultT, singleConn);
 }

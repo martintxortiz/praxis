@@ -3,8 +3,11 @@
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Select } from "@base-ui/react/select";
 import { Checkmark, ChevronDown, Subtract, type CarbonIconType } from "@carbon/icons-react";
+import type { ComponentType } from "react";
 import { cn } from "@/lib/cn";
 import { FOCUS_RING, POPUP_CLASS, POPUP_ICON_CLASS, POPUP_ITEM_CLASS } from "@/lib/ui";
+
+export type ControlIcon = CarbonIconType | ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 
 export type SelectOption<T extends string> = {
   readonly value: T;
@@ -16,7 +19,7 @@ export type SegmentedOption<T extends string> = {
   readonly value: T;
   readonly label: string;
   readonly shortLabel?: string;
-  readonly icon?: CarbonIconType;
+  readonly icon?: ControlIcon;
 };
 
 export function SegmentedControl<T extends string>({

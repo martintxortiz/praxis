@@ -8,6 +8,7 @@ import {
   PASTE_OFFSET_STEP,
   applyConnectionPropertyPatch,
   applyWidgetPropertyPatch,
+  captureTapAnchors,
   cloneConnectionsForPaste,
   cloneWidgetsForPaste,
   cloneWidgetsForPasteAt,
@@ -15,11 +16,15 @@ import {
   createClipboardSnapshot,
   createHistory,
   createLatestSaver,
+  deleteSchematicSelection,
+  getWidgetDefaultPortT,
   getWidgetPortRadius,
+  isChannelWidget,
   measureLiveWidget,
   nudgeWidgets,
   pruneOrphanConnections,
   pushHistory,
+  reanchorTapConnections,
   redoHistory,
   renderSchematicCanvas,
   reorderItems,
@@ -27,7 +32,10 @@ import {
   resolveAllConnectionRoutes,
   reverseConnections,
   screenToWorld,
+  setWidgetSequenceState,
+  setWidgetToggleValue,
   startWindowDrag,
+  toggleWidgetValveState,
   translateInternalConnectionWaypoints,
   undoHistory,
   unionRects,
@@ -43,7 +51,10 @@ import {
   type SchematicConnection,
   type SchematicDocument,
   type SchematicWidget,
+  type SequenceState,
+  type TapAnchorSpec,
   type TapNode,
+  type ToggleSide,
   type Viewport,
   type WidgetConnectionEndpoint,
   type WindowDragOptions,
@@ -69,6 +80,7 @@ export interface SchematicControllerHost {
   onEnterEditMode: () => void;
   onSetInspector: (session: SchematicInspectorSession | null, options?: { openProperties?: boolean }) => void;
   onSaveError: (error: string | null) => void;
+  onNotice?: (message: string | null) => void;
 }
 
 export class SchematicController {
@@ -96,6 +108,7 @@ export class SchematicController {
   marquee: Rect | null = null;
   draftConnection: DraftConnection | null = null;
   draggingSegment: { connectionId: string; index: number; waypoints: Point[] } | null = null;
+  activeTapAnchors: ReadonlyMap<string, TapAnchorSpec> | null = null;
   guides: AlignmentGuide[] = [];
 
   viewport: Viewport | null = null;
@@ -184,13 +197,15 @@ export class SchematicController {
       byId.set(w.id, w);
       rectById.set(w.id, r);
       obstacleRects[i] = r;
-      if (w.kind !== "asset" && w.kind !== "label" && w.width === undefined) autoIndices.push(i);
+      if (isChannelWidget(w) && w.width === undefined) autoIndices.push(i);
     }
 
     const routes = resolveAllConnectionRoutes(this.connections, (id) => rectById.get(id) ?? null, {
       getWidgetRadius: (id) => getWidgetPortRadius(byId.get(id)),
+      getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(byId.get(id), side),
       waypointOverrides: this.draggingSegment ? new Map([[this.draggingSegment.connectionId, this.draggingSegment.waypoints]]) : undefined,
       dragMove: this.dragSession && this.dragDelta ? { movedWidgetIds: new Set(this.dragSession.startPositions.keys()), dx: this.dragDelta.dx, dy: this.dragDelta.dy } : undefined,
+      tapAnchors: this.activeTapAnchors ?? undefined,
       obstacleRects,
     });
     if (!isInteractive) this.routeCache = { widgets: this.widgets, connections: this.connections, routes, obstacles: obstacleRects, autoIndices };
@@ -255,7 +270,7 @@ export class SchematicController {
 
   syncTelemetry() {
     const needed = new Set<string>();
-    for (const w of this.widgets) if (w.kind !== "asset" && w.kind !== "label" && w.channel) needed.add(w.channel);
+    for (const w of this.widgets) if (isChannelWidget(w) && w.channel) needed.add(w.channel);
     for (const [ch, unsub] of this.telemetrySubs) {
       if (!needed.has(ch)) { unsub(); this.telemetrySubs.delete(ch); }
     }
@@ -313,7 +328,13 @@ export class SchematicController {
     const selectedConnections = this.selectedConnectionIds.size > 0 ? this.connections.filter((c) => this.selectedConnectionIds.has(c.id)) : [];
     const session: SchematicInspectorSession | null =
       selectedWidgets.length > 0 || selectedConnections.length > 0
-        ? { workspaceId: this.host.workspaceId, selectedWidgets, selectedConnections, onPatch: this.applyPatch }
+        ? {
+            workspaceId: this.host.workspaceId,
+            selectedWidgets,
+            selectedConnections,
+            onPatch: this.applyPatch,
+            onConnectionAction: (op) => this.transformSelectedConnections(op),
+          }
         : null;
     this.host.onSetInspector(session, { openProperties });
   }
@@ -326,10 +347,43 @@ export class SchematicController {
     this.scheduleDraw();
   }
 
+  resolveAnchoredConnections(
+    nextWidgets: readonly SchematicWidget[],
+    nextConnections: readonly SchematicConnection[],
+    tapAnchors: ReadonlyMap<string, TapAnchorSpec> | null,
+    dragDelta?: { dx: number; dy: number },
+  ): SchematicConnection[] {
+    if (!tapAnchors || tapAnchors.size === 0 || nextConnections.length === 0) {
+      return nextConnections as SchematicConnection[];
+    }
+    const byId = new Map(nextWidgets.map((w) => [w.id, w]));
+    const rectById = new Map<string, Rect>();
+    const obstacleRects = new Array<Rect>(nextWidgets.length);
+    for (let i = 0; i < nextWidgets.length; i++) {
+      const w = nextWidgets[i];
+      const r = measureLiveWidget(w);
+      rectById.set(w.id, r);
+      obstacleRects[i] = r;
+    }
+    const nextRoutes = resolveAllConnectionRoutes(nextConnections, (id) => rectById.get(id) ?? null, {
+      getWidgetRadius: (id) => getWidgetPortRadius(byId.get(id)),
+      getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(byId.get(id), side),
+      tapAnchors,
+      dragMove: dragDelta ? { movedWidgetIds: new Set(), dx: dragDelta.dx, dy: dragDelta.dy } : undefined,
+      obstacleRects,
+    });
+    return reanchorTapConnections(nextConnections, tapAnchors, nextRoutes, dragDelta);
+  }
+
   applyPatch = ({ widgetPatch, connectionPatch }: SchematicSelectionPatch) => {
+    const prevRoutes = widgetPatch && this.selectedIds.size > 0 ? this.getAllConnectionRoutes() : null;
     const nextWidgets = widgetPatch && this.selectedIds.size > 0 ? applyWidgetPropertyPatch(this.widgets, this.selectedIds, widgetPatch) : this.widgets;
-    const nextConns = connectionPatch && this.selectedConnectionIds.size > 0 ? applyConnectionPropertyPatch(this.connections, this.selectedConnectionIds, connectionPatch) : this.connections;
+    let nextConns = connectionPatch && this.selectedConnectionIds.size > 0 ? applyConnectionPropertyPatch(this.connections, this.selectedConnectionIds, connectionPatch) : this.connections;
     if (nextWidgets === this.widgets && nextConns === this.connections) return;
+    if (nextWidgets !== this.widgets && prevRoutes) {
+      const anchors = captureTapAnchors(nextConns, prevRoutes, { movingWidgetIds: this.selectedIds });
+      nextConns = this.resolveAnchoredConnections(nextWidgets, nextConns, anchors);
+    }
     const keys = [...Object.keys(widgetPatch ?? {}), ...Object.keys(connectionPatch ?? {})].sort().join(",");
     const group = `patch:${keys}:${[...this.selectedIds, ...this.selectedConnectionIds].sort().join(",")}`;
     this.commitDocument({ widgets: nextWidgets, connections: nextConns }, { group, saveDelayMs: SAVE_DEBOUNCE_MS });
@@ -337,8 +391,31 @@ export class SchematicController {
     this.syncInspector();
   };
 
+  toggleInteractiveValve(widgetId: string): boolean {
+    const nextWidgets = toggleWidgetValveState(this.widgets, widgetId);
+    if (nextWidgets === this.widgets) return false;
+    this.commitDocument({ widgets: nextWidgets, connections: this.connections }, { saveDelayMs: SAVE_DEBOUNCE_MS });
+    return true;
+  }
+
+  setToggleValue(widgetId: string, side: ToggleSide): boolean {
+    const nextWidgets = setWidgetToggleValue(this.widgets, widgetId, side);
+    if (nextWidgets === this.widgets) return false;
+    this.commitDocument({ widgets: nextWidgets, connections: this.connections }, { saveDelayMs: SAVE_DEBOUNCE_MS });
+    return true;
+  }
+
+  setSequenceState(widgetId: string, state: SequenceState): boolean {
+    const nextWidgets = setWidgetSequenceState(this.widgets, widgetId, state);
+    if (nextWidgets === this.widgets) return false;
+    this.commitDocument({ widgets: nextWidgets, connections: this.connections }, { saveDelayMs: SAVE_DEBOUNCE_MS });
+    return true;
+  }
+
   commitActiveResize(): boolean {
     const active = this.resizing;
+    const anchors = this.activeTapAnchors;
+    this.activeTapAnchors = null;
     if (!active) return false;
     this.resizing = null;
     this.invalidateRoutes();
@@ -348,15 +425,20 @@ export class SchematicController {
       if (w.x !== active.rect.x || w.y !== active.rect.y || w.width !== active.rect.width || w.height !== active.rect.height) changed = true;
       return { ...w, ...active.rect };
     });
-    if (changed) { this.commitWidgets(next); this.syncInspector(); }
-    else this.scheduleDraw();
+    if (changed) {
+      const nextConns = this.resolveAnchoredConnections(next, this.connections, anchors);
+      this.commitDocument({ widgets: next, connections: nextConns });
+      this.syncInspector();
+    } else {
+      this.scheduleDraw();
+    }
     return changed;
   }
 
   syncEditMode(isEditing: boolean) {
     this.isEditing = isEditing;
     if (!isEditing) {
-      this.draftConnection = this.draggingSegment = this.dragSession = this.dragDelta = this.marquee = this.lastPointer = null;
+      this.draftConnection = this.draggingSegment = this.dragSession = this.dragDelta = this.marquee = this.lastPointer = this.activeTapAnchors = null;
       this.cleanupDrag?.();
       this.cleanupDrag = null;
       this.clearHover();
@@ -385,20 +467,60 @@ export class SchematicController {
 
   deleteSelected(): boolean {
     if (this.selectedIds.size === 0 && this.selectedConnectionIds.size === 0) return false;
-    const nextWidgets = this.selectedIds.size > 0 ? this.widgets.filter((w) => !this.selectedIds.has(w.id)) : this.widgets;
-    const nextConns = this.selectedConnectionIds.size > 0 ? this.connections.filter((c) => !this.selectedConnectionIds.has(c.id)) : this.connections;
-    this.clearGuides();
-    this.commitDocument({ widgets: nextWidgets, connections: nextConns });
+    const byId = new Map(this.widgets.map((w) => [w.id, w]));
+    const result = deleteSchematicSelection(
+      this.widgets,
+      this.connections,
+      this.selectedIds,
+      this.selectedConnectionIds,
+      {
+        routes: this.getAllConnectionRoutes(),
+        getWidgetRect: (id) => {
+          const w = byId.get(id);
+          return w ? this.getWidgetRect(w) : null;
+        },
+        getWidgetRadius: (id) => getWidgetPortRadius(byId.get(id)),
+        getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(byId.get(id), side),
+      },
+    );
+    const changed = result.widgets !== this.widgets || result.connections !== this.connections;
+    if (changed) {
+      this.clearGuides();
+      this.commitDocument({ widgets: result.widgets, connections: result.connections });
+      this.syncTelemetry();
+    }
+    if (result.blockedConnectionIds.length > 0) {
+      this.host.onNotice?.(
+        "Can’t remove a line while another connection taps into it. Detach or select the branched line too.",
+      );
+      this.syncSelection(EMPTY_SELECTION, { connectionIds: new Set(result.blockedConnectionIds) });
+      return changed;
+    }
+    this.host.onNotice?.(null);
     this.syncSelection(EMPTY_SELECTION);
-    this.syncTelemetry();
-    return true;
+    return changed;
   }
 
   cutSelected(): boolean {
     if (!this.copySelected(true)) return false;
-    const nextWidgets = this.widgets.filter((w) => !this.selectedIds.has(w.id));
+    const byId = new Map(this.widgets.map((w) => [w.id, w]));
+    const result = deleteSchematicSelection(
+      this.widgets,
+      this.connections,
+      this.selectedIds,
+      EMPTY_SELECTION,
+      {
+        routes: this.getAllConnectionRoutes(),
+        getWidgetRect: (id) => {
+          const w = byId.get(id);
+          return w ? this.getWidgetRect(w) : null;
+        },
+        getWidgetRadius: (id) => getWidgetPortRadius(byId.get(id)),
+        getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(byId.get(id), side),
+      },
+    );
     this.clearGuides();
-    this.commitDocument({ widgets: nextWidgets, connections: this.connections });
+    this.commitDocument({ widgets: result.widgets, connections: result.connections });
     this.syncSelection(EMPTY_SELECTION);
     this.syncTelemetry();
     return true;
@@ -409,7 +531,10 @@ export class SchematicController {
     const clonedConns = cloneConnectionsForPaste(srcConns, srcWidgets, clonedWidgets);
     this.clearGuides();
     this.commitDocument({ widgets: [...this.widgets, ...clonedWidgets], connections: [...this.connections, ...clonedConns] });
-    this.syncSelection(new Set(clonedWidgets.map((w) => w.id)), { connectionIds: new Set(clonedConns.map((c) => c.id)) });
+    this.syncSelection(new Set(clonedWidgets.map((w) => w.id)), {
+      connectionIds: new Set(clonedConns.map((c) => c.id)),
+      openProperties: true,
+    });
     this.syncTelemetry();
     return true;
   }
@@ -471,9 +596,12 @@ export class SchematicController {
 
   nudgeSelected(delta: { dx: number; dy: number }) {
     if (this.selectedIds.size === 0) return;
-    const extraPoints = collectConnectionAlignPoints(this.connections, this.getAllConnectionRoutes(), this.selectedIds);
+    const prevRoutes = this.getAllConnectionRoutes();
+    const tapAnchors = captureTapAnchors(this.connections, prevRoutes, { movingWidgetIds: this.selectedIds });
+    const extraPoints = collectConnectionAlignPoints(this.connections, prevRoutes, this.selectedIds);
     const result = nudgeWidgets(this.widgets, this.selectedIds, delta, measureLiveWidget, this.getVisibleBounds(), extraPoints);
-    const nextConns = translateInternalConnectionWaypoints(this.connections, this.selectedIds, delta.dx, delta.dy);
+    const translated = translateInternalConnectionWaypoints(this.connections, this.selectedIds, delta.dx, delta.dy);
+    const nextConns = this.resolveAnchoredConnections(result.widgets, translated, tapAnchors, delta);
     this.commitDocument(
       { widgets: result.widgets, connections: nextConns },
       { group: `nudge:${[...this.selectedIds].sort().join(",")}`, saveDelayMs: SAVE_DEBOUNCE_MS },

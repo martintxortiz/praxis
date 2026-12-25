@@ -348,6 +348,41 @@ export function polylineMidpoint(points: readonly Point[]): Point | null {
   return samplePolylineAtT(points, 0.5)?.point ?? points[points.length - 1];
 }
 
+export function projectPointToPolylineT(
+  points: readonly Point[],
+  target: Point,
+  options?: { margin?: number },
+): number {
+  if (points.length < 2) return 0.5;
+  let total = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    total += Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+  }
+  if (total <= 1e-6) return 0.5;
+
+  let acc = 0;
+  let bestDist = Infinity;
+  let bestArc = total / 2;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len <= 1e-6) continue;
+    const frac = Math.max(0, Math.min(1, ((target.x - a.x) * dx + (target.y - a.y) * dy) / (len * len)));
+    const dist = Math.hypot(target.x - (a.x + dx * frac), target.y - (a.y + dy * frac));
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestArc = acc + len * frac;
+    }
+    acc += len;
+  }
+  const margin = options?.margin ? Math.min(total * 0.08, Math.max(0, options.margin)) : 0;
+  const clampedArc = margin > 0 ? Math.max(margin, Math.min(total - margin, bestArc)) : bestArc;
+  return Math.max(0.001, Math.min(0.999, Math.round((clampedArc / total) * 1_000_000) / 1_000_000));
+}
+
 export function hitTestConnection(
   connections: readonly SchematicConnection[],
   world: Point,

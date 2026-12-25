@@ -36,6 +36,7 @@ export type SchematicInspectorSession = {
   selectedWidgets: readonly SchematicWidget[];
   selectedConnections: readonly SchematicConnection[];
   onPatch: (patch: SchematicSelectionPatch) => void;
+  onConnectionAction?: (op: "reverse" | "reset") => void;
 };
 
 type DashboardContextValue = {

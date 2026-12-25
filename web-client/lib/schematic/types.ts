@@ -1,3 +1,13 @@
+import {
+  BUILTIN_SCHEMATIC_SYMBOLS,
+  getAllSymbols,
+  getInlineCompiledSymbol,
+  getSymbolById,
+  type CompiledSchematicSymbol,
+  type SchematicSymbolDefinition,
+  type SymbolAlignmentMode,
+} from "./symbols.ts";
+
 export interface Rect {
   x: number;
   y: number;
@@ -31,12 +41,17 @@ export interface AlignmentGuide {
   anchors: number[];
 }
 
-export type SchematicShapeAsset = "box" | "flow-valve";
-export type SchematicAssetType = SchematicShapeAsset | "value" | "label";
+export type ValveAsset = string;
+export type SchematicShapeAsset = string;
+export type SchematicAssetType = string;
 export type LabelPosition = "top" | "bottom" | "left" | "right";
 export type LabelDirection = "left" | "center" | "right";
 export type TextAlign = "left" | "center" | "right";
 export type ValveOrientation = "horizontal" | "vertical";
+export type ValveRotation = number;
+export type ValveState = "open" | "closed";
+export type ToggleSide = "left" | "right";
+export type SequenceState = "stopped" | "running" | "paused";
 export type ValueSizePreset = "xs" | "sm" | "md" | "lg" | "xl";
 export type ConnectionSide = "top" | "right" | "bottom" | "left";
 export type ConnectionLineStyle = "solid" | "dashed";
@@ -80,6 +95,14 @@ export const VALVE_ORIENTATIONS: readonly { value: ValveOrientation; label: stri
   { value: "vertical", label: "Vertical" },
 ];
 
+export const VALVE_STATES: readonly { value: ValveState; label: string }[] = [
+  { value: "open", label: "Open" },
+  { value: "closed", label: "Closed" },
+];
+
+export const TOGGLE_SIDES: readonly ToggleSide[] = ["left", "right"];
+export const SEQUENCE_STATES: readonly SequenceState[] = ["stopped", "running", "paused"];
+
 export const VALUE_SIZE_PRESETS: readonly {
   value: ValueSizePreset;
   label: string;
@@ -101,6 +124,8 @@ export const VALUE_SIZE_SCALE: Readonly<Record<ValueSizePreset, number>> = {
   xl: 1.75,
 };
 
+export const VALVE_ROTATIONS: readonly ValveRotation[] = [0, 90, 180, 270];
+
 export const VALVE_SIZE_PX: Readonly<Record<ValueSizePreset, number>> = {
   xs: 24,
   sm: 32,
@@ -116,6 +141,14 @@ export const DEFAULTS = {
   labelDirection: "center" as LabelDirection,
   textAlign: "left" as TextAlign,
   valveOrientation: "horizontal" as ValveOrientation,
+  valveRotation: 0 as ValveRotation,
+  valveState: "open" as ValveState,
+  toggleLeftLabel: "ENABLED",
+  toggleRightLabel: "DISABLED",
+  toggleValue: "right" as ToggleSide,
+  sequenceLabel: "SEQUENCE",
+  sequenceSubtitle: "system",
+  sequenceState: "stopped" as SequenceState,
   valueSize: "md" as ValueSizePreset,
 } as const;
 
@@ -133,11 +166,22 @@ function makeGuard<T extends string>(values: readonly T[]) {
   return (v: unknown): v is T => typeof v === "string" && set.has(v);
 }
 
-export const isSchematicShapeAsset = makeGuard(["box", "flow-valve"] as const);
+export const isFourWayAlignment = (mode: SymbolAlignmentMode): mode is "cardinal" | "corner" =>
+  mode === "cardinal" || mode === "corner";
+
+export const isValveAsset = (v: unknown): v is string =>
+  typeof v === "string" && Boolean(getSymbolById(v));
+export const isSchematicShapeAsset = (v: unknown): v is string =>
+  v === "box" || isValveAsset(v);
 export const isLabelPosition = makeGuard(LABEL_POSITIONS.map((p) => p.value));
 export const isLabelDirection = makeGuard(LABEL_DIRECTIONS.map((d) => d.value));
 export const isTextAlign = makeGuard(TEXT_ALIGNMENTS.map((a) => a.value));
 export const isValveOrientation = makeGuard(VALVE_ORIENTATIONS.map((o) => o.value));
+export const isValveRotation = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v);
+export const isValveState = makeGuard(VALVE_STATES.map((s) => s.value));
+export const isToggleSide = makeGuard(TOGGLE_SIDES);
+export const isSequenceState = makeGuard(SEQUENCE_STATES);
 export const isValueSizePreset = makeGuard(VALUE_SIZE_PRESETS.map((p) => p.value));
 export const isConnectionSide = makeGuard(CONNECTION_SIDES);
 export const isConnectionLineStyle = makeGuard(CONNECTION_LINE_STYLES.map((s) => s.value));
@@ -156,12 +200,30 @@ export interface SchematicAssetFolder {
   readonly items: readonly SchematicAssetSpec[];
 }
 
-export const SCHEMATIC_ASSETS: readonly SchematicAssetSpec[] = [
+export const STRUCTURAL_ASSETS: readonly SchematicAssetSpec[] = [
   { id: "box", name: "Box", folder: "Shapes", defaultWidth: 120, defaultHeight: 160 },
   { id: "label", name: "Label", folder: "Shapes", defaultWidth: 80, defaultHeight: 36 },
   { id: "value", name: "Value", folder: "Telemetry", defaultWidth: 104, defaultHeight: 56 },
-  { id: "flow-valve", name: "Flow Valve", folder: "Valves", defaultWidth: VALVE_SIZE_PX.md, defaultHeight: VALVE_SIZE_PX.md },
+  { id: "toggle", name: "Toggle", folder: "Controls", defaultWidth: 162, defaultHeight: 54 },
+  { id: "sequence", name: "Sequence", folder: "Controls", defaultWidth: 210, defaultHeight: 48 },
 ];
+
+const symbolToAssetSpec = (s: CompiledSchematicSymbol): SchematicAssetSpec => ({
+  id: s.id,
+  name: s.name,
+  folder: s.folder,
+  defaultWidth: s.baseWidth,
+  defaultHeight: s.baseHeight,
+});
+
+export const SCHEMATIC_ASSETS: readonly SchematicAssetSpec[] = [
+  ...STRUCTURAL_ASSETS,
+  ...BUILTIN_SCHEMATIC_SYMBOLS.map(symbolToAssetSpec),
+];
+
+export function getSchematicAssets(): SchematicAssetSpec[] {
+  return [...STRUCTURAL_ASSETS, ...getAllSymbols().map(symbolToAssetSpec)];
+}
 
 export const SCHEMATIC_ASSET_BY_ID = new Map<string, SchematicAssetSpec>(
   SCHEMATIC_ASSETS.map((a) => [a.id, a]),
@@ -170,12 +232,20 @@ export const SCHEMATIC_ASSET_BY_ID = new Map<string, SchematicAssetSpec>(
 export const ASSET_DRAG_MIME = "application/x-praxis-asset";
 
 export function isSchematicAssetType(value: unknown): value is SchematicAssetType {
-  return typeof value === "string" && SCHEMATIC_ASSET_BY_ID.has(value);
+  if (typeof value !== "string" || !value) return false;
+  return (
+    value === "box" ||
+    value === "label" ||
+    value === "value" ||
+    value === "toggle" ||
+    value === "sequence" ||
+    Boolean(getSymbolById(value))
+  );
 }
 
 export function filterAssetFolders(
   query: string,
-  assets: readonly SchematicAssetSpec[] = SCHEMATIC_ASSETS,
+  assets: readonly SchematicAssetSpec[] = getSchematicAssets(),
 ): SchematicAssetFolder[] {
   const q = query.trim().toLowerCase();
   const grouped = new Map<string, SchematicAssetSpec[]>();
@@ -234,11 +304,16 @@ export interface SchematicAssetWidget extends SharedWidgetStyle {
   id: string;
   kind: "asset";
   asset: SchematicShapeAsset;
+  /** Embedded symbol definition for custom/overridden symbols so saved schematics stay self-contained. */
+  symbol?: SchematicSymbolDefinition;
   x: number;
   y: number;
   width: number;
   height: number;
   orientation?: ValveOrientation;
+  rotation?: ValveRotation;
+  mirror?: boolean;
+  valveState?: ValveState;
   label?: string;
   showLabel?: boolean;
   labelPosition?: LabelPosition;
@@ -257,10 +332,41 @@ export interface SchematicLabelWidget extends SharedWidgetStyle {
   size?: ValueSizePreset;
 }
 
+export interface SchematicToggleWidget extends SharedWidgetStyle {
+  id: string;
+  kind: "toggle";
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  label?: string;
+  showLabel?: boolean;
+  leftLabel?: string;
+  rightLabel?: string;
+  value?: ToggleSide;
+  size?: ValueSizePreset;
+}
+
+export interface SchematicSequenceWidget extends SharedWidgetStyle {
+  id: string;
+  kind: "sequence";
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  label?: string;
+  subtitle?: string;
+  showLabel?: boolean;
+  state?: SequenceState;
+  size?: ValueSizePreset;
+}
+
 export type SchematicWidget =
   | SchematicChannelWidget
   | SchematicAssetWidget
-  | SchematicLabelWidget;
+  | SchematicLabelWidget
+  | SchematicToggleWidget
+  | SchematicSequenceWidget;
 
 export interface WidgetConnectionEndpoint {
   kind?: "widget";
@@ -309,6 +415,15 @@ export interface SchematicWidgetPropertyPatch {
   align?: TextAlign;
   direction?: LabelDirection;
   orientation?: ValveOrientation;
+  rotation?: ValveRotation;
+  rotationDelta?: number;
+  mirror?: boolean;
+  valveState?: ValveState;
+  toggleLeftLabel?: string;
+  toggleRightLabel?: string;
+  toggleValue?: ToggleSide;
+  sequenceSubtitle?: string;
+  sequenceState?: SequenceState;
   size?: ValueSizePreset;
   width?: number;
   height?: number;
@@ -361,12 +476,20 @@ export interface DragSession {
   startPositions: Map<string, Point>;
   groupBounds: Rect;
   otherRects: Rect[];
+  movingFlowT?: { x: number; y: number };
+  otherFlowTs?: { x: number; y: number }[];
   extraPoints?: Point[];
 }
 
 export const SCHEMATIC_STYLE = {
   surface: "#101010",
   background: "#1e1e1e",
+  toggleTrack: "#151515",
+  toggleActive: "#383838",
+  sequenceButtonBg: "#272727",
+  sequenceRunBg: "#4caf50",
+  sequencePauseBg: "#d97706",
+  sequenceStopBg: "#f84d4d",
   accent: "#325dcd",
   titleFill: "#a3a3a3",
   textFill: "#f5f5f5",
@@ -375,9 +498,11 @@ export const SCHEMATIC_STYLE = {
   boxBorderWidth: 2,
   valveBaseSize: 40,
   valveStrokeWidth: 1.35,
-  valveBarThickness: 3.4,
+  valveBarThickness: 4.5,
+  valveOpenColor: "#4caf50",
+  valveClosedColor: "#f84d4d",
   connectionStroke: "#ffffff",
-  connectionWidth: 1,
+  connectionWidth: 1.5,
   connectionDashLength: 6,
   connectionDashGap: 4,
   connectionArrowLength: 8,
@@ -455,31 +580,185 @@ export const clampBorderRadius = (v: number) => clampRounded(v, ...LIMITS.border
 export const clampLabelSize = (v: number) => clampRounded(v, ...LIMITS.labelSize);
 export const clampConnectionWidth = (v: number) => clampRounded(v, ...LIMITS.connectionWidth, 2);
 
-export const isAspectLockedWidget = (w: SchematicWidget) =>
-  w.kind === "asset" && w.asset === "flow-valve";
+export function normalizeRotation(value: number): number | null {
+  if (!Number.isFinite(value)) return null;
+  const rounded = Math.round(value) % 360;
+  return rounded < 0 ? rounded + 360 : rounded === 0 ? 0 : rounded;
+}
 
-export const getDefaultValveStrokeWidth = (width: number, height: number) =>
-  Math.round(
-    SCHEMATIC_STYLE.valveStrokeWidth *
-      (Math.min(width, height) / SCHEMATIC_STYLE.valveBaseSize) *
-      100,
-  ) / 100;
+const roundEvenDimension = (v: number) => Math.max(LIMITS.assetMinSize, Math.round(v / 2) * 2);
 
-export const getWidgetValveOrientation = (w: SchematicAssetWidget) =>
-  w.orientation ?? DEFAULTS.valveOrientation;
+export function resolveWidgetSymbol(w: SchematicWidget | undefined): CompiledSchematicSymbol | undefined {
+  if (!w || w.kind !== "asset" || w.asset === "box") return undefined;
+  if (w.symbol) return getInlineCompiledSymbol(w.symbol);
+  return getSymbolById(w.asset);
+}
+
+export function getSymbolDimensions(
+  sym: Pick<CompiledSchematicSymbol, "baseWidth" | "baseHeight" | "alignment">,
+  size: ValueSizePreset,
+  orientation: ValveOrientation = DEFAULTS.valveOrientation,
+  rotation?: ValveRotation,
+): { width: number; height: number } {
+  const scale = VALVE_SIZE_PX[size] / SCHEMATIC_STYLE.valveBaseSize;
+  const baseW =
+    sym.baseWidth === SCHEMATIC_STYLE.valveBaseSize
+      ? VALVE_SIZE_PX[size]
+      : roundEvenDimension(sym.baseWidth * scale);
+  const baseH =
+    sym.baseHeight === sym.baseWidth
+      ? baseW
+      : roundEvenDimension(sym.baseHeight * scale);
+  const deg =
+    rotation !== undefined
+      ? (normalizeRotation(rotation) ?? 0)
+      : sym.alignment === "axis" && orientation === "vertical"
+        ? 90
+        : 0;
+  if (deg === 0 || deg === 180) return { width: baseW, height: baseH };
+  if (deg === 90 || deg === 270) return { width: baseH, height: baseW };
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  return {
+    width: roundEvenDimension(baseW * c + baseH * s),
+    height: roundEvenDimension(baseW * s + baseH * c),
+  };
+}
+
+export function getValveDimensions(
+  asset: ValveAsset,
+  size: ValueSizePreset,
+  orientation: ValveOrientation = DEFAULTS.valveOrientation,
+  rotation?: ValveRotation,
+): { width: number; height: number } {
+  const sym = getSymbolById(asset);
+  if (!sym) {
+    const px = VALVE_SIZE_PX[size];
+    return { width: px, height: px };
+  }
+  return getSymbolDimensions(sym, size, orientation, rotation);
+}
+
+export const isAspectLockedWidget = (w: SchematicWidget) => Boolean(resolveWidgetSymbol(w));
+
+export function getDefaultSymbolStrokeWidth(
+  width: number,
+  height: number,
+  sym?: Pick<CompiledSchematicSymbol, "baseWidth" | "baseHeight" | "defaultStrokeWidth">,
+  rotationDeg = 0,
+): number {
+  const deg = normalizeRotation(rotationDeg) ?? 0;
+  let base: number = SCHEMATIC_STYLE.valveBaseSize;
+  if (sym) {
+    if (deg % 90 === 0) {
+      base = Math.max(sym.baseWidth, sym.baseHeight);
+    } else {
+      const rad = (deg * Math.PI) / 180;
+      const c = Math.abs(Math.cos(rad));
+      const s = Math.abs(Math.sin(rad));
+      base = Math.max(sym.baseWidth * c + sym.baseHeight * s, sym.baseWidth * s + sym.baseHeight * c);
+    }
+  }
+  const baseSw = sym ? sym.defaultStrokeWidth : SCHEMATIC_STYLE.valveStrokeWidth;
+  return Math.round(baseSw * (Math.max(width, height) / base) * 100) / 100;
+}
+
+export const getDefaultValveStrokeWidth = (width: number, height: number, asset?: ValveAsset) =>
+  getDefaultSymbolStrokeWidth(width, height, asset ? getSymbolById(asset) : undefined);
+
+export const isInteractiveValveWidget = (w: SchematicWidget | null | undefined): w is SchematicAssetWidget =>
+  Boolean(w && w.kind === "asset" && resolveWidgetSymbol(w)?.interactiveState === "valve");
+
+export const isToggleWidget = (w: SchematicWidget | null | undefined): w is SchematicToggleWidget =>
+  Boolean(w && w.kind === "toggle");
+
+export const isSequenceWidget = (w: SchematicWidget | null | undefined): w is SchematicSequenceWidget =>
+  Boolean(w && w.kind === "sequence");
+
+export const isChannelWidget = (w: SchematicWidget | null | undefined): w is SchematicChannelWidget =>
+  Boolean(w && w.kind !== "asset" && w.kind !== "label" && w.kind !== "toggle" && w.kind !== "sequence");
+
+export const getWidgetToggleLeft = (w: SchematicToggleWidget): string =>
+  w.leftLabel ?? DEFAULTS.toggleLeftLabel;
+
+export const getWidgetToggleRight = (w: SchematicToggleWidget): string =>
+  w.rightLabel ?? DEFAULTS.toggleRightLabel;
+
+export const getWidgetToggleValue = (w: SchematicToggleWidget): ToggleSide =>
+  w.value ?? DEFAULTS.toggleValue;
+
+export const getWidgetSequenceSubtitle = (w: SchematicSequenceWidget): string =>
+  w.subtitle ?? DEFAULTS.sequenceSubtitle;
+
+export const getWidgetSequenceState = (w: SchematicSequenceWidget): SequenceState =>
+  w.state ?? DEFAULTS.sequenceState;
+
+export const getWidgetValveState = (w: SchematicAssetWidget): ValveState =>
+  w.valveState ?? DEFAULTS.valveState;
+
+export const getWidgetMirror = (w: SchematicAssetWidget): boolean => Boolean(w.mirror);
+
+export const getWidgetValveRotation = (w: SchematicAssetWidget): number => {
+  const sym = resolveWidgetSymbol(w);
+  if (!sym) return 0;
+  if (typeof w.rotation === "number" && Number.isFinite(w.rotation)) {
+    return normalizeRotation(w.rotation) ?? 0;
+  }
+  return w.orientation === "vertical" ? 90 : 0;
+};
+
+export const getWidgetValveOrientation = (w: SchematicAssetWidget): ValveOrientation => {
+  const rot = getWidgetValveRotation(w);
+  return rot === 90 || rot === 270 ? "vertical" : "horizontal";
+};
 
 export function getWidgetValveSize(w: SchematicAssetWidget): ValueSizePreset | null {
-  if (w.width !== w.height) return null;
+  const sym = resolveWidgetSymbol(w);
+  if (!sym) return null;
+  const ori = getWidgetValveOrientation(w);
+  const rot = getWidgetValveRotation(w);
   for (const preset of VALUE_SIZE_PRESETS) {
-    if (VALVE_SIZE_PX[preset.value] === w.width) return preset.value;
+    const dim = getSymbolDimensions(sym, preset.value, ori, rot);
+    if (dim.width === w.width && dim.height === w.height) return preset.value;
   }
   return null;
+}
+
+export function getWidgetDefaultPortT(
+  w: SchematicWidget | undefined,
+  side: ConnectionSide,
+): number {
+  const sym = resolveWidgetSymbol(w);
+  if (!sym || (sym.pinchX === 0.5 && sym.pinchY === 0.5)) return 0.5;
+  const asset = w as SchematicAssetWidget;
+  const rot = getWidgetValveRotation(asset);
+  if (rot % 90 !== 0) return 0.5;
+  const px = getWidgetMirror(asset) ? 1 - sym.pinchX : sym.pinchX;
+  const py = sym.pinchY;
+  const [u, v] =
+    rot === 90
+      ? [1 - py, px]
+      : rot === 180
+        ? [1 - px, 1 - py]
+        : rot === 270
+          ? [py, 1 - px]
+          : [px, py];
+  return side === "top" || side === "bottom" ? u : v;
 }
 
 // Default-resolving widget & connection property accessors
 export const getWidgetLabelSize = (w: SchematicAssetWidget) => w.labelSize ?? SCHEMATIC_STYLE.boxLabelFontSize;
 export const getWidgetLabel = (w: SchematicWidget) =>
-  w.kind === "asset" ? (w.label ?? "") : w.kind === "label" ? (w.label ?? "Label") : (w.title ?? "");
+  w.kind === "asset"
+    ? (w.label ?? "")
+    : w.kind === "label"
+      ? (w.label ?? "Label")
+      : w.kind === "toggle"
+        ? (w.label ?? "")
+        : w.kind === "sequence"
+          ? (w.label ?? DEFAULTS.sequenceLabel)
+          : (w.title ?? "");
 export const getWidgetShowLabel = (w: SchematicWidget) =>
   w.kind === "asset"
     ? w.asset === "box"
@@ -491,25 +770,27 @@ export const getWidgetShowLabel = (w: SchematicWidget) =>
 export const getWidgetLabelPosition = (w: SchematicAssetWidget) => w.labelPosition ?? DEFAULTS.labelPosition;
 export const getWidgetLabelDirection = (w: SchematicLabelWidget) => w.direction ?? DEFAULTS.labelDirection;
 export const getWidgetTextAlign = (w: SchematicChannelWidget) => w.align ?? DEFAULTS.textAlign;
-export const getWidgetValueSize = (w: SchematicChannelWidget | SchematicLabelWidget) =>
-  w.size ?? DEFAULTS.valueSize;
+export const getWidgetValueSize = (
+  w: SchematicChannelWidget | SchematicLabelWidget | SchematicToggleWidget | SchematicSequenceWidget,
+) => w.size ?? DEFAULTS.valueSize;
 export const getWidgetFillColor = (w: SchematicWidget) =>
   w.kind === "asset" ? (w.fillColor ?? null) : (w.fillColor ?? SCHEMATIC_STYLE.background);
 export const getWidgetStrokeColor = (w: SchematicWidget) => w.strokeColor ?? SCHEMATIC_STYLE.boxStroke;
-export const getWidgetBorderWidth = (w: SchematicWidget) =>
-  w.kind === "asset"
-    ? (w.borderWidth ??
-      (w.asset === "flow-valve"
-        ? getDefaultValveStrokeWidth(w.width, w.height)
-        : SCHEMATIC_STYLE.boxBorderWidth))
-    : (w.borderWidth ?? 0);
+export const getWidgetBorderWidth = (w: SchematicWidget) => {
+  if (w.kind !== "asset") return w.borderWidth ?? 0;
+  if (w.borderWidth !== undefined) return w.borderWidth;
+  const sym = resolveWidgetSymbol(w);
+  return sym ? getDefaultSymbolStrokeWidth(w.width, w.height, sym, getWidgetValveRotation(w)) : SCHEMATIC_STYLE.boxBorderWidth;
+};
 export const getWidgetBorderRadius = (w: SchematicWidget) => w.borderRadius ?? SCHEMATIC_STYLE.cornerRadius;
-export const getWidgetPortRadius = (w: SchematicWidget | undefined) =>
-  !w || (w.kind === "label" && getWidgetLabelDirection(w) !== "center")
-    ? 0
-    : w.kind === "asset" && w.asset === "flow-valve"
-      ? Math.min(w.width, w.height) / 2
-      : getWidgetBorderRadius(w);
+export const getWidgetPortRadius = (w: SchematicWidget | undefined) => {
+  if (!w || (w.kind === "label" && getWidgetLabelDirection(w) !== "center")) return 0;
+  if (w.kind === "asset") {
+    const sym = resolveWidgetSymbol(w);
+    if (sym) return sym.circularPorts ? Math.min(w.width, w.height) / 2 : 0;
+  }
+  return getWidgetBorderRadius(w);
+};
 
 export const getConnectionLineStyle = (c: SchematicConnection) => c.lineStyle ?? DEFAULTS.lineStyle;
 export const getConnectionArrow = (c: SchematicConnection) => c.arrow ?? DEFAULTS.arrow;

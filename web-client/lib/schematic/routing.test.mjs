@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   alignDraftCursorAndGuides,
+  captureTapAnchors,
   cloneConnectionsForPaste,
   cloneWidgetsForPaste,
   collectConnectionAlignPoints,
@@ -9,6 +10,7 @@ import {
   computeWaypointsFromSegmentDrag,
   createClipboardSnapshot,
   createConnection,
+  deleteSchematicSelection,
   findNearestConnectionTapTarget,
   findNearestTapNodeTarget,
   findNearestWidgetPerimeterTarget,
@@ -16,6 +18,7 @@ import {
   getExistingTapNodes,
   getSideNormal,
   getWidgetCustomPorts,
+  getWidgetDefaultPortT,
   getWidgetPortPoint,
   getWidgetPortRadius,
   hitTestConnection,
@@ -26,6 +29,7 @@ import {
   measureWidgetRect,
   parseSchematicConnections,
   pruneOrphanConnections,
+  reanchorTapConnections,
   resetConnectionWaypoints,
   resolveAllConnectionRoutes,
   resolveHoverTarget,
@@ -115,6 +119,79 @@ test("ports, zero-flicker hover, rounded perimeter snapping, and parallel pipes"
   assert.deepEqual(getWidgetPortPoint(measureWidgetRect(valve), "left", 0.5, valveRad), { x: 100, y: 120 });
   const offCenterValvePt = getWidgetPortPoint(measureWidgetRect(valve), "top", 0.25, valveRad);
   assert.ok(Math.abs(Math.hypot(offCenterValvePt.x - 120, offCenterValvePt.y - 120) - 20) < 1e-6);
+
+  // Bowtie valves place default flow-side ports on the pinch axis and preserve explicit custom t=0.5 ports.
+  const rtv = { id: "rtv-1", kind: "asset", asset: "round-top-valve", x: 100, y: 100, width: 40, height: 32 };
+  const dv = { id: "dv-1", kind: "asset", asset: "diaphragm-valve", x: 240, y: 96, width: 40, height: 36 };
+  const valvePair = [rtv, dv];
+  const valveRectById = (id) => {
+    const w = valvePair.find((i) => i.id === id);
+    return w ? measureWidgetRect(w) : null;
+  };
+  const rtvFlowY = rtv.y + rtv.height * getWidgetDefaultPortT(rtv, "right");
+  const dvFlowY = dv.y + dv.height * getWidgetDefaultPortT(dv, "left");
+  assert.equal(rtvFlowY, 121.5);
+  assert.equal(dvFlowY, 121.5);
+
+  const flowSnap = findNearestWidgetPerimeterTarget(
+    valvePair,
+    { x: 241, y: 120 },
+    measureWidgetRect,
+    18,
+    { widgetId: "rtv-1", side: "right" },
+    [],
+    { anchorPoint: { x: 140, y: 121.5 }, alignThresholdWorld: 4, centerSnapThresholdWorld: 6 },
+  );
+  assert.equal(flowSnap?.widgetId, "dv-1");
+  assert.equal(flowSnap?.side, "left");
+  assert.equal(flowSnap?.t, undefined);
+  assert.deepEqual(flowSnap?.point, { x: 240, y: 121.5 });
+
+  const valveConn = createConnection({ widgetId: "rtv-1", side: "right" }, { widgetId: "dv-1", side: "left" }, () => "vc-1");
+  const valveRoutes = resolveAllConnectionRoutes([valveConn], valveRectById, {
+    getWidgetRadius: (id) => getWidgetPortRadius(valvePair.find((i) => i.id === id)),
+    getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(valvePair.find((i) => i.id === id), side),
+  });
+  assert.deepEqual(valveRoutes.get("vc-1"), [{ x: 140, y: 121.5 }, { x: 240, y: 121.5 }]);
+
+  assert.equal(hitTestWidgetPort(valvePair, new Set(["rtv-1"]), { x: 141, y: 121.5 }, measureWidgetRect, 9)?.side, "right");
+
+  const customHalfConn = parseSchematicConnections(
+    [{ id: "vc-half", from: { widgetId: "rtv-1", side: "right", t: 0.5 }, to: { widgetId: "dv-1", side: "left", t: 0.5 } }],
+    valvePair,
+  );
+  assert.equal(customHalfConn[0]?.from.t, 0.5);
+  assert.equal(customHalfConn[0]?.to.t, 0.5);
+
+  // Angle valve routes straight from its bottom and right pinch-aligned ports.
+  const angle = { id: "av-1", kind: "asset", asset: "angle-valve", x: 100, y: 100, width: 30, height: 42 };
+  const targetBox = { id: "tb-1", kind: "asset", asset: "box", x: 100, y: 200, width: 20, height: 40 };
+  const angleSet = [angle, targetBox];
+  const angleRectById = (id) => {
+    const w = angleSet.find((i) => i.id === id);
+    return w ? measureWidgetRect(w) : null;
+  };
+  const angleConn = createConnection({ widgetId: "av-1", side: "bottom" }, { widgetId: "tb-1", side: "top" }, () => "av-c1");
+  const angleRoutes = resolveAllConnectionRoutes([angleConn], angleRectById, {
+    getWidgetRadius: (id) => getWidgetPortRadius(angleSet.find((i) => i.id === id)),
+    getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(angleSet.find((i) => i.id === id), side),
+  });
+  assert.deepEqual(angleRoutes.get("av-c1"), [{ x: 110, y: 142 }, { x: 110, y: 200 }]);
+
+  // Check valve routes straight along its offset body center axis.
+  const check = { id: "cv-1", kind: "asset", asset: "check-valve", x: 100, y: 100, width: 30, height: 32 };
+  const checkTarget = { id: "ct-1", kind: "asset", asset: "box", x: 110, y: 20, width: 20, height: 40 };
+  const checkSet = [check, checkTarget];
+  const checkRectById = (id) => {
+    const w = checkSet.find((i) => i.id === id);
+    return w ? measureWidgetRect(w) : null;
+  };
+  const checkConn = createConnection({ widgetId: "cv-1", side: "top" }, { widgetId: "ct-1", side: "bottom" }, () => "cv-c1");
+  const checkRoutes = resolveAllConnectionRoutes([checkConn], checkRectById, {
+    getWidgetRadius: (id) => getWidgetPortRadius(checkSet.find((i) => i.id === id)),
+    getWidgetDefaultT: (id, side) => getWidgetDefaultPortT(checkSet.find((i) => i.id === id), side),
+  });
+  assert.deepEqual(checkRoutes.get("cv-c1"), [{ x: 120, y: 100 }, { x: 120, y: 60 }]);
 });
 
 test("line-to-line taps: snapping, topological routing, cycles, cascading prune, and tap-node alignment", () => {
@@ -177,6 +254,62 @@ test("line-to-line taps: snapping, topological routing, cycles, cascading prune,
   const pastedTrunk = pastedC.find((c) => c.from.widgetId === "pw-1");
   const pastedBranch = pastedC.find((c) => c.from.widgetId === "pw-3");
   assert.deepEqual(pastedBranch?.to, { kind: "tap", connectionId: pastedTrunk?.id, t: 0.5 });
+
+  // Tap-safe deletion: deleting a trunk with >= 2 independent branches stitches them instead of wiping the whole network.
+  const boxE = { id: "e", kind: "asset", asset: "box", x: 150, y: -150, width: 100, height: 80 };
+  const netWidgets = [boxA, boxB, boxC, boxD, boxE];
+  const netRectById = (id) => {
+    const w = netWidgets.find((item) => item.id === id);
+    return w ? measureWidgetRect(w) : null;
+  };
+  const topBranch = { ...createConnection({ widgetId: "e", side: "bottom" }, { kind: "tap", connectionId: "trunk", t: 0.5 }, () => "top-b"), strokeColor: "#4caf50" };
+  const botBranch = { ...createConnection({ widgetId: "c", side: "top" }, { kind: "tap", connectionId: "trunk", t: 0.5 }, () => "bot-b"), strokeColor: "#4caf50" };
+  const thirdBranch = createConnection({ widgetId: "d", side: "left" }, { kind: "tap", connectionId: "trunk", t: 0.7 }, () => "third-b");
+  const multiConns = [trunk, topBranch, botBranch, thirdBranch];
+  const multiRoutes = resolveAllConnectionRoutes(multiConns, netRectById);
+
+  const delTrunk = deleteSchematicSelection(netWidgets, multiConns, new Set(), new Set(["trunk"]), {
+    routes: multiRoutes,
+    getWidgetRect: netRectById,
+  });
+  assert.deepEqual(delTrunk.blockedConnectionIds, []);
+  assert.equal(delTrunk.connections.length, 2);
+  const stitched = delTrunk.connections.find((c) => c.from.widgetId === "e" && c.to.widgetId === "c");
+  assert.ok(stitched);
+  assert.equal(stitched.strokeColor, "#4caf50");
+  const retappedThird = delTrunk.connections.find((c) => c.id === "third-b");
+  assert.equal(retappedThird?.to.kind, "tap");
+  assert.equal(retappedThird?.to.connectionId, stitched.id);
+
+  // Deleting a widget on a tapped trunk re-anchors the trunk to a surviving branch instead of cascade-wiping.
+  const delWidgetA = deleteSchematicSelection(netWidgets, [trunk, topBranch, botBranch], new Set(["a"]), new Set(), {
+    routes: multiRoutes,
+    getWidgetRect: netRectById,
+  });
+  assert.deepEqual(delWidgetA.blockedConnectionIds, []);
+  assert.equal(delWidgetA.connections.length, 2);
+  const reanchored = delWidgetA.connections.find((c) => c.from.widgetId === "b" && c.to.widgetId === "e");
+  assert.ok(reanchored);
+  const keptBot = delWidgetA.connections.find((c) => c.id === "bot-b");
+  assert.equal(keptBot?.to.kind, "tap");
+  assert.equal(keptBot?.to.connectionId, reanchored.id);
+
+  // Deleting a trunk with only 1 unselected dependent branch is blocked rather than silently deleting the branch.
+  const blockedRes = deleteSchematicSelection(netWidgets, [trunk, topBranch], new Set(), new Set(["trunk"]), {
+    routes: multiRoutes,
+    getWidgetRect: netRectById,
+  });
+  assert.deepEqual(blockedRes.blockedConnectionIds, ["trunk"]);
+  assert.equal(blockedRes.connections, blockedRes.connections);
+  assert.equal(blockedRes.connections.length, 2);
+
+  // Explicitly selecting both trunk and its branch deletes both cleanly.
+  const explicitBoth = deleteSchematicSelection(netWidgets, [trunk, topBranch], new Set(), new Set(["trunk", "top-b"]), {
+    routes: multiRoutes,
+    getWidgetRect: netRectById,
+  });
+  assert.deepEqual(explicitBoth.blockedConnectionIds, []);
+  assert.deepEqual(explicitBoth.connections, []);
 });
 
 test("segment handles, waypoint dragging, alignment against other connections, and hit/marquee", () => {
@@ -289,4 +422,192 @@ test("orthogonal routing, draft previews, manual waypoints, and segment drags av
   const dragObs = [rectA, rectBDown, segBlocker];
   const segStep = stepSegmentDrag(zOrig, 1, { x: 200, y: 110 }, { obstacleRects: dragObs });
   assertClean([zOrig[0], ...segStep.waypoints, zOrig[zOrig.length - 1]], dragObs, "segment drag deflection");
+});
+
+test("tap junctions stay anchored in world coordinates when parent line changes unless blocked by an item", () => {
+  const segmentHitsInterior = (a, b, r) => {
+    const rx0 = r.x + 0.5, ry0 = r.y + 0.5, rx1 = r.x + r.width - 0.5, ry1 = r.y + r.height - 0.5;
+    if (rx0 >= rx1 || ry0 >= ry1) return false;
+    if (Math.abs(a.x - b.x) <= 0.75) {
+      const x = (a.x + b.x) / 2;
+      return x > rx0 && x < rx1 && Math.max(a.y, b.y) > ry0 && Math.min(a.y, b.y) < ry1;
+    }
+    if (Math.abs(a.y - b.y) <= 0.75) {
+      const y = (a.y + b.y) / 2;
+      return y > ry0 && y < ry1 && Math.max(a.x, b.x) > rx0 && Math.min(a.x, b.x) < rx1;
+    }
+    return true;
+  };
+  const assertClean = (pts, obstacles, label) => {
+    assert.ok(pts && pts.length >= 2, label);
+    for (let i = 0; i < pts.length - 1; i++) {
+      assert.ok(Math.abs(pts[i].x - pts[i + 1].x) <= 0.75 || Math.abs(pts[i].y - pts[i + 1].y) <= 0.75, label);
+      for (const r of obstacles) assert.equal(segmentHitsInterior(pts[i], pts[i + 1], r), false, label);
+    }
+  };
+
+  const fv = { id: "fv", kind: "asset", asset: "box", x: 0, y: 0, width: 40, height: 40 };
+  const reg = { id: "reg", kind: "asset", asset: "box", x: 240, y: 0, width: 60, height: 40 };
+  const topValve = { id: "top", kind: "asset", asset: "box", x: 120, y: -120, width: 40, height: 40 };
+  const botSensor = { id: "bot", kind: "asset", asset: "box", x: 120, y: 120, width: 40, height: 40 };
+  const widgets = [fv, reg, topValve, botSensor];
+  const rectById = (list) => (id) => {
+    const w = list.find((i) => i.id === id);
+    return w ? measureWidgetRect(w) : null;
+  };
+
+  // Horizontal trunk from x=40 to x=240 (y=20), with 4-way tap junction at x=140 (t=0.5).
+  const trunk = createConnection({ widgetId: "fv", side: "right" }, { widgetId: "reg", side: "left" }, () => "trunk");
+  const topBranch = createConnection({ widgetId: "top", side: "bottom" }, { kind: "tap", connectionId: "trunk", t: 0.5 }, () => "top-b");
+  const botBranch = createConnection({ widgetId: "bot", side: "top" }, { kind: "tap", connectionId: "trunk", t: 0.5 }, () => "bot-b");
+  const conns = [trunk, topBranch, botBranch];
+  const initRoutes = resolveAllConnectionRoutes(conns, rectById(widgets), { obstacleRects: widgets.map(measureWidgetRect) });
+  assert.deepEqual(initRoutes.get("top-b"), [{ x: 140, y: -80 }, { x: 140, y: 20 }]);
+  assert.deepEqual(initRoutes.get("bot-b"), [{ x: 140, y: 120 }, { x: 140, y: 20 }]);
+
+  const anchors = captureTapAnchors(conns, initRoutes, { movingWidgetIds: new Set(["reg"]) });
+
+  const assertStraightAtX = (pts, x, y0, y1, label) => {
+    assert.equal(pts?.length, 2, label);
+    assert.ok(Math.abs(pts[0].x - x) < 0.01 && Math.abs(pts[0].y - y0) < 0.01, label);
+    assert.ok(Math.abs(pts[1].x - x) < 0.01 && Math.abs(pts[1].y - y1) < 0.01, label);
+  };
+
+  // Moving Regulator left (shortening trunk to x=40..180) keeps junction fixed at x=140 with zero Z-jog.
+  const movedLeft = widgets.map((w) => (w.id === "reg" ? { ...w, x: 180 } : w));
+  const leftRoutes = resolveAllConnectionRoutes(conns, rectById(movedLeft), {
+    tapAnchors: anchors,
+    obstacleRects: movedLeft.map(measureWidgetRect),
+  });
+  assertStraightAtX(leftRoutes.get("top-b"), 140, -80, 20, "top branch live move left");
+  assertStraightAtX(leftRoutes.get("bot-b"), 140, 120, 20, "bot branch live move left");
+
+  // Persisting re-anchored t values preserves x=140 even after tapAnchors are cleared.
+  const persistedLeft = reanchorTapConnections(conns, anchors, leftRoutes);
+  const settledLeftRoutes = resolveAllConnectionRoutes(persistedLeft, rectById(movedLeft), {
+    obstacleRects: movedLeft.map(measureWidgetRect),
+  });
+  assertStraightAtX(settledLeftRoutes.get("top-b"), 140, -80, 20, "top branch persisted move left");
+  assertStraightAtX(settledLeftRoutes.get("bot-b"), 140, 120, 20, "bot branch persisted move left");
+
+  // Moving Regulator right (lengthening trunk to x=40..360) also keeps junction fixed at x=140.
+  const movedRight = widgets.map((w) => (w.id === "reg" ? { ...w, x: 360 } : w));
+  const rightRoutes = resolveAllConnectionRoutes(conns, rectById(movedRight), {
+    tapAnchors: anchors,
+    obstacleRects: movedRight.map(measureWidgetRect),
+  });
+  assertStraightAtX(rightRoutes.get("top-b"), 140, -80, 20, "top branch live move right");
+  assertStraightAtX(rightRoutes.get("bot-b"), 140, 120, 20, "bot branch live move right");
+
+  // Moving Regulator left PAST x=140 (to x=110..170, covering x=140): higher rule wins — tap shifts clear and no line crosses Regulator.
+  const movedOver = widgets.map((w) => (w.id === "reg" ? { ...w, x: 110 } : w));
+  const overObstacles = movedOver.map(measureWidgetRect);
+  const overRoutes = resolveAllConnectionRoutes(conns, rectById(movedOver), {
+    tapAnchors: anchors,
+    obstacleRects: overObstacles,
+  });
+  const topOver = overRoutes.get("top-b");
+  const botOver = overRoutes.get("bot-b");
+  assertClean(topOver, overObstacles, "top branch avoids regulator when pushed past junction");
+  assertClean(botOver, overObstacles, "bot branch avoids regulator when pushed past junction");
+  assert.ok(topOver[topOver.length - 1].x <= 105, "junction yields left of regulator with margin");
+  assert.equal(topOver[topOver.length - 1].x, botOver[botOver.length - 1].x, "4-way junction stays unified");
+
+  // Moving an unrelated obstacle onto the trunk detours the trunk while keeping the tap anchored without crossing the obstacle.
+  const bystander = { id: "obs", kind: "asset", asset: "box", x: 500, y: 500, width: 50, height: 50 };
+  const withBystander = [...widgets, bystander];
+  const initWithObs = resolveAllConnectionRoutes(conns, rectById(withBystander), {
+    obstacleRects: withBystander.map(measureWidgetRect),
+  });
+  const obsAnchors = captureTapAnchors(conns, initWithObs, { movingWidgetIds: new Set(["obs"]) });
+  const movedObs = withBystander.map((w) => (w.id === "obs" ? { ...w, x: 175, y: -5 } : w));
+  const obsRects = movedObs.map(measureWidgetRect);
+  const detouredRoutes = resolveAllConnectionRoutes(conns, rectById(movedObs), {
+    tapAnchors: obsAnchors,
+    obstacleRects: obsRects,
+  });
+  assertClean(detouredRoutes.get("trunk"), obsRects, "trunk detours around unrelated obstacle");
+  assertClean(detouredRoutes.get("top-b"), obsRects, "top branch stays clear");
+  assertStraightAtX(detouredRoutes.get("top-b"), 140, -80, 20, "top branch stays anchored during obstacle detour");
+
+  // Dragging a segment on a bent trunk keeps taps on unaffected segments fixed in world coordinates.
+  const regLow = { ...reg, y: 100 };
+  const bentWidgets = [fv, regLow, topValve];
+  const bentConns = [
+    { ...trunk, waypoints: [{ x: 180, y: 20 }, { x: 180, y: 120 }] },
+    createConnection({ widgetId: "top", side: "bottom" }, { kind: "tap", connectionId: "trunk", t: 0.35 }, () => "top-bent"),
+  ];
+  const bentInit = resolveAllConnectionRoutes(bentConns, rectById(bentWidgets));
+  const origTapPt = bentInit.get("top-bent").at(-1);
+  const segAnchors = captureTapAnchors(bentConns, bentInit, { changedConnectionIds: new Set(["trunk"]) });
+  const bentNextRoutes = resolveAllConnectionRoutes(bentConns, rectById(bentWidgets), {
+    waypointOverrides: new Map([["trunk", [{ x: 220, y: 20 }, { x: 220, y: 120 }]]]),
+    tapAnchors: segAnchors,
+  });
+  const nextTapPt = bentNextRoutes.get("top-bent").at(-1);
+  assert.ok(Math.abs(nextTapPt.x - origTapPt.x) < 0.5 && Math.abs(nextTapPt.y - origTapPt.y) < 0.5);
+});
+
+test("symbol perimeter port snap, whole-segment hit testing, straight-axis resnap, and clean U/L routes", () => {
+  // Symbols (including Nozzle/Engine/Thruster) support perimeter node-anywhere snapping just like boxes.
+  const box = { id: "b1", kind: "asset", asset: "box", x: 0, y: 0, width: 100, height: 100 };
+  const nozzle = { id: "noz-1", kind: "asset", asset: "nozzle", x: 200, y: 100, width: 30, height: 54 };
+  const offSnap = findNearestWidgetPerimeterTarget(
+    [box, nozzle],
+    { x: 201, y: 112 },
+    measureWidgetRect,
+    18,
+    { widgetId: "b1", side: "right" },
+    [],
+    { anchorPoint: { x: 100, y: 50 }, alignThresholdWorld: 4, centerSnapThresholdWorld: 12 },
+  );
+  assert.equal(offSnap?.widgetId, "noz-1");
+  assert.equal(offSnap?.side, "left");
+  assert.ok(offSnap?.t !== undefined && offSnap.t < 0.3);
+  assert.equal(offSnap?.point.x, 200);
+  assert.ok(Math.abs(offSnap.point.y - 112) < 0.01);
+
+  // Near the midpoint of a symbol edge still magnetically snaps to the center port.
+  const centerSnap = findNearestWidgetPerimeterTarget(
+    [box, nozzle],
+    { x: 201, y: 130 },
+    measureWidgetRect,
+    18,
+    { widgetId: "b1", side: "right" },
+    [],
+    { anchorPoint: { x: 100, y: 50 }, alignThresholdWorld: 4, centerSnapThresholdWorld: 12 },
+  );
+  assert.equal(centerSnap?.widgetId, "noz-1");
+  assert.equal(centerSnap?.side, "left");
+  assert.equal(centerSnap?.t, undefined);
+  assert.deepEqual(centerSnap?.point, { x: 200, y: 127 });
+
+  // Whole-segment hit testing hits anywhere along a segment while keeping endpoints clear for reconnecting.
+  const zPoints = [{ x: 100, y: 50 }, { x: 200, y: 50 }, { x: 200, y: 200 }, { x: 350, y: 200 }];
+  assert.equal(hitTestConnectionSegmentHandle(zPoints, { x: 200, y: 80 }, 1)?.index, 1);
+  assert.equal(hitTestConnectionSegmentHandle(zPoints, { x: 320, y: 200 }, 1)?.index, 2);
+  assert.equal(hitTestConnectionSegmentHandle(zPoints, { x: 102, y: 50 }, 1), null);
+  assert.equal(hitTestConnectionSegmentHandle(zPoints, { x: 348, y: 200 }, 1), null);
+
+  // Dragging a straight segment near its original axis snaps cleanly back to zero waypoints.
+  const straight = [{ x: 100, y: 50 }, { x: 300, y: 50 }];
+  const resnapped = stepSegmentDrag(straight, 0, { x: 200, y: 52 }, { snapThresholdWorld: 4 });
+  assert.deepEqual(resnapped.waypoints, []);
+
+  // Same-side U-route and close perpendicular L-route produce clean minimal bends.
+  const uRoute = routeOrthogonalPoints(
+    { x: 0, y: 100, width: 80, height: 60 },
+    "top",
+    { x: 200, y: 120, width: 80, height: 60 },
+    "top",
+  );
+  assert.deepEqual(uRoute, [{ x: 40, y: 100 }, { x: 40, y: 76 }, { x: 240, y: 76 }, { x: 240, y: 120 }]);
+
+  const tightL = routeOrthogonalPoints(
+    { x: 0, y: 100, width: 100, height: 40 },
+    "right",
+    { x: 85, y: 180, width: 40, height: 40 },
+    "top",
+  );
+  assert.deepEqual(tightL, [{ x: 100, y: 120 }, { x: 105, y: 120 }, { x: 105, y: 180 }]);
 });

@@ -284,3 +284,24 @@ test("viewport transforms, hit testing, polyline math, and mono truncation", () 
   assert.equal(polylineIntersectsRect(poly, { x: 40, y: -10, width: 20, height: 20 }), true);
   assert.equal(polylineIntersectsRect(poly, { x: 20, y: 20, width: 30, height: 30 }), false);
 });
+
+test("asymmetric symbols snap by their flow-port axis for straight pipe alignment", () => {
+  // Round Top Valve (40x32, flow Y at y + 21.5) and Diaphragm Valve (40x36, flow Y at y + 25.5)
+  const rtv = { id: "rtv", kind: "asset", asset: "round-top-valve", x: 100, y: 100, width: 40, height: 32 };
+  const dv = { id: "dv", kind: "asset", asset: "diaphragm-valve", x: 240, y: 97, width: 40, height: 36 };
+  const measure = (w) => ({ x: w.x, y: w.y, width: w.width, height: w.height });
+  const session = beginDragSession([rtv, dv], new Set(["dv"]), "dv", measure);
+  assert.ok(session);
+  // rtv flow Y = 121.5; dv flow Y = dv.y + 25.5 -> aligns straight at dv.y = 96!
+  const step = stepDragSession(session, { x: 240, y: 97 }, 1, false);
+  assert.equal(step?.leadPos.y, 96);
+
+  // Also snaps an asymmetric valve's flow axis directly onto a Flow Valve's centerline.
+  const fv = { id: "fv", kind: "asset", asset: "flow-valve", x: 0, y: 100, width: 40, height: 40 }; // center Y = 120
+  const rtv2 = { id: "rtv2", kind: "asset", asset: "round-top-valve", x: 140, y: 97, width: 40, height: 32 }; // flow Y = 118.5
+  const s2 = beginDragSession([fv, rtv2], new Set(["rtv2"]), "rtv2", measure);
+  assert.ok(s2);
+  // Aligning flow Y (rtv2.y + 21.5) to fv center (120) -> rtv2.y = 98.5.
+  const step2 = stepDragSession(s2, { x: 140, y: 97 }, 1, false);
+  assert.equal(step2?.leadPos.y, 98.5);
+});

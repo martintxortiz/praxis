@@ -41,7 +41,7 @@ export function DashboardHeader() {
               FOCUS_RING,
             )}
           >
-            <BrandMark className="size-4 shrink-0 text-neutral-400" />
+            <BrandMark className="size-3.5 shrink-0 text-neutral-400" />
           </Link>
         </div>
 

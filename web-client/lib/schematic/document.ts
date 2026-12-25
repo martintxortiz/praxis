@@ -1,37 +1,67 @@
 import type { DraggedChannel } from "../channel-dnd.ts";
 import { normalizeHexColor } from "../color.ts";
-import { unionRects } from "./geometry.ts";
-import { getCardMetrics, measureLabelSize, measureWidgetSize } from "./metrics.ts";
+import { projectPointToPolylineT, samplePolylineAtT, unionRects } from "./geometry.ts";
+import {
+  getCardMetrics,
+  getSequenceMetrics,
+  getToggleMetrics,
+  measureLabelSize,
+  measureSequenceSize,
+  measureToggleSize,
+  measureWidgetSize,
+} from "./metrics.ts";
 import {
   cloneEndpoint,
   createTapGraphEvaluator,
   isTapEndpoint,
+  isWidgetEndpoint,
   normalizePortT,
+  sameConnectionEndpoints,
   sameEndpoint,
+  wouldCreateTapCycle,
 } from "./ports.ts";
+import { resolveAllConnectionRoutes } from "./routing.ts";
+import {
+  getBuiltInSymbolById,
+  getSymbolById,
+  parseSymbolDefinition,
+  stripCompiledSymbol,
+} from "./symbols.ts";
 import {
   DEFAULTS,
   LIMITS,
   PASTE_OFFSET_STEP,
   SCHEMATIC_ASSETS,
-  SCHEMATIC_ASSET_BY_ID,
   SCHEMATIC_STYLE,
-  VALVE_SIZE_PX,
   clampBorderRadius,
   clampBorderWidth,
   clampConnectionWidth,
   clampLabelSize,
   clampWidgetDimension,
-  getDefaultValveStrokeWidth,
+  getDefaultSymbolStrokeWidth,
+  getSymbolDimensions,
+  getWidgetDefaultPortT,
+  getWidgetValveOrientation,
+  getWidgetValveRotation,
+  getWidgetValveSize,
+  getWidgetValveState,
   isConnectionArrow,
   isConnectionLineStyle,
   isConnectionSide,
+  isInteractiveValveWidget,
   isLabelDirection,
   isLabelPosition,
-  isSchematicShapeAsset,
+  isSequenceState,
+  isSequenceWidget,
   isTextAlign,
+  isToggleSide,
+  isToggleWidget,
   isValueSizePreset,
   isValveOrientation,
+  isValveRotation,
+  isValveState,
+  normalizeRotation,
+  resolveWidgetSymbol,
   type ConnectionEndpoint,
   type Point,
   type Rect,
@@ -41,8 +71,12 @@ import {
   type SchematicConnection,
   type SchematicConnectionPropertyPatch,
   type SchematicLabelWidget,
+  type SchematicSequenceWidget,
+  type SchematicToggleWidget,
   type SchematicWidget,
   type SchematicWidgetPropertyPatch,
+  type SequenceState,
+  type ToggleSide,
   type ZOrderOp,
 } from "./types.ts";
 
@@ -87,10 +121,17 @@ function parseSchematicWidget(raw: unknown): SchematicWidget | null {
   }
 
   if (r.kind === "asset") {
-    if (!isSchematicShapeAsset(r.asset) || !isPositiveNum(r.width) || !isPositiveNum(r.height)) return null;
+    if (typeof r.asset !== "string" || !r.asset || !isPositiveNum(r.width) || !isPositiveNum(r.height)) return null;
+    const inlineSymbol = r.symbol !== undefined ? parseSymbolDefinition(r.symbol) : null;
+    if (inlineSymbol && inlineSymbol.id !== r.asset) return null;
+    const isBox = r.asset === "box";
+    if (!isBox && !inlineSymbol && !getBuiltInSymbolById(r.asset) && !getSymbolById(r.asset)) return null;
+
     const w: SchematicAssetWidget = { id: r.id, kind: "asset", asset: r.asset, x: r.x, y: r.y, width: r.width, height: r.height };
+    if (!isBox && inlineSymbol) w.symbol = inlineSymbol;
+    const sym = resolveWidgetSymbol(w);
     if (typeof r.label === "string" && r.label.length > 0) w.label = r.label;
-    if (r.asset === "box") {
+    if (isBox) {
       if (r.showLabel === true) w.showLabel = true;
     } else if (r.showLabel === false) {
       w.showLabel = false;
@@ -98,11 +139,20 @@ function parseSchematicWidget(raw: unknown): SchematicWidget | null {
     if (isLabelPosition(r.labelPosition) && r.labelPosition !== DEFAULTS.labelPosition) w.labelPosition = r.labelPosition;
     const labelSize = parseRange(r.labelSize, LIMITS.labelSize, 0);
     if (labelSize !== undefined && labelSize !== SCHEMATIC_STYLE.boxLabelFontSize) w.labelSize = labelSize;
-    if (r.asset === "flow-valve" && isValveOrientation(r.orientation) && r.orientation !== DEFAULTS.valveOrientation) {
-      w.orientation = r.orientation;
+    if (sym) {
+      const parsedRot = isValveRotation(r.rotation) ? normalizeRotation(r.rotation) : null;
+      if (parsedRot !== null) {
+        if (parsedRot !== DEFAULTS.valveRotation) w.rotation = parsedRot;
+      } else if (sym.alignment === "axis" && isValveOrientation(r.orientation) && r.orientation !== DEFAULTS.valveOrientation) {
+        w.orientation = r.orientation;
+      }
+      if (sym.interactiveState === "valve" && isValveState(r.valveState) && r.valveState !== DEFAULTS.valveState) {
+        w.valveState = r.valveState;
+      }
+      if (r.mirror === true) w.mirror = true;
     }
     parseSharedStyle(r, w);
-    if (r.asset === "flow-valve") delete w.borderRadius;
+    if (sym) delete w.borderRadius;
     return w;
   }
 
@@ -112,6 +162,33 @@ function parseSchematicWidget(raw: unknown): SchematicWidget | null {
     if (isPositiveNum(r.height)) w.height = r.height;
     if (typeof r.label === "string") w.label = r.label;
     if (isLabelDirection(r.direction) && r.direction !== DEFAULTS.labelDirection) w.direction = r.direction;
+    if (isValueSizePreset(r.size) && r.size !== DEFAULTS.valueSize) w.size = r.size;
+    parseSharedStyle(r, w);
+    return w;
+  }
+
+  if (r.kind === "toggle") {
+    const w: SchematicToggleWidget = { id: r.id, kind: "toggle", x: r.x, y: r.y };
+    if (isPositiveNum(r.width)) w.width = r.width;
+    if (isPositiveNum(r.height)) w.height = r.height;
+    if (typeof r.label === "string" && r.label.length > 0) w.label = r.label;
+    if (r.showLabel === false) w.showLabel = false;
+    if (typeof r.leftLabel === "string" && r.leftLabel !== DEFAULTS.toggleLeftLabel) w.leftLabel = r.leftLabel;
+    if (typeof r.rightLabel === "string" && r.rightLabel !== DEFAULTS.toggleRightLabel) w.rightLabel = r.rightLabel;
+    if (isToggleSide(r.value) && r.value !== DEFAULTS.toggleValue) w.value = r.value;
+    if (isValueSizePreset(r.size) && r.size !== DEFAULTS.valueSize) w.size = r.size;
+    parseSharedStyle(r, w);
+    return w;
+  }
+
+  if (r.kind === "sequence") {
+    const w: SchematicSequenceWidget = { id: r.id, kind: "sequence", x: r.x, y: r.y };
+    if (isPositiveNum(r.width)) w.width = r.width;
+    if (isPositiveNum(r.height)) w.height = r.height;
+    if (typeof r.label === "string" && r.label !== DEFAULTS.sequenceLabel) w.label = r.label;
+    if (typeof r.subtitle === "string" && r.subtitle !== DEFAULTS.sequenceSubtitle) w.subtitle = r.subtitle;
+    if (r.showLabel === false) w.showLabel = false;
+    if (isSequenceState(r.state) && r.state !== DEFAULTS.sequenceState) w.state = r.state;
     if (isValueSizePreset(r.size) && r.size !== DEFAULTS.valueSize) w.size = r.size;
     parseSharedStyle(r, w);
     return w;
@@ -147,18 +224,22 @@ export function parseSchematicWidgets(raw: unknown): SchematicWidget[] {
   return widgets;
 }
 
-function parseConnectionEndpoint(raw: unknown): ConnectionEndpoint | null {
+function parseConnectionEndpoint(
+  raw: unknown,
+  widgetById?: ReadonlyMap<string, SchematicWidget>,
+): ConnectionEndpoint | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r.kind === "tap") {
     if (typeof r.connectionId !== "string" || !r.connectionId || typeof r.t !== "number" || !Number.isFinite(r.t)) return null;
-    return { kind: "tap", connectionId: r.connectionId, t: Math.max(0.001, Math.min(0.999, Math.round(r.t * 10000) / 10000)) };
+    return { kind: "tap", connectionId: r.connectionId, t: Math.max(0.001, Math.min(0.999, Math.round(r.t * 1_000_000) / 1_000_000)) };
   }
   if ((r.kind !== undefined && r.kind !== "widget") || typeof r.widgetId !== "string" || !r.widgetId || !isConnectionSide(r.side)) {
     return null;
   }
   if (r.t !== undefined && (typeof r.t !== "number" || !Number.isFinite(r.t))) return null;
-  const t = normalizePortT(r.t as number | undefined);
+  const defaultT = getWidgetDefaultPortT(widgetById?.get(r.widgetId), r.side);
+  const t = normalizePortT(r.t as number | undefined, defaultT);
   return t !== undefined ? { widgetId: r.widgetId, side: r.side, t } : { widgetId: r.widgetId, side: r.side };
 }
 
@@ -205,6 +286,7 @@ function filterValidConnectionGraph(
 
 export function parseSchematicConnections(raw: unknown, widgets?: readonly SchematicWidget[]): SchematicConnection[] {
   if (!Array.isArray(raw)) return [];
+  const widgetById = widgets ? new Map(widgets.map((w) => [w.id, w])) : undefined;
   const validWidgetIds = widgets ? new Set(widgets.map((w) => w.id)) : undefined;
   const seen = new Set<string>();
   const connections: SchematicConnection[] = [];
@@ -213,8 +295,8 @@ export function parseSchematicConnections(raw: unknown, widgets?: readonly Schem
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const r = item as Record<string, unknown>;
     if (typeof r.id !== "string" || !r.id || seen.has(r.id)) continue;
-    const from = parseConnectionEndpoint(r.from);
-    const to = parseConnectionEndpoint(r.to);
+    const from = parseConnectionEndpoint(r.from, widgetById);
+    const to = parseConnectionEndpoint(r.to, widgetById);
     if (!from || !to || sameEndpoint(from, to)) continue;
     if (isTapEndpoint(from) && isTapEndpoint(to) && from.connectionId === to.connectionId) continue;
 
@@ -249,6 +331,236 @@ export function pruneOrphanConnections(
     : filterValidConnectionGraph(connections, new Set(widgets.map((w) => w.id)));
 }
 
+export interface DeleteSelectionResult {
+  widgets: SchematicWidget[];
+  connections: SchematicConnection[];
+  blockedConnectionIds: string[];
+}
+
+/**
+ * Safely deletes selected widgets and connections without cascade-wiping independent tapped branches:
+ * - When a removed connection has >= 2 surviving endpoints (from surviving branches and/or a surviving widget end),
+ *   promotes two endpoints into a stitched connection and re-taps remaining branches & sub-branches onto it.
+ * - When an explicitly selected connection has only 1 unselected dependent branch (cannot be stitched without losing it),
+ *   blocks deleting that connection and reports it in `blockedConnectionIds`.
+ */
+export function deleteSchematicSelection(
+  widgets: readonly SchematicWidget[],
+  connections: readonly SchematicConnection[],
+  deleteWidgetIds: ReadonlySet<string>,
+  deleteConnectionIds: ReadonlySet<string>,
+  options?: {
+    routes?: ReadonlyMap<string, readonly Point[]>;
+    getWidgetRect?: (widgetId: string) => Rect | null;
+    getWidgetRadius?: (widgetId: string) => number;
+    getWidgetDefaultT?: (widgetId: string, side: ConnectionEndpoint extends never ? never : "top" | "right" | "bottom" | "left") => number;
+  },
+): DeleteSelectionResult {
+  if (deleteWidgetIds.size === 0 && deleteConnectionIds.size === 0) {
+    return {
+      widgets: widgets as SchematicWidget[],
+      connections: connections as SchematicConnection[],
+      blockedConnectionIds: [],
+    };
+  }
+
+  const nextWidgets =
+    deleteWidgetIds.size > 0
+      ? widgets.filter((w) => !deleteWidgetIds.has(w.id))
+      : (widgets as SchematicWidget[]);
+  const survivingWidgetIds = new Set(nextWidgets.map((w) => w.id));
+
+  if (connections.length === 0) {
+    return { widgets: nextWidgets, connections: connections as SchematicConnection[], blockedConnectionIds: [] };
+  }
+
+  const routeMap = new Map<string, readonly Point[]>(options?.routes ?? []);
+  const tapPointOf = (ep: ConnectionEndpoint): Point | null => {
+    if (!isTapEndpoint(ep)) return null;
+    const pts = routeMap.get(ep.connectionId);
+    return pts ? (samplePolylineAtT(pts, ep.t)?.point ?? null) : null;
+  };
+  const tapsConn = (ep: ConnectionEndpoint, connId: string) =>
+    isTapEndpoint(ep) && ep.connectionId === connId;
+  const endpointHasDeadWidget = (ep: ConnectionEndpoint) =>
+    isWidgetEndpoint(ep) && !survivingWidgetIds.has(ep.widgetId);
+
+  let work: SchematicConnection[] = connections.map((c) => ({
+    ...c,
+    from: cloneEndpoint(c.from),
+    to: cloneEndpoint(c.to),
+    ...(c.waypoints ? { waypoints: c.waypoints.map((p) => ({ ...p })) } : {}),
+  }));
+  const explicitDel = new Set(deleteConnectionIds);
+  const blocked = new Set<string>();
+  let mutated = false;
+
+  const computeRouteFor = (conn: SchematicConnection, list: readonly SchematicConnection[]): readonly Point[] | null => {
+    if (!options?.getWidgetRect) return null;
+    const resolved = resolveAllConnectionRoutes(list, options.getWidgetRect, {
+      getWidgetRadius: options.getWidgetRadius,
+      getWidgetDefaultT: options.getWidgetDefaultT,
+    });
+    return resolved.get(conn.id) ?? null;
+  };
+
+  const retapOnto = (
+    list: SchematicConnection[],
+    oldConnIds: ReadonlySet<string>,
+    targetConn: SchematicConnection,
+    targetRoute: readonly Point[] | null,
+    originalPoints: ReadonlyMap<string, { fromPt: Point | null; toPt: Point | null }>,
+  ) => {
+    const remapEp = (ep: ConnectionEndpoint, savedPt: Point | null): ConnectionEndpoint => {
+      if (!isTapEndpoint(ep) || !oldConnIds.has(ep.connectionId)) return ep;
+      const t = savedPt && targetRoute && targetRoute.length >= 2
+        ? projectPointToPolylineT(targetRoute, savedPt)
+        : ep.t;
+      return { kind: "tap", connectionId: targetConn.id, t };
+    };
+    return list.map((c) => {
+      if (c.id === targetConn.id) return c;
+      const fHit = isTapEndpoint(c.from) && oldConnIds.has(c.from.connectionId);
+      const tHit = isTapEndpoint(c.to) && oldConnIds.has(c.to.connectionId);
+      if (!fHit && !tHit) return c;
+      const saved = originalPoints.get(c.id);
+      const nextFrom = fHit ? remapEp(c.from, saved?.fromPt ?? null) : c.from;
+      const nextTo = tHit ? remapEp(c.to, saved?.toPt ?? null) : c.to;
+      const updated: SchematicConnection = { ...c, from: nextFrom, to: nextTo };
+      delete updated.waypoints;
+      return updated;
+    });
+  };
+
+  // Iteratively process connections slated for removal (widget-orphaned first so surviving ends can be promoted).
+  for (let guard = 0; guard <= connections.length * 2; guard++) {
+    const candidate =
+      work.find((c) => !blocked.has(c.id) && (endpointHasDeadWidget(c.from) || endpointHasDeadWidget(c.to))) ??
+      work.find((c) => !blocked.has(c.id) && explicitDel.has(c.id));
+    if (!candidate) break;
+
+    const T = candidate;
+    const isWidgetOrphan = endpointHasDeadWidget(T.from) || endpointHasDeadWidget(T.to);
+    const isExplicit = explicitDel.has(T.id);
+
+    const directDeps = work.filter(
+      (d) =>
+        d.id !== T.id &&
+        !explicitDel.has(d.id) &&
+        (tapsConn(d.from, T.id) || tapsConn(d.to, T.id)),
+    );
+
+    if (directDeps.length === 0) {
+      work = work.filter((c) => c.id !== T.id);
+      mutated = true;
+      continue;
+    }
+
+    // Gather all surviving outer endpoints anchored at T.
+    const survivingEnds: { ep: ConnectionEndpoint; owner: SchematicConnection; absorbed: boolean }[] = [];
+    if (isWidgetOrphan && !isExplicit) {
+      if (!endpointHasDeadWidget(T.from) && !tapsConn(T.from, T.id)) {
+        survivingEnds.push({ ep: T.from, owner: T, absorbed: false });
+      }
+      if (!endpointHasDeadWidget(T.to) && !tapsConn(T.to, T.id)) {
+        survivingEnds.push({ ep: T.to, owner: T, absorbed: false });
+      }
+    }
+    for (const d of directDeps) {
+      const other = tapsConn(d.from, T.id) ? d.to : d.from;
+      if (!endpointHasDeadWidget(other) && !tapsConn(other, T.id)) {
+        survivingEnds.push({ ep: other, owner: d, absorbed: true });
+      }
+    }
+
+    // Pick a valid distinct pair of surviving endpoints to stitch into the promoted connection.
+    let pair: [typeof survivingEnds[number], typeof survivingEnds[number]] | null = null;
+    for (let i = 0; i < survivingEnds.length && !pair; i++) {
+      for (let j = i + 1; j < survivingEnds.length; j++) {
+        const a = survivingEnds[i];
+        const b = survivingEnds[j];
+        if (sameEndpoint(a.ep, b.ep)) continue;
+        if (isTapEndpoint(a.ep) && isTapEndpoint(b.ep) && a.ep.connectionId === b.ep.connectionId) continue;
+        pair = [a, b];
+        break;
+      }
+    }
+
+    if (!pair) {
+      // Cannot stitch surviving branch(es): block explicit deletion to avoid cascade-wiping unselected branches.
+      if (isExplicit && !isWidgetOrphan) {
+        blocked.add(T.id);
+        continue;
+      }
+      // Unavoidable widget deletion with <= 1 surviving endpoint: remove T and let orphan cleanup handle it.
+      work = work.filter((c) => c.id !== T.id);
+      mutated = true;
+      continue;
+    }
+
+    const [pA, pB] = pair;
+    const absorbedIds = new Set<string>([T.id]);
+    if (pA.absorbed) absorbedIds.add(pA.owner.id);
+    if (pB.absorbed) absorbedIds.add(pB.owner.id);
+
+    // Snapshot original tap positions before mutating `work`.
+    const origTapPts = new Map<string, { fromPt: Point | null; toPt: Point | null }>();
+    for (const c of work) {
+      origTapPts.set(c.id, { fromPt: tapPointOf(c.from), toPt: tapPointOf(c.to) });
+    }
+
+    // Check if an identical connection already exists among non-absorbed connections.
+    const existingMatch = work.find(
+      (c) => !absorbedIds.has(c.id) && sameConnectionEndpoints(pA.ep, pB.ep, c.from, c.to),
+    );
+
+    if (existingMatch) {
+      const targetRoute = routeMap.get(existingMatch.id) ?? computeRouteFor(existingMatch, work);
+      work = work.filter((c) => !absorbedIds.has(c.id));
+      work = retapOnto(work, absorbedIds, existingMatch, targetRoute, origTapPts);
+      mutated = true;
+    } else {
+      const styleSource = pA.absorbed ? pA.owner : pB.absorbed ? pB.owner : T;
+      const promotedId = styleSource.id;
+      // Avoid creating a tap cycle if either endpoint taps into a connection that depends on absorbedIds.
+      const remaining = work.filter((c) => !absorbedIds.has(c.id));
+      const promoted: SchematicConnection = {
+        ...styleSource,
+        id: promotedId,
+        from: cloneEndpoint(pA.ep),
+        to: cloneEndpoint(pB.ep),
+      };
+      delete promoted.waypoints;
+
+      if (
+        (isTapEndpoint(promoted.from) && wouldCreateTapCycle(promoted.id, promoted.from.connectionId, [...remaining, promoted])) ||
+        (isTapEndpoint(promoted.to) && wouldCreateTapCycle(promoted.id, promoted.to.connectionId, [...remaining, promoted]))
+      ) {
+        if (isExplicit && !isWidgetOrphan) {
+          blocked.add(T.id);
+          continue;
+        }
+        work = work.filter((c) => c.id !== T.id);
+        mutated = true;
+        continue;
+      }
+
+      const withPromoted = [...remaining, promoted];
+      const promotedRoute = computeRouteFor(promoted, withPromoted);
+      if (promotedRoute) routeMap.set(promoted.id, promotedRoute);
+      work = retapOnto(withPromoted, absorbedIds, promoted, promotedRoute, origTapPts);
+      mutated = true;
+    }
+  }
+
+  const finalConnections = mutated ? pruneOrphanConnections(work, nextWidgets) : (connections as SchematicConnection[]);
+  return {
+    widgets: nextWidgets.length === widgets.length ? (widgets as SchematicWidget[]) : nextWidgets,
+    connections: finalConnections,
+    blockedConnectionIds: [...blocked],
+  };
+}
+
 export function applyWidgetPropertyPatch(
   widgets: readonly SchematicWidget[],
   selectedIds: ReadonlySet<string>,
@@ -268,6 +580,11 @@ export function applyWidgetPropertyPatch(
   const hasAlign = isTextAlign(patch.align);
   const hasDirection = isLabelDirection(patch.direction);
   const hasOrientation = isValveOrientation(patch.orientation);
+  const hasRotation = isValveRotation(patch.rotation);
+  const hasRotationDelta = isValveRotation(patch.rotationDelta) && patch.rotationDelta !== 0;
+  const hasValveState = isValveState(patch.valveState);
+  const hasToggleValue = isToggleSide(patch.toggleValue);
+  const hasSequenceState = isSequenceState(patch.sequenceState);
   const hasSize = isValueSizePreset(patch.size);
   const hasLabelPos = isLabelPosition(patch.labelPosition);
 
@@ -285,34 +602,74 @@ export function applyWidgetPropertyPatch(
     if (!selectedIds.has(w.id)) return w;
 
     if (w.kind === "asset") {
-      const isValve = w.asset === "flow-valve";
+      const sym = resolveWidgetSymbol(w);
       const u: SchematicAssetWidget = { ...w };
       let c = false;
-      if (isValve) {
-        if (hasSize) {
-          const dim = VALVE_SIZE_PX[patch.size!];
-          if (u.width !== dim || u.height !== dim) {
-            const cx = u.x + u.width / 2;
-            const cy = u.y + u.height / 2;
-            u.x = Math.round(cx - dim / 2);
-            u.y = Math.round(cy - dim / 2);
-            u.width = dim;
-            u.height = dim;
+      if (sym) {
+        const isAxis = sym.alignment === "axis";
+        const prevOri = getWidgetValveOrientation(u);
+        const prevRot = getWidgetValveRotation(u);
+        const prevSize = getWidgetValveSize(u);
+        let nextRot = prevRot;
+        let nextOri = prevOri;
+
+        if (hasRotation || hasRotationDelta) {
+          nextRot = hasRotation
+            ? (normalizeRotation(patch.rotation!) ?? 0)
+            : (normalizeRotation(prevRot + patch.rotationDelta!) ?? 0);
+          nextOri = nextRot === 90 || nextRot === 270 ? "vertical" : "horizontal";
+          c = setOpt(u, "rotation", nextRot === DEFAULTS.valveRotation ? undefined : nextRot) || c;
+          c = setOpt(u, "orientation", undefined) || c;
+        } else if (isAxis && hasOrientation) {
+          nextOri = patch.orientation!;
+          nextRot = nextOri === "vertical" ? 90 : 0;
+          c = setOpt(u, "orientation", nextOri === DEFAULTS.valveOrientation ? undefined : nextOri) || c;
+          c = setOpt(u, "rotation", undefined) || c;
+        }
+
+        if (sym.interactiveState === "valve" && hasValveState) {
+          c = setOpt(u, "valveState", patch.valveState === DEFAULTS.valveState ? undefined : patch.valveState) || c;
+        }
+        if (typeof patch.mirror === "boolean") {
+          c = setOpt(u, "mirror", patch.mirror ? true : undefined) || c;
+        }
+
+        const cx = u.x + u.width / 2;
+        const cy = u.y + u.height / 2;
+        const targetSize = hasSize ? patch.size! : nextRot !== prevRot ? prevSize : null;
+        if (targetSize) {
+          const dim = getSymbolDimensions(sym, targetSize, nextOri, nextRot);
+          if (u.width !== dim.width || u.height !== dim.height) {
+            u.x = Math.round(cx - dim.width / 2);
+            u.y = Math.round(cy - dim.height / 2);
+            u.width = dim.width;
+            u.height = dim.height;
             c = true;
           }
-        }
-        if (hasOrientation) {
-          c = setOpt(u, "orientation", patch.orientation === DEFAULTS.valveOrientation ? undefined : patch.orientation) || c;
+        } else if (nextRot !== prevRot) {
+          const prevQuarter = prevRot === 90 || prevRot === 270;
+          const nextQuarter = nextRot === 90 || nextRot === 270;
+          if (prevRot % 90 === 0 && nextRot % 90 === 0 && nextQuarter !== prevQuarter && u.width !== u.height) {
+            const nextW = u.height;
+            const nextH = u.width;
+            u.x = Math.round(cx - nextW / 2);
+            u.y = Math.round(cy - nextH / 2);
+            u.width = nextW;
+            u.height = nextH;
+            c = true;
+          }
         }
       } else {
         if (nextWidth !== null && u.width !== nextWidth) { u.width = nextWidth; c = true; }
         if (nextHeight !== null && u.height !== nextHeight) { u.height = nextHeight; c = true; }
       }
-      const defaultBw = isValve ? getDefaultValveStrokeWidth(u.width, u.height) : SCHEMATIC_STYLE.boxBorderWidth;
-      c = patchStyle(u, null, defaultBw, !isValve) || c;
+      const defaultBw = sym
+        ? getDefaultSymbolStrokeWidth(u.width, u.height, sym, getWidgetValveRotation(u))
+        : SCHEMATIC_STYLE.boxBorderWidth;
+      c = patchStyle(u, null, defaultBw, !sym) || c;
       if (patch.label !== undefined) c = setOpt(u, "label", patch.label || undefined) || c;
       if (patch.showLabel !== undefined) {
-        c = setOpt(u, "showLabel", isValve ? (patch.showLabel ? undefined : false) : patch.showLabel ? true : undefined) || c;
+        c = setOpt(u, "showLabel", sym ? (patch.showLabel ? undefined : false) : patch.showLabel ? true : undefined) || c;
       }
       if (hasLabelPos) c = setOpt(u, "labelPosition", patch.labelPosition === DEFAULTS.labelPosition ? undefined : patch.labelPosition) || c;
       if (nextLabelSize !== null) c = setOpt(u, "labelSize", nextLabelSize === SCHEMATIC_STYLE.boxLabelFontSize ? undefined : nextLabelSize) || c;
@@ -331,6 +688,71 @@ export function applyWidgetPropertyPatch(
           const m = getCardMetrics(val);
           if (u.width !== undefined && u.width < m.compactMinWidth) delete u.width;
           if (u.height !== undefined && u.height < m.compactMinHeight) delete u.height;
+          c = true;
+        }
+      }
+      if (c) changed = true;
+      return c ? u : w;
+    }
+
+    if (w.kind === "toggle") {
+      const u: SchematicToggleWidget = { ...w };
+      let c = patchStyle(u, SCHEMATIC_STYLE.background, 0);
+      if (patch.label !== undefined) c = setOpt(u, "label", patch.label || undefined) || c;
+      if (patch.showLabel !== undefined) {
+        const val = patch.showLabel ? undefined : false;
+        if (setOpt(u, "showLabel", val)) {
+          if (val === undefined && u.height !== undefined && u.height < getToggleMetrics(u.size).minHeight) delete u.height;
+          c = true;
+        }
+      }
+      if (patch.toggleLeftLabel !== undefined) {
+        c = setOpt(u, "leftLabel", patch.toggleLeftLabel === DEFAULTS.toggleLeftLabel ? undefined : patch.toggleLeftLabel) || c;
+      }
+      if (patch.toggleRightLabel !== undefined) {
+        c = setOpt(u, "rightLabel", patch.toggleRightLabel === DEFAULTS.toggleRightLabel ? undefined : patch.toggleRightLabel) || c;
+      }
+      if (hasToggleValue) {
+        c = setOpt(u, "value", patch.toggleValue === DEFAULTS.toggleValue ? undefined : patch.toggleValue) || c;
+      }
+      if (hasSize) {
+        const val = patch.size === DEFAULTS.valueSize ? undefined : patch.size;
+        if (setOpt(u, "size", val)) {
+          const m = getToggleMetrics(val);
+          if (u.width !== undefined && u.width < (u.showLabel === false ? m.compactMinWidth : m.minWidth)) delete u.width;
+          if (u.height !== undefined && u.height < (u.showLabel === false ? m.compactMinHeight : m.minHeight)) delete u.height;
+          c = true;
+        }
+      }
+      if (c) changed = true;
+      return c ? u : w;
+    }
+
+    if (w.kind === "sequence") {
+      const u: SchematicSequenceWidget = { ...w };
+      let c = patchStyle(u, SCHEMATIC_STYLE.background, 0);
+      if (patch.label !== undefined) {
+        c = setOpt(u, "label", patch.label === DEFAULTS.sequenceLabel ? undefined : patch.label) || c;
+      }
+      if (patch.sequenceSubtitle !== undefined) {
+        c = setOpt(u, "subtitle", patch.sequenceSubtitle === DEFAULTS.sequenceSubtitle ? undefined : patch.sequenceSubtitle) || c;
+      }
+      if (patch.showLabel !== undefined) {
+        const val = patch.showLabel ? undefined : false;
+        if (setOpt(u, "showLabel", val)) {
+          if (val === undefined && u.height !== undefined && u.height < getSequenceMetrics(u.size).minHeight) delete u.height;
+          c = true;
+        }
+      }
+      if (hasSequenceState) {
+        c = setOpt(u, "state", patch.sequenceState === DEFAULTS.sequenceState ? undefined : patch.sequenceState) || c;
+      }
+      if (hasSize) {
+        const val = patch.size === DEFAULTS.valueSize ? undefined : patch.size;
+        if (setOpt(u, "size", val)) {
+          const m = getSequenceMetrics(val);
+          if (u.width !== undefined && u.width < m.minWidth) delete u.width;
+          if (u.height !== undefined && u.height < (u.showLabel === false ? m.compactMinHeight : m.minHeight)) delete u.height;
           c = true;
         }
       }
@@ -368,6 +790,36 @@ export function applyWidgetPropertyPatch(
   });
 
   return changed ? next : (widgets as SchematicWidget[]);
+}
+
+export function toggleWidgetValveState(
+  widgets: readonly SchematicWidget[],
+  widgetId: string,
+): SchematicWidget[] {
+  const target = widgets.find((w) => w.id === widgetId);
+  if (!isInteractiveValveWidget(target)) return widgets as SchematicWidget[];
+  const nextState = getWidgetValveState(target) === "open" ? "closed" : "open";
+  return applyWidgetPropertyPatch(widgets, new Set([widgetId]), { valveState: nextState });
+}
+
+export function setWidgetToggleValue(
+  widgets: readonly SchematicWidget[],
+  widgetId: string,
+  side: ToggleSide,
+): SchematicWidget[] {
+  const target = widgets.find((w) => w.id === widgetId);
+  if (!isToggleWidget(target)) return widgets as SchematicWidget[];
+  return applyWidgetPropertyPatch(widgets, new Set([widgetId]), { toggleValue: side });
+}
+
+export function setWidgetSequenceState(
+  widgets: readonly SchematicWidget[],
+  widgetId: string,
+  state: SequenceState,
+): SchematicWidget[] {
+  const target = widgets.find((w) => w.id === widgetId);
+  if (!isSequenceWidget(target)) return widgets as SchematicWidget[];
+  return applyWidgetPropertyPatch(widgets, new Set([widgetId]), { sequenceState: state });
 }
 
 export function applyConnectionPropertyPatch(
@@ -464,7 +916,15 @@ export function createWidgetFromAsset(
   asset: SchematicAssetType,
   world: Point,
   makeId: (asset: SchematicAssetType) => string = (a) =>
-    a === "value" ? `widget-value-${crypto.randomUUID()}` : a === "label" ? `label-${crypto.randomUUID()}` : `asset-${a}-${crypto.randomUUID()}`,
+    a === "value"
+      ? `widget-value-${crypto.randomUUID()}`
+      : a === "label"
+        ? `label-${crypto.randomUUID()}`
+        : a === "toggle"
+          ? `toggle-${crypto.randomUUID()}`
+          : a === "sequence"
+            ? `seq-${crypto.randomUUID()}`
+            : `asset-${a}-${crypto.randomUUID()}`,
 ): SchematicWidget {
   if (asset === "value") {
     const m = measureWidgetSize({ title: "Value", text: "00.0" });
@@ -474,15 +934,36 @@ export function createWidgetFromAsset(
     const m = measureLabelSize({ text: "Label" });
     return { id: makeId("label"), kind: "label", label: "Label", x: Math.round(world.x - m.width / 2), y: Math.round(world.y - m.height / 2) };
   }
-  const spec = SCHEMATIC_ASSET_BY_ID.get(asset) ?? SCHEMATIC_ASSETS[0];
+  if (asset === "toggle") {
+    const m = measureToggleSize({ label: "Toggle" });
+    return { id: makeId("toggle"), kind: "toggle", label: "Toggle", x: Math.round(world.x - m.width / 2), y: Math.round(world.y - m.height / 2) };
+  }
+  if (asset === "sequence") {
+    const m = measureSequenceSize({});
+    return { id: makeId("sequence"), kind: "sequence", x: Math.round(world.x - m.width / 2), y: Math.round(world.y - m.height / 2) };
+  }
+  const sym = asset !== "box" ? getSymbolById(asset) : undefined;
+  if (sym) {
+    return {
+      id: makeId(sym.id),
+      kind: "asset",
+      asset: sym.id,
+      ...(!sym.builtIn || sym.overridden ? { symbol: stripCompiledSymbol(sym) } : {}),
+      x: Math.round(world.x - sym.baseWidth / 2),
+      y: Math.round(world.y - sym.baseHeight / 2),
+      width: sym.baseWidth,
+      height: sym.baseHeight,
+    };
+  }
+  const boxSpec = SCHEMATIC_ASSETS[0];
   return {
-    id: makeId(asset),
+    id: makeId("box"),
     kind: "asset",
-    asset,
-    x: Math.round(world.x - spec.defaultWidth / 2),
-    y: Math.round(world.y - spec.defaultHeight / 2),
-    width: spec.defaultWidth,
-    height: spec.defaultHeight,
+    asset: "box",
+    x: Math.round(world.x - boxSpec.defaultWidth / 2),
+    y: Math.round(world.y - boxSpec.defaultHeight / 2),
+    width: boxSpec.defaultWidth,
+    height: boxSpec.defaultHeight,
   };
 }
 
@@ -594,7 +1075,15 @@ export function cloneWidgetsForPaste(
   widgets: readonly SchematicWidget[],
   offset: Point,
   makeId: (w: SchematicWidget) => string = (w) =>
-    w.kind === "asset" ? `asset-${w.asset}-${crypto.randomUUID()}` : w.kind === "label" ? `label-${crypto.randomUUID()}` : `widget-${w.channel || "value"}-${crypto.randomUUID()}`,
+    w.kind === "asset"
+      ? `asset-${w.asset}-${crypto.randomUUID()}`
+      : w.kind === "label"
+        ? `label-${crypto.randomUUID()}`
+        : w.kind === "toggle"
+          ? `toggle-${crypto.randomUUID()}`
+          : w.kind === "sequence"
+            ? `seq-${crypto.randomUUID()}`
+            : `widget-${w.channel || "value"}-${crypto.randomUUID()}`,
 ): SchematicWidget[] {
   return widgets.map((w) => ({ ...w, id: makeId(w), x: Math.round(w.x + offset.x), y: Math.round(w.y + offset.y) }));
 }
@@ -634,6 +1123,8 @@ export function cloneConnectionsForPaste(
   const widgetMap = new Map(sourceWidgets.slice(0, len).map((w, i) => [w.id, clonedWidgets[i].id]));
   const connMap = new Map(connections.map((c) => [c.id, makeConnectionId()]));
 
+  const clonedById = new Map(clonedWidgets.map((w) => [w.id, w]));
+
   const remap = (ep: ConnectionEndpoint): ConnectionEndpoint | null => {
     if (isTapEndpoint(ep)) {
       const nextId = connMap.get(ep.connectionId);
@@ -641,7 +1132,7 @@ export function cloneConnectionsForPaste(
     }
     const nextW = widgetMap.get(ep.widgetId);
     if (!nextW) return null;
-    const t = normalizePortT(ep.t);
+    const t = normalizePortT(ep.t, getWidgetDefaultPortT(clonedById.get(nextW), ep.side));
     return t !== undefined ? { widgetId: nextW, side: ep.side, t } : { widgetId: nextW, side: ep.side };
   };
 

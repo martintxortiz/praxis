@@ -4,6 +4,7 @@ import {
   isNonEmptyRect,
   pointStrictlyInsideRect,
   polylineHitsRects,
+  projectPointToPolylineT,
   sameRectApprox,
   samplePolylineAtT,
 } from "./geometry.ts";
@@ -19,9 +20,9 @@ import {
 import type { ConnectionSide, GuideOrientation, Point, Rect, SchematicConnection } from "./types.ts";
 
 export const ROUTE_STUB = 24;
-const MIN_STUB = 8;
+const MIN_STUB = 2;
 const BOX_PAD = 18;
-const BEND_PENALTY = 40;
+const BEND_PENALTY = 120;
 const TIGHT_GAP_PENALTY = 240;
 const CLEARANCE = 3;
 const OBSTACLE_PENALTY = 1e9;
@@ -240,9 +241,10 @@ export function routeOrthogonalPoints(
 
   const { obstacles, minX, minY, maxX, maxY } = collectObstacles(fromRect, toRect, b1, b2, n1, n2, options?.obstacles);
   const isOpposite = n1.x === -n2.x && n1.y === -n2.y;
+  const isSameSide = n1.x === n2.x && n1.y === n2.y;
   const isPerp = n1.x * n2.x + n1.y * n2.y === 0;
 
-  // Fast paths: straight, 1-bend L, symmetric 2-bend Z.
+  // Fast paths: straight, 1-bend L, symmetric 2-bend Z, clean same-side U.
   if (isOpposite) {
     const aligned =
       (n1.x !== 0 && Math.abs(p1.y - p2.y) <= EPS && (b2.x - b1.x) * n1.x >= 0) ||
@@ -263,6 +265,17 @@ export function routeOrthogonalPoints(
     const m1 = n1.x !== 0 ? { x: (b1.x + b2.x) / 2, y: p1.y } : { x: p1.x, y: (b1.y + b2.y) / 2 };
     const m2 = n1.x !== 0 ? { x: (b1.x + b2.x) / 2, y: p2.y } : { x: p2.x, y: (b1.y + b2.y) / 2 };
     if (!fastPathBlocked([b1, m1, m2, b2], fromRect, toRect, obstacles)) return simplifyOrthogonalPolyline([p1, m1, m2, p2]);
+  }
+  if (isSameSide) {
+    const ext =
+      n1.x !== 0
+        ? (n1.x > 0 ? Math.max(b1.x, b2.x) : Math.min(b1.x, b2.x)) + n1.x * ROUTE_STUB
+        : (n1.y > 0 ? Math.max(b1.y, b2.y) : Math.min(b1.y, b2.y)) + n1.y * ROUTE_STUB;
+    const u1: Point = n1.x !== 0 ? { x: ext, y: p1.y } : { x: p1.x, y: ext };
+    const u2: Point = n1.x !== 0 ? { x: ext, y: p2.y } : { x: p2.x, y: ext };
+    if (!fastPathBlocked([b1, u1, u2, b2], fromRect, toRect, obstacles)) {
+      return simplifyOrthogonalPolyline([p1, u1, u2, p2]);
+    }
   }
 
   // Visibility grid + A*.
@@ -368,14 +381,133 @@ function isManualBlocked(
   );
 }
 
+const TAP_ANCHOR_MARGIN = 6;
+
+export interface TapAnchorPoint {
+  point: Point;
+  translateWithDrag?: boolean;
+  parentPoints?: readonly Point[];
+}
+
+export interface TapAnchorSpec {
+  from?: TapAnchorPoint;
+  to?: TapAnchorPoint;
+}
+
+function samePolyline(a: readonly Point[] | undefined, b: readonly Point[] | undefined): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs(a[i].x - b[i].x) > 0.25 || Math.abs(a[i].y - b[i].y) > 0.25) return false;
+  }
+  return true;
+}
+
+function resolveAnchoredTapT(
+  parentPts: readonly Point[],
+  currentT: number,
+  anchor: TapAnchorPoint | undefined,
+  dragDelta?: { dx: number; dy: number },
+): number {
+  if (!anchor || parentPts.length < 2 || samePolyline(parentPts, anchor.parentPoints)) return currentT;
+  const targetPt =
+    anchor.translateWithDrag && dragDelta
+      ? { x: anchor.point.x + dragDelta.dx, y: anchor.point.y + dragDelta.dy }
+      : anchor.point;
+  return projectPointToPolylineT(parentPts, targetPt, { margin: TAP_ANCHOR_MARGIN });
+}
+
+/** Captures current world positions of tap endpoints so junctions stay put when their parent line changes length or detours. */
+export function captureTapAnchors(
+  connections: readonly SchematicConnection[],
+  routes: ReadonlyMap<string, readonly Point[]>,
+  options: {
+    movingWidgetIds?: ReadonlySet<string>;
+    changedConnectionIds?: ReadonlySet<string>;
+  },
+): Map<string, TapAnchorSpec> {
+  const anchors = new Map<string, TapAnchorSpec>();
+  if (connections.length === 0) return anchors;
+
+  const moving = options.movingWidgetIds;
+  const changedConns = options.changedConnectionIds;
+  const hasMoving = Boolean(moving?.size);
+  if (!hasMoving && !changedConns?.size) return anchors;
+
+  const isFullyMoved = hasMoving
+    ? createTapGraphEvaluator(connections, (id) => moving!.has(id), "every")
+    : null;
+
+  for (const conn of connections) {
+    if (isFullyMoved?.(conn.id)) continue;
+    const spec: TapAnchorSpec = {};
+    for (const end of ["from", "to"] as const) {
+      const ep = conn[end];
+      if (!isTapEndpoint(ep)) continue;
+      // Moving any widget can detour any line as an obstacle; segment edits only alter changedConnectionIds.
+      if (!hasMoving && !changedConns?.has(ep.connectionId)) continue;
+      const parentPts = routes.get(ep.connectionId);
+      const sampled = parentPts ? samplePolylineAtT(parentPts, ep.t) : null;
+      if (!sampled) continue;
+      const other = end === "from" ? conn.to : conn.from;
+      const otherMoves = Boolean(
+        hasMoving &&
+          (isTapEndpoint(other) ? isFullyMoved?.(other.connectionId) : moving!.has(other.widgetId)),
+      );
+      spec[end] = { point: sampled.point, translateWithDrag: otherMoves, parentPoints: parentPts };
+    }
+    if (spec.from || spec.to) anchors.set(conn.id, spec);
+  }
+  return anchors;
+}
+
+/** Persists re-projected tap `t` values onto updated parent routes so junctions keep their world coordinates after edits. */
+export function reanchorTapConnections(
+  connections: readonly SchematicConnection[],
+  tapAnchors: ReadonlyMap<string, TapAnchorSpec>,
+  nextRoutes: ReadonlyMap<string, readonly Point[]>,
+  dragDelta?: { dx: number; dy: number },
+): SchematicConnection[] {
+  if (tapAnchors.size === 0 || connections.length === 0) return connections as SchematicConnection[];
+  let changed = false;
+  const next = connections.map((conn) => {
+    const spec = tapAnchors.get(conn.id);
+    if (!spec) return conn;
+    let nextFrom = conn.from;
+    let nextTo = conn.to;
+    let updated = false;
+
+    for (const end of ["from", "to"] as const) {
+      const anchor = spec[end];
+      const ep = conn[end];
+      if (!anchor || !isTapEndpoint(ep)) continue;
+      const parentPts = nextRoutes.get(ep.connectionId);
+      if (!parentPts || parentPts.length < 2) continue;
+      const nextT = resolveAnchoredTapT(parentPts, ep.t, anchor, dragDelta);
+      if (Math.abs(nextT - ep.t) >= 1e-4) {
+        const nextEp = { kind: "tap" as const, connectionId: ep.connectionId, t: nextT };
+        if (end === "from") nextFrom = nextEp;
+        else nextTo = nextEp;
+        updated = true;
+      }
+    }
+
+    if (!updated) return conn;
+    changed = true;
+    return { ...conn, from: nextFrom, to: nextTo };
+  });
+  return changed ? next : (connections as SchematicConnection[]);
+}
+
 /** Topologically resolves polylines for all connections including chained taps, waypoints, and obstacles. */
 export function resolveAllConnectionRoutes(
   connections: readonly SchematicConnection[],
   getWidgetRect: (widgetId: string) => Rect | null,
   options?: {
     getWidgetRadius?: (widgetId: string) => number;
+    getWidgetDefaultT?: (widgetId: string, side: ConnectionSide) => number;
     waypointOverrides?: ReadonlyMap<string, readonly Point[]>;
     dragMove?: { movedWidgetIds: ReadonlySet<string>; dx: number; dy: number };
+    tapAnchors?: ReadonlyMap<string, TapAnchorSpec>;
     obstacleRects?: readonly Rect[];
   },
 ): Map<string, Point[]> {
@@ -390,16 +522,19 @@ export function resolveAllConnectionRoutes(
       ? createTapGraphEvaluator(connections, (id) => dragMove.movedWidgetIds.has(id), "every")
       : null;
 
-  const resolveEp = (ep: SchematicConnection["from"]) => {
+  const resolveEp = (ep: SchematicConnection["from"], connId: string, end: "from" | "to") => {
     if (isTapEndpoint(ep)) {
-      const s = samplePolylineAtT(resolve(ep.connectionId), ep.t);
+      const parentPts = resolve(ep.connectionId);
+      const effectiveT = resolveAnchoredTapT(parentPts, ep.t, options?.tapAnchors?.get(connId)?.[end], dragMove);
+      const s = samplePolylineAtT(parentPts, effectiveT);
       return s
         ? { rect: { x: s.point.x, y: s.point.y, width: 0, height: 0 }, point: s.point, side: null as ConnectionSide | null, t: DEFAULT_PORT_T, radius: 0, tapOri: s.orientation as GuideOrientation | null }
         : null;
     }
     const r = getWidgetRect(ep.widgetId);
     if (!r) return null;
-    const t = getEndpointT(ep), radius = options?.getWidgetRadius?.(ep.widgetId) ?? 0;
+    const defaultT = options?.getWidgetDefaultT?.(ep.widgetId, ep.side) ?? DEFAULT_PORT_T;
+    const t = getEndpointT(ep, defaultT), radius = options?.getWidgetRadius?.(ep.widgetId) ?? 0;
     return { rect: r, point: getWidgetPortPoint(r, ep.side, t, radius), side: ep.side as ConnectionSide | null, t, radius, tapOri: null as GuideOrientation | null };
   };
 
@@ -410,8 +545,8 @@ export function resolveAllConnectionRoutes(
     const conn = byId.get(id);
     if (!conn) return [];
     visiting.add(id);
-    const from = resolveEp(conn.from);
-    const to = resolveEp(conn.to);
+    const from = resolveEp(conn.from, id, "from");
+    const to = resolveEp(conn.to, id, "to");
     visiting.delete(id);
     if (!from || !to) { routes.set(id, []); return []; }
 

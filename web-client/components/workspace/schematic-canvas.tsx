@@ -10,6 +10,7 @@ import {
   SCHEMATIC_STYLE,
   hasDraggedAsset,
   invalidateTextMetricsCache,
+  subscribeSymbols,
   wheelToViewport,
   type SchematicConnection,
   type SchematicWidget,
@@ -46,7 +47,14 @@ export function SchematicCanvas({
   const ctrlRef = useRef<SchematicController | null>(null);
 
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [menuState, setMenuState] = useState<SchematicMenuState | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(id);
+  }, [notice]);
 
   const initController = useEffectEvent(() => {
     const ctrl = new SchematicController(initialWidgets, initialConnections, isEditing, {
@@ -54,6 +62,7 @@ export function SchematicCanvas({
       onEnterEditMode: () => toggleWorkspaceEdit(workspace.id),
       onSetInspector: setSchematicInspector,
       onSaveError: setSaveError,
+      onNotice: setNotice,
     });
     ctrl.container = containerRef.current;
     ctrl.canvas = canvasRef.current;
@@ -68,6 +77,7 @@ export function SchematicCanvas({
       onEnterEditMode: () => toggleWorkspaceEdit(workspace.id),
       onSetInspector: setSchematicInspector,
       onSaveError: setSaveError,
+      onNotice: setNotice,
     };
   }, [setSchematicInspector, toggleWorkspaceEdit, workspace.id]);
 
@@ -114,7 +124,9 @@ export function SchematicCanvas({
     const onKeyDown = (e: KeyboardEvent) => handleKeyDown(ctrl, e);
     const onKeyUp = (e: KeyboardEvent) => handleKeyUp(ctrl, e);
     const onBlur = () => {
-      if (!ctrl.isDragging() && canvas.style.cursor === "crosshair") canvas.style.cursor = "";
+      if (!ctrl.isDragging() && (canvas.style.cursor === "crosshair" || canvas.style.cursor === "grab")) {
+        canvas.style.cursor = "";
+      }
       if (ctrl.spacePressed) {
         ctrl.spacePressed = false;
         ctrl.scheduleDraw();
@@ -125,6 +137,10 @@ export function SchematicCanvas({
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    const unsubSymbols = subscribeSymbols(() => {
+      ctrl.invalidateRoutes();
+      ctrl.scheduleDraw();
+    });
 
     let cancelled = false;
     document.fonts
@@ -140,6 +156,7 @@ export function SchematicCanvas({
 
     return () => {
       cancelled = true;
+      unsubSymbols();
       observer.disconnect();
       canvas.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
@@ -221,20 +238,35 @@ export function SchematicCanvas({
           className="block h-full w-full"
         />
 
-        {saveError && (
+        {(saveError || notice) && (
           <div
             role="alert"
-            className="absolute right-3 bottom-3 z-20 flex items-center gap-2 rounded-[2px] border border-danger/50 bg-surface-dialog px-2.5 py-1.5 text-xs text-neutral-100"
+            className={`absolute right-3 bottom-3 z-20 flex items-center gap-2 rounded-[2px] border bg-surface-dialog px-2.5 py-1.5 text-xs text-neutral-100 ${saveError ? "border-danger/50" : "border-line"}`}
           >
-            <ErrorFilled size={14} aria-hidden="true" className="shrink-0 text-danger" />
-            <span>{saveError}</span>
-            <button
-              type="button"
-              onClick={() => ctrlRef.current?.retrySave()}
-              className="cursor-pointer text-neutral-300 underline hover:text-white"
-            >
-              Retry
-            </button>
+            {saveError ? (
+              <>
+                <ErrorFilled size={14} aria-hidden="true" className="shrink-0 text-danger" />
+                <span>{saveError}</span>
+                <button
+                  type="button"
+                  onClick={() => ctrlRef.current?.retrySave()}
+                  className="cursor-pointer text-neutral-300 underline hover:text-white"
+                >
+                  Retry
+                </button>
+              </>
+            ) : (
+              <>
+                <span>{notice}</span>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  className="cursor-pointer text-neutral-400 underline hover:text-white"
+                >
+                  Dismiss
+                </button>
+              </>
+            )}
           </div>
         )}
       </ContextMenu.Trigger>

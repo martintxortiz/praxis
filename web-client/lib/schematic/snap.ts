@@ -6,6 +6,7 @@ import {
   SCHEMATIC_STYLE,
   SNAP_THRESHOLD_PX,
   WIDGET_MIN_HEIGHT,
+  getWidgetDefaultPortT,
   type AlignmentGuide,
   type DragAxisLock,
   type DragSession,
@@ -110,11 +111,11 @@ export function roundResizedRect(rect: Rect, origin: Rect, handle: ResizeHandleS
   return { x: round(rect.x, origin.x, origin.width, width, handle.xSign), y: round(rect.y, origin.y, origin.height, height, handle.ySign), width, height };
 }
 
-function rectStops(r: Rect, ori: GuideOrientation): AxisStop[] {
+function rectStops(r: Rect, ori: GuideOrientation, flowFraction = 0.5): AxisStop[] {
   const [p, s, a0, aS] = ori === "vertical" ? [r.x, r.width, r.y, r.height] : [r.y, r.height, r.x, r.width];
   return [
     { value: p, kind: "edge", anchors: [a0, a0 + aS] },
-    { value: p + s / 2, kind: "center", anchors: [a0 + aS / 2] },
+    { value: p + s * flowFraction, kind: "center", anchors: [a0 + aS / 2] },
     { value: p + s, kind: "edge", anchors: [a0, a0 + aS] },
   ];
 }
@@ -145,17 +146,31 @@ function buildGuides(ori: GuideOrientation, moving: readonly AxisStop[], targets
 export function computeDragSnap(
   moving: Rect,
   others: readonly Rect[],
-  { threshold, extraPoints = [], lockAxis = null }: { threshold: number; extraPoints?: readonly Point[]; lockAxis?: DragAxisLock },
+  {
+    threshold,
+    extraPoints = [],
+    lockAxis = null,
+    movingFlowT,
+    otherFlowTs,
+  }: {
+    threshold: number;
+    extraPoints?: readonly Point[];
+    lockAxis?: DragAxisLock;
+    movingFlowT?: { x: number; y: number };
+    otherFlowTs?: readonly { x: number; y: number }[];
+  },
 ): { x: number; y: number; guides: AlignmentGuide[] } {
+  const mxT = movingFlowT?.x ?? 0.5;
+  const myT = movingFlowT?.y ?? 0.5;
   const solve = (ori: GuideOrientation, blocked: boolean) => {
-    const targets = others.flatMap((r) => rectStops(r, ori));
+    const targets = others.flatMap((r, i) => rectStops(r, ori, ori === "vertical" ? (otherFlowTs?.[i]?.x ?? 0.5) : (otherFlowTs?.[i]?.y ?? 0.5)));
     const extras: AxisStop[] = extraPoints.map((p) => ({
       value: ori === "vertical" ? p.x : p.y,
       kind: "center",
       anchors: [ori === "vertical" ? p.y : p.x],
     }));
     if (blocked) return { delta: 0, targets, extras };
-    const stops = rectStops(moving, ori);
+    const stops = rectStops(moving, ori, ori === "vertical" ? mxT : myT);
     const rd = findSnapDelta(stops.map((s) => s.value), targets, threshold);
     const ed = findSnapDelta([stops[1].value], extras, threshold);
     return { delta: ed !== 0 && (rd === 0 || Math.abs(ed) < Math.abs(rd)) ? ed : rd, targets, extras };
@@ -164,7 +179,7 @@ export function computeDragSnap(
   const x = solve("vertical", lockAxis === "y");
   const y = solve("horizontal", lockAxis === "x");
   const snapped: Rect = { x: moving.x + x.delta, y: moving.y + y.delta, width: moving.width, height: moving.height };
-  const sx = rectStops(snapped, "vertical"), sy = rectStops(snapped, "horizontal");
+  const sx = rectStops(snapped, "vertical", mxT), sy = rectStops(snapped, "horizontal", myT);
   return {
     x: snapped.x,
     y: snapped.y,
@@ -242,14 +257,25 @@ export function computeResizeSnap(
   };
 }
 
+function widgetFlowT(w: SchematicWidget): { x: number; y: number } {
+  return { x: getWidgetDefaultPortT(w, "top"), y: getWidgetDefaultPortT(w, "left") };
+}
+
 function partitionRects(widgets: readonly SchematicWidget[], selected: ReadonlySet<string>, measure: (w: SchematicWidget) => Rect, visible?: Rect) {
-  const selectedRects: Rect[] = [], otherRects: Rect[] = [];
+  const selectedRects: Rect[] = [], otherRects: Rect[] = [], otherFlowTs: { x: number; y: number }[] = [];
+  let singleSelected: SchematicWidget | null = null;
   for (const w of widgets) {
     const r = measure(w);
-    if (selected.has(w.id)) selectedRects.push(r);
-    else if (!visible || rectsIntersect(r, visible)) otherRects.push(r);
+    if (selected.has(w.id)) {
+      selectedRects.push(r);
+      singleSelected = selectedRects.length === 1 ? w : null;
+    } else if (!visible || rectsIntersect(r, visible)) {
+      otherRects.push(r);
+      otherFlowTs.push(widgetFlowT(w));
+    }
   }
-  return { selectedRects, otherRects };
+  const movingFlowT = singleSelected ? widgetFlowT(singleSelected) : undefined;
+  return { selectedRects, otherRects, movingFlowT, otherFlowTs };
 }
 
 export function nudgeWidgets(
@@ -261,9 +287,9 @@ export function nudgeWidgets(
   extraPoints?: readonly Point[],
 ): { widgets: SchematicWidget[]; guides: AlignmentGuide[] } {
   const nextWidgets = widgets.map((w) => (selectedIds.has(w.id) ? { ...w, x: w.x + delta.dx, y: w.y + delta.dy } : w));
-  const { selectedRects, otherRects } = partitionRects(nextWidgets, selectedIds, measure, visibleBounds);
+  const { selectedRects, otherRects, movingFlowT, otherFlowTs } = partitionRects(nextWidgets, selectedIds, measure, visibleBounds);
   const bounds = unionRects(selectedRects);
-  return { widgets: nextWidgets, guides: bounds ? computeDragSnap(bounds, otherRects, { threshold: 0, extraPoints }).guides : [] };
+  return { widgets: nextWidgets, guides: bounds ? computeDragSnap(bounds, otherRects, { threshold: 0, extraPoints, movingFlowT, otherFlowTs }).guides : [] };
 }
 
 export function beginDragSession(
@@ -274,11 +300,19 @@ export function beginDragSession(
   visibleBounds?: Rect,
   extraPoints?: readonly Point[],
 ): DragSession | null {
-  const { selectedRects, otherRects } = partitionRects(widgets, activeIds, measure, visibleBounds);
+  const { selectedRects, otherRects, movingFlowT, otherFlowTs } = partitionRects(widgets, activeIds, measure, visibleBounds);
   const groupBounds = unionRects(selectedRects);
   if (!groupBounds) return null;
   const startPositions = new Map(widgets.filter((w) => activeIds.has(w.id)).map((w) => [w.id, { x: w.x, y: w.y }]));
-  return { leadId, startPositions, groupBounds, otherRects, ...(extraPoints?.length ? { extraPoints: [...extraPoints] } : {}) };
+  return {
+    leadId,
+    startPositions,
+    groupBounds,
+    otherRects,
+    ...(movingFlowT && (Math.abs(movingFlowT.x - 0.5) > 1e-4 || Math.abs(movingFlowT.y - 0.5) > 1e-4) ? { movingFlowT } : {}),
+    ...(otherFlowTs.some((f) => Math.abs(f.x - 0.5) > 1e-4 || Math.abs(f.y - 0.5) > 1e-4) ? { otherFlowTs } : {}),
+    ...(extraPoints?.length ? { extraPoints: [...extraPoints] } : {}),
+  };
 }
 
 export function stepDragSession(
@@ -299,7 +333,13 @@ export function stepDragSession(
     const snapped = computeDragSnap(
       { ...session.groupBounds, x: session.groupBounds.x + dx, y: session.groupBounds.y + dy },
       session.otherRects,
-      { threshold: Boolean(lockSpec) && rawDx === 0 && rawDy === 0 ? 0 : SNAP_THRESHOLD_PX / scale, extraPoints: session.extraPoints, lockAxis: constrained.axis },
+      {
+        threshold: Boolean(lockSpec) && rawDx === 0 && rawDy === 0 ? 0 : SNAP_THRESHOLD_PX / scale,
+        extraPoints: session.extraPoints,
+        lockAxis: constrained.axis,
+        movingFlowT: session.movingFlowT,
+        otherFlowTs: session.otherFlowTs,
+      },
     );
     dx = snapped.x - session.groupBounds.x;
     dy = snapped.y - session.groupBounds.y;

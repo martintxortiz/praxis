@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "symbols": [
+    {
+      "id": "flow-valve",
+      "name": "Flow Valve",
+      "folder": "Valves",
+      "alignment": "axis",
+      "circularPorts": true,
+      "interactiveState": "valve",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Round indicator horizontal</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"outer-ring\" transform=\"translate(0 0) rotate(0)\"><circle cx=\"0\" cy=\"0\" r=\"20\" /></g><g data-part=\"inner-ring\" transform=\"translate(0 0) rotate(0)\"><circle cx=\"0\" cy=\"0\" r=\"14\" /></g><g data-part=\"center-bar\" transform=\"translate(0 0) rotate(0)\"><rect x=\"-19.8\" y=\"-2.25\" width=\"39.6\" height=\"4.5\" fill=\"currentColor\" stroke=\"none\"/></g></g></svg>"
+    },
+    {
+      "id": "round-top-valve",
+      "name": "Round Top",
+      "folder": "Valves",
+      "alignment": "axis",
+      "flowOrigin": { "x": 32, "y": 40 },
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Valve · round top</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"triangle-left\" transform=\"translate(0 8) rotate(0)\"><polygon points=\"-20,-10 0,0 -20,10\"/></g><g data-part=\"triangle-right\" transform=\"translate(0 8) rotate(0)\"><polygon points=\"20,-10 0,0 20,10\"/></g><g data-part=\"stem\" transform=\"translate(0 8) rotate(0)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"-13\" /></g><g data-part=\"handle-circle\" transform=\"translate(0 -9) rotate(0)\"><circle cx=\"0\" cy=\"0\" r=\"4\" /></g></g></svg>"
+    },
+    {
+      "id": "diaphragm-valve",
+      "name": "Diaphragm",
+      "folder": "Valves",
+      "alignment": "axis",
+      "flowOrigin": { "x": 32, "y": 41 },
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Diaphragm-style valve</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"triangle-left\" transform=\"translate(0 9) rotate(0)\"><polygon points=\"-20,-10 0,0 -20,10\"/></g><g data-part=\"triangle-right\" transform=\"translate(0 9) rotate(0)\"><polygon points=\"20,-10 0,0 20,10\"/></g><g data-part=\"stem\" transform=\"translate(0 9) rotate(0)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"-13\" /></g><g data-part=\"half-disk\" transform=\"translate(0 -4) rotate(0)\"><path d=\"M -12 0 A 12 12 0 0 1 12 0 Z\" /></g></g></svg>"
+    },
+    {
+      "id": "diaphragm-valve-bracket",
+      "name": "Bracket",
+      "folder": "Valves",
+      "alignment": "axis",
+      "flowOrigin": { "x": 32, "y": 42 },
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Bracketed diaphragm-style visual glyph</title><g stroke=\"currentColor\" fill=\"none\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"left-triangle\"><path d=\"M12 32 L32 42 L12 52 Z\"/></g><g data-part=\"right-triangle\"><path d=\"M52 32 L32 42 L52 52 Z\"/></g><g data-part=\"diaphragm\"><path d=\"M19 21 A13 13 0 0 1 45 21 Z\"/></g><g data-part=\"stem\"><path d=\"M32 21 V42\"/></g><g data-part=\"offset-bracket\"><path d=\"M32 8 V3 H52 V24 L32 42\"/></g></g></svg>"
+    },
+    {
+      "id": "angle-valve",
+      "name": "Angle Valve",
+      "folder": "Valves",
+      "alignment": "corner",
+      "flowOrigin": { "x": 32, "y": 32 },
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Angle valve · round top</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"triangle-right\" transform=\"translate(0 0) rotate(0)\"><polygon points=\"20,-10 0,0 20,10\"/></g><g data-part=\"triangle-bottom\" transform=\"translate(0 0) rotate(0)\"><polygon points=\"-10,20 0,0 10,20\"/></g><g data-part=\"stem\" transform=\"translate(0 0) rotate(0)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"-13\" /></g><g data-part=\"handle-circle\" transform=\"translate(0 -17) rotate(0)\"><circle cx=\"0\" cy=\"0\" r=\"4\" /></g></g></svg>"
+    },
+    {
+      "id": "check-valve",
+      "name": "Check Valve",
+      "folder": "Valves",
+      "alignment": "cardinal",
+      "flowOrigin": { "x": 36, "y": 32 },
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Check arrow up</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"check-body\" transform=\"translate(4 0) rotate(270)\"><path d=\"M -16 10 V -10 L 16 10 V -10\" /></g><g data-part=\"small-arrow\" transform=\"translate(-12 0) rotate(270)\"><path d=\"M -8 0 H 8 M 4 -4 L 8 0 L 4 4\" /></g></g></svg>"
+    },
+    {
+      "id": "curved-flow",
+      "name": "Curved Flow",
+      "folder": "Piping",
+      "alignment": "axis",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Paired curves horizontal</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"arc-upper\" transform=\"translate(0 0) rotate(0)\"><path d=\"M -20 -12 A 25 25 0 0 0 20 -12\" /></g><g data-part=\"arc-lower\" transform=\"translate(0 0) rotate(0)\"><path d=\"M -20 12 A 25 25 0 0 1 20 12\" /></g></g></svg>"
+    },
+    {
+      "id": "diamond-filter",
+      "name": "Filter",
+      "folder": "Piping",
+      "alignment": "axis",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Diamond filter</title><g transform=\"translate(32 32)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><g data-part=\"diamond\" transform=\"translate(0 0) rotate(0)\"><polygon points=\"0,-20 20,0 0,20 -20,0\"/></g><g data-part=\"dash-axis\" transform=\"translate(0 0) rotate(0)\"><path d=\"M 0 -16 V -12 M 0 -9 V -5 M 0 -2 V 2 M 0 5 V 9 M 0 12 V 16\" /></g></g></svg>"
+    },
+    {
+      "id": "nozzle",
+      "name": "Nozzle",
+      "folder": "Propulsion",
+      "alignment": "cardinal",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Nozzle</title><g stroke=\"currentColor\" fill=\"none\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"23\" y=\"5\" width=\"18\" height=\"19\" rx=\"1\"/><path d=\"M28 24 V28 C25 32 20 41 17 58 H47 C44 41 39 32 36 28 V24\"/></g></svg>"
+    },
+    {
+      "id": "engine",
+      "name": "Engine",
+      "folder": "Propulsion",
+      "alignment": "cardinal",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Engine</title><g stroke=\"currentColor\" fill=\"none\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"20\" y=\"5\" width=\"24\" height=\"19\" rx=\"2\"/><rect x=\"25\" y=\"24\" width=\"14\" height=\"6\" rx=\"2\"/><path d=\"M27 30 C24 39 22 47 17 59 H47 C42 47 40 39 37 30\"/></g></svg>"
+    },
+    {
+      "id": "thruster",
+      "name": "Thruster",
+      "folder": "Propulsion",
+      "alignment": "cardinal",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\" color=\"#000\"><title>Thruster</title><g stroke=\"currentColor\" fill=\"none\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"12\" y=\"23\" width=\"21\" height=\"18\" rx=\"1\"/><path d=\"M33 27 L50 23 V41 L33 37\"/></g></svg>"
+    }
+  ]
+}

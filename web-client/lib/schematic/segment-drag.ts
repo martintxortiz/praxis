@@ -1,5 +1,6 @@
 import {
   axisSegmentIntersectsRectInterior,
+  distanceToSegment,
   isNonEmptyRect,
   pointStrictlyInsideRect,
 } from "./geometry.ts";
@@ -40,24 +41,51 @@ export function hitTestConnectionSegmentHandle(
   points: readonly Point[],
   world: Point,
   scale: number,
+  strokeWidth = 0,
 ): ConnectionSegmentHandle | null {
   const s = SCHEMATIC_STYLE;
+  const handles = getConnectionSegmentHandles(points, scale);
+  if (handles.length === 0) return null;
+
+  // First check midpoint pills so an explicit pill always wins near tight corners.
   const halfAlong = (s.segmentHandleLength / 2 + 5) / scale;
   const halfAcross = (s.segmentHandleThickness / 2 + 5) / scale;
-  let best: ConnectionSegmentHandle | null = null;
-  let bestDist2 = Infinity;
-
-  for (const h of getConnectionSegmentHandles(points, scale)) {
+  let bestPill: ConnectionSegmentHandle | null = null;
+  let bestPillDist2 = Infinity;
+  for (const h of handles) {
     const dx = Math.abs(world.x - h.midpoint.x);
     const dy = Math.abs(world.y - h.midpoint.y);
     const hitX = h.orientation === "horizontal" ? halfAlong : halfAcross;
     const hitY = h.orientation === "horizontal" ? halfAcross : halfAlong;
-    if (dx <= hitX && dy <= hitY && dx * dx + dy * dy < bestDist2) {
-      bestDist2 = dx * dx + dy * dy;
-      best = h;
+    if (dx <= hitX && dy <= hitY && dx * dx + dy * dy < bestPillDist2) {
+      bestPillDist2 = dx * dx + dy * dy;
+      bestPill = h;
     }
   }
-  return best;
+  if (bestPill) return bestPill;
+
+  // Otherwise allow grabbing anywhere along a draggable segment (outside endpoint reconnect keep-out).
+  const segTol = s.connectionHitTolerance / scale + strokeWidth / 2;
+  const endKeepOut = s.portHitRadius / scale;
+  const fromPt = points[0];
+  const toPt = points[points.length - 1];
+  if (
+    Math.hypot(world.x - fromPt.x, world.y - fromPt.y) <= endKeepOut ||
+    Math.hypot(world.x - toPt.x, world.y - toPt.y) <= endKeepOut
+  ) {
+    return null;
+  }
+
+  let bestSeg: ConnectionSegmentHandle | null = null;
+  let bestDist = segTol + 1e-9;
+  for (const h of handles) {
+    const d = distanceToSegment(world, points[h.index], points[h.index + 1]);
+    if (d <= segTol && d < bestDist) {
+      bestDist = d;
+      bestSeg = h;
+    }
+  }
+  return bestSeg;
 }
 
 export function computeWaypointsFromSegmentDrag(
@@ -186,6 +214,11 @@ export function stepSegmentDrag(
     if (i !== segIndex && i !== segIndex + 1) {
       targets.push({ value: isHoriz ? origPoints[i].y : origPoints[i].x, anchors: [isHoriz ? origPoints[i].x : origPoints[i].y] });
     }
+  }
+  // Allow outer or straight segments to snap cleanly back onto their original port axis.
+  if (segIndex === 0 || segIndex === m - 1) {
+    const origAxis = isHoriz ? (segIndex === 0 ? a.y : b.y) : segIndex === 0 ? a.x : b.x;
+    targets.push({ value: origAxis, anchors: [isHoriz ? a.x : a.y, isHoriz ? b.x : b.y] });
   }
   for (const r of extraRects) {
     const [p, s, a0, a1] = isHoriz ? [r.y, r.height, r.x, r.x + r.width] : [r.x, r.width, r.y, r.y + r.height];

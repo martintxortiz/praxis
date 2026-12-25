@@ -8,4 +8,6 @@ export * from "./render.ts";
 export * from "./routing.ts";
 export * from "./segment-drag.ts";
 export * from "./snap.ts";
+export * from "./svg-symbol.ts";
+export * from "./symbols.ts";
 export * from "./types.ts";

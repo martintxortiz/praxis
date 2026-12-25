@@ -3,6 +3,7 @@ import { makeGuide, mergeAlignmentGuides } from "./snap.ts";
 import {
   CONNECTION_SIDES,
   getConnectionStrokeWidth,
+  getWidgetDefaultPortT,
   getWidgetPortRadius,
   type AlignmentGuide,
   type ConnectionEndpoint,
@@ -20,20 +21,25 @@ import {
 export const DEFAULT_PORT_T = 0.5;
 const PORT_T_EPS = 1e-4;
 
-export const getEndpointT = (ep: WidgetConnectionEndpoint) => ep.t ?? DEFAULT_PORT_T;
+export const getEndpointT = (ep: WidgetConnectionEndpoint, defaultT = DEFAULT_PORT_T) => ep.t ?? defaultT;
 
-export function normalizePortT(t: number | undefined): number | undefined {
+function clampPortT(t: number | undefined): number | undefined {
   if (t === undefined || !Number.isFinite(t)) return undefined;
-  const clamped = Math.max(0.01, Math.min(0.99, Math.round(t * 10000) / 10000));
-  return Math.abs(clamped - DEFAULT_PORT_T) < PORT_T_EPS ? undefined : clamped;
+  return Math.max(0.01, Math.min(0.99, Math.round(t * 10000) / 10000));
+}
+
+export function normalizePortT(t: number | undefined, defaultT = DEFAULT_PORT_T): number | undefined {
+  const clamped = clampPortT(t);
+  if (clamped === undefined) return undefined;
+  return Math.abs(clamped - defaultT) < PORT_T_EPS ? undefined : clamped;
 }
 
 export const isTapEndpoint = (ep: ConnectionEndpoint): ep is TapConnectionEndpoint => ep.kind === "tap";
 export const isWidgetEndpoint = (ep: ConnectionEndpoint): ep is WidgetConnectionEndpoint => ep.kind !== "tap";
 
-export function cloneEndpoint(ep: ConnectionEndpoint): ConnectionEndpoint {
+export function cloneEndpoint(ep: ConnectionEndpoint, defaultT?: number): ConnectionEndpoint {
   if (isTapEndpoint(ep)) return { kind: "tap", connectionId: ep.connectionId, t: ep.t };
-  const t = normalizePortT(ep.t);
+  const t = defaultT !== undefined ? normalizePortT(ep.t, defaultT) : clampPortT(ep.t);
   return t !== undefined ? { widgetId: ep.widgetId, side: ep.side, t } : { widgetId: ep.widgetId, side: ep.side };
 }
 
@@ -63,7 +69,10 @@ export function getWidgetPortPoint(rect: Rect, side: ConnectionSide, t = DEFAULT
 export function sameEndpoint(a: ConnectionEndpoint, b: ConnectionEndpoint): boolean {
   if (isTapEndpoint(a) && isTapEndpoint(b)) return a.connectionId === b.connectionId && Math.abs(a.t - b.t) < PORT_T_EPS;
   if (isWidgetEndpoint(a) && isWidgetEndpoint(b)) {
-    return a.widgetId === b.widgetId && a.side === b.side && Math.abs(getEndpointT(a) - getEndpointT(b)) < PORT_T_EPS;
+    if (a.widgetId !== b.widgetId || a.side !== b.side) return false;
+    if (a.t === undefined && b.t === undefined) return true;
+    if (a.t === undefined || b.t === undefined) return false;
+    return Math.abs(a.t - b.t) < PORT_T_EPS;
   }
   return false;
 }
@@ -128,16 +137,22 @@ export function isValidConnectionTarget(
   return !existing.some((c) => c.id !== ignoreId && sameConnectionEndpoints(anchor, candidate, c.from, c.to));
 }
 
-export function getWidgetCustomPorts(connections: readonly SchematicConnection[], widgetIds?: ReadonlySet<string>) {
+export function getWidgetCustomPorts(
+  connections: readonly SchematicConnection[],
+  widgetIds?: ReadonlySet<string>,
+  getDefaultT?: (widgetId: string, side: ConnectionSide) => number,
+) {
   const byWidget = new Map<string, WidgetConnectionEndpoint[]>();
   for (const conn of connections) {
     for (const ep of [conn.from, conn.to]) {
       if (!isWidgetEndpoint(ep)) continue;
-      const t = normalizePortT(ep.t);
+      const t = getDefaultT ? normalizePortT(ep.t, getDefaultT(ep.widgetId, ep.side)) : clampPortT(ep.t);
       if (t === undefined || (widgetIds && !widgetIds.has(ep.widgetId))) continue;
       let list = byWidget.get(ep.widgetId);
       if (!list) byWidget.set(ep.widgetId, (list = []));
-      if (!list.some((e) => e.side === ep.side && Math.abs(getEndpointT(e) - t) < 1e-3)) list.push({ widgetId: ep.widgetId, side: ep.side, t });
+      if (!list.some((e) => e.side === ep.side && Math.abs((e.t ?? DEFAULT_PORT_T) - t) < 1e-3)) {
+        list.push({ widgetId: ep.widgetId, side: ep.side, t });
+      }
     }
   }
   return byWidget;
@@ -152,7 +167,10 @@ export function hitTestWidgetPort(
   connections?: readonly SchematicConnection[],
 ): (WidgetConnectionEndpoint & { point: Point }) | null {
   if (candidateIds.size === 0) return null;
-  const customs = connections ? getWidgetCustomPorts(connections, candidateIds) : null;
+  const byId = new Map(widgets.map((w) => [w.id, w]));
+  const customs = connections
+    ? getWidgetCustomPorts(connections, candidateIds, (id, side) => getWidgetDefaultPortT(byId.get(id), side))
+    : null;
   const r2 = hitR * hitR;
   let best: (WidgetConnectionEndpoint & { point: Point }) | null = null;
   let bestD2 = r2 + 1e-9;
@@ -165,7 +183,7 @@ export function hitTestWidgetPort(
     const rad = getWidgetPortRadius(w);
     const ports: WidgetConnectionEndpoint[] = [...CONNECTION_SIDES.map((side) => ({ widgetId: w.id, side })), ...(customs?.get(w.id) ?? [])];
     for (const ep of ports) {
-      const pt = getWidgetPortPoint(rect, ep.side, getEndpointT(ep), rad);
+      const pt = getWidgetPortPoint(rect, ep.side, getEndpointT(ep, getWidgetDefaultPortT(w, ep.side)), rad);
       const d2 = (world.x - pt.x) ** 2 + (world.y - pt.y) ** 2;
       if (d2 <= r2 && d2 < bestD2) { bestD2 = d2; best = { ...ep, point: pt }; }
     }
@@ -209,7 +227,8 @@ export function findNearestWidgetPerimeterTarget(
   const anchorPt = options?.anchorPoint ?? null;
   const otherVert = alignTol > 0 && options?.otherRoutes?.length ? collectPolylineAxisTargets(options.otherRoutes, false) : null;
   const otherHoriz = alignTol > 0 && options?.otherRoutes?.length ? collectPolylineAxisTargets(options.otherRoutes, true) : null;
-  const customs = getWidgetCustomPorts(existing);
+  const byId = new Map(widgets.map((w) => [w.id, w]));
+  const customs = getWidgetCustomPorts(existing, undefined, (id, side) => getWidgetDefaultPortT(byId.get(id), side));
   const sameSideGuard = Math.max(20, snapR * 1.5);
 
   let best: (WidgetConnectionEndpoint & { point: Point }) | null = null;
@@ -227,6 +246,8 @@ export function findNearestWidgetPerimeterTarget(
       const horiz = side === "top" || side === "bottom";
       const len = horiz ? rect.width : rect.height;
       if (len <= 2) continue;
+      const defaultT = getWidgetDefaultPortT(w, side);
+      const effectiveCenterTol = Math.min(centerTol, len * 0.25);
       const start = horiz ? rect.x : rect.y;
       const minT = Math.min(0.49, Math.max(Math.min(0.1, 4 / len), cornerCut / len));
       const clampedT = Math.max(minT, Math.min(1 - minT, ((horiz ? world.x : world.y) - start) / len));
@@ -246,7 +267,11 @@ export function findNearestWidgetPerimeterTarget(
         (alignTol > 0 && widgetCustoms
           ? widgetCustoms
               .filter((ep) => ep.side === side)
-              .map((ep) => ({ t: getEndpointT(ep), d: Math.hypot(rawPt.x - getWidgetPortPoint(rect, side, getEndpointT(ep), rad).x, rawPt.y - getWidgetPortPoint(rect, side, getEndpointT(ep), rad).y) }))
+              .map((ep) => {
+                const epT = getEndpointT(ep, defaultT);
+                const epPt = getWidgetPortPoint(rect, side, epT, rad);
+                return { t: epT, d: Math.hypot(rawPt.x - epPt.x, rawPt.y - epPt.y) };
+              })
               .filter((c) => c.d <= alignTol)
               .sort((a, b) => a.d - b.d)[0]?.t ?? null
           : null) ??
@@ -256,10 +281,10 @@ export function findNearestWidgetPerimeterTarget(
               .filter((c): c is { t: number; d: number } => c.t !== null)
               .sort((a, b) => a.d - b.d)[0]?.t ?? null
           : null) ??
-        (centerTol > 0 && Math.abs(rawC - (start + len / 2)) <= centerTol ? DEFAULT_PORT_T : clampedT);
+        (effectiveCenterTol > 0 && Math.abs(rawC - (start + len * defaultT)) <= effectiveCenterTol ? defaultT : clampedT);
 
-      const normT = normalizePortT(snappedT);
-      const finalPt = getWidgetPortPoint(rect, side, normT ?? DEFAULT_PORT_T, rad);
+      const normT = normalizePortT(snappedT, defaultT);
+      const finalPt = getWidgetPortPoint(rect, side, normT ?? defaultT, rad);
       if (isWidgetEndpoint(anchor) && anchor.widgetId === w.id && anchor.side === side && anchorPt && Math.hypot(finalPt.x - anchorPt.x, finalPt.y - anchorPt.y) < sameSideGuard) {
         continue;
       }
