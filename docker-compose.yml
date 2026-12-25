@@ -4,12 +4,12 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
-      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:-praxis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-praxis}
       POSTGRES_DB: ${POSTGRES_DB:-praxis}
     volumes:
       - timescaledb_data:/home/postgres/pgdata/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-praxis} -d $${POSTGRES_DB:-praxis}"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -26,10 +26,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-praxis}:${SERVICE_PASSWORD_POSTGRES:-praxis}@db:5432/${POSTGRES_DB:-praxis}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000},${SERVICE_URL_WEB_3000:-http://localhost:3000}
-      # Signals Coolify to expose port 8000 for this service's domain.
-      PUBLIC_API_URL: ${SERVICE_URL_API_8000:-http://localhost:8000}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-praxis}:${POSTGRES_PASSWORD:-praxis}@db:5432/${POSTGRES_DB:-praxis}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
       interval: 15s
@@ -52,27 +50,12 @@ services:
     environment:
       NODE_ENV: production
       PRAXIS_API_URL: ${PRAXIS_API_URL:-http://api:8000}
-      # Signals Coolify to expose port 3000 for this service's domain.
-      PUBLIC_WEB_URL: ${SERVICE_URL_WEB_3000:-http://localhost:3000}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-
-  simulator:
-    profiles: ["simulator"]
-    build:
-      context: ./device
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
-    environment:
-      DEVICE_ID: ${DEVICE_ID:-simulator}
-      PRAXIS_INGEST_URL: ${PRAXIS_INGEST_URL:-ws://api:8000/api/v1/ws/ingest}
 
 volumes:
   timescaledb_data:

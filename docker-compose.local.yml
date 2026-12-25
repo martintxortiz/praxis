@@ -1,5 +1,6 @@
-# Local development port bindings (kept separate from docker-compose.yml so
-# Coolify's reverse proxy can manage routing without host port conflicts).
+# Local development overlay (host port bindings + optional simulator).
+# Kept separate from docker-compose.yml so Coolify doesn't hit host port
+# conflicts or Docker Compose profile parsing issues.
 # Usage: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
 services:
   db:
@@ -13,3 +14,16 @@ services:
   web:
     ports:
       - "${LOCAL_WEB_PORT:-3000}:3000"
+
+  simulator:
+    profiles: ["simulator"]
+    build:
+      context: ./device
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      DEVICE_ID: ${DEVICE_ID:-simulator}
+      PRAXIS_INGEST_URL: ${PRAXIS_INGEST_URL:-ws://api:8000/api/v1/ws/ingest}
