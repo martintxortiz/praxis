@@ -1,0 +1,15 @@
+# Local development port bindings (kept separate from docker-compose.yml so
+# Coolify's reverse proxy can manage routing without host port conflicts).
+# Usage: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+services:
+  db:
+    ports:
+      - "${LOCAL_DB_PORT:-5432}:5432"
+
+  api:
+    ports:
+      - "${LOCAL_API_PORT:-8000}:8000"
+
+  web:
+    ports:
+      - "${LOCAL_WEB_PORT:-3000}:3000"

@@ -2,13 +2,17 @@
 
 import logging
 import math
+import os
 import time
 
 from device import Device
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
-device = Device("simulator")
+device = Device(
+    os.getenv("DEVICE_ID", "simulator"),
+    url=os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest"),
+)
 device.create_channel("sim_tank_p", unit="bar", type=float)
 device.create_channel("sim_tank_t", unit="°K", type=float)
 device.create_channel("sim_flow", unit="kg/s", type=float)
