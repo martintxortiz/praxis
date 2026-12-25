@@ -1,6 +1,8 @@
 services:
   db:
-    image: timescale/timescaledb-ha:pg17
+    build:
+      context: ./db
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
@@ -26,6 +28,9 @@ services:
       db:
         condition: service_healthy
     environment:
+      # Clear any inherited DATABASE_URL from Coolify env_file so api always uses
+      # the POSTGRES_* credentials shared with the bundled db service.
+      DATABASE_URL: ""
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
