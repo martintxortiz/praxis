@@ -19,6 +19,12 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  rewrites() {
+    if (process.env.NODE_ENV !== "development") return [];
+    return {
+      beforeFiles: [{ source: "/favicon.ico", destination: "/dev-icon.ico" }],
+    };
+  },
 };
 
 export default nextConfig;
