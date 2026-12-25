@@ -9,6 +9,12 @@ import {
   type TreeKind,
 } from "./nodes";
 import { apiRequest, asRecord, parseNodes } from "./praxis-api";
+import {
+  parseSchematicConnections,
+  parseSchematicWidgets,
+  type SchematicConnection,
+  type SchematicWidget,
+} from "./schematic";
 import { planArchiveNodes } from "./tree";
 
 export type ActionResult<T = void> =
@@ -158,4 +164,48 @@ export async function archiveNodes(input: {
     ...plan.archive.map((id) => ({ id, body: { archived: true } })),
   ]);
   return res.ok ? { ok: true, archivedIds: plan.archive } : res;
+}
+
+export async function updateSchematicComponents(input: {
+  id: string;
+  components: SchematicWidget[];
+  connections?: SchematicConnection[];
+}): Promise<ActionResult> {
+  if (typeof input.id !== "string" || !input.id) {
+    return { ok: false, error: "Node ID is required." };
+  }
+  if (!Array.isArray(input.components)) {
+    return { ok: false, error: "Invalid schematic components." };
+  }
+  const components = parseSchematicWidgets(input.components);
+  if (components.length !== input.components.length) {
+    return { ok: false, error: "Invalid schematic components." };
+  }
+
+  let connections: SchematicConnection[] | undefined;
+  if (input.connections !== undefined) {
+    if (!Array.isArray(input.connections)) {
+      return { ok: false, error: "Invalid schematic connections." };
+    }
+    connections = parseSchematicConnections(input.connections, components);
+    if (connections.length !== input.connections.length) {
+      return { ok: false, error: "Invalid schematic connections." };
+    }
+  }
+
+  const existing = await apiRequest<unknown>(`/api/v1/nodes/${encodeURIComponent(input.id)}`);
+  if (!existing.ok) return existing;
+
+  const node = asRecord(existing.data);
+  if (!node || node.type !== "SCHEMATIC" || node.archived === true) {
+    return { ok: false, error: "Schematic not found." };
+  }
+
+  const content = {
+    ...asRecord(node.content),
+    components,
+    ...(connections !== undefined ? { connections } : {}),
+  };
+  const res = await patchNode(input.id, { content });
+  return res.ok ? { ok: true } : res;
 }

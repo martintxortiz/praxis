@@ -6,7 +6,6 @@ import {
   ChevronRight,
   CollapseAll,
   Folder,
-  Search,
   SettingsAdjust,
   type CarbonIconType,
 } from "@carbon/icons-react";
@@ -16,7 +15,12 @@ import { usePathname } from "next/navigation";
 import { useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { TREE_ROW_CLASS, TreeBranch, treeRowPadding } from "@/components/ui/tree-row";
+import {
+  PanelSearchHeader,
+  TREE_ROW_CLASS,
+  TreeBranch,
+  treeRowPadding,
+} from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { itemHref, matchRouteId } from "@/lib/nodes";
 import {
@@ -144,9 +148,7 @@ export function SidebarTree({
 
   const copyEntries = (entries: readonly TreeEntry[], field: CopyField) => {
     if (entries.length > 0) {
-      void navigator.clipboard
-        ?.writeText(formatTreeEntries(entries, field, rootLabel))
-        .catch(() => {});
+      void navigator.clipboard?.writeText(formatTreeEntries(entries, field, rootLabel)).catch(() => {});
     }
   };
 
@@ -191,7 +193,6 @@ export function SidebarTree({
       e.target instanceof Element
         ? e.target.closest<HTMLElement>("[data-tree-row]")?.dataset.treeRow
         : undefined;
-
     if (!rowId) {
       if (onCreate) setMenuTarget({ kind: "background" });
       else e.preventBaseUIHandler?.();
@@ -212,10 +213,7 @@ export function SidebarTree({
     return nodes.map((node) => {
       const isDragging = dnd.draggedSet.has(node.id);
       const isContextRow = contextRowId === node.id;
-      const dropPos =
-        dnd.dropTarget?.kind === "node" && dnd.dropTarget.id === node.id
-          ? dnd.dropTarget.position
-          : null;
+      const dropPos = dnd.dropTarget?.kind === "node" && dnd.dropTarget.id === node.id ? dnd.dropTarget.position : null;
       const multiSelected = selection.selectedIds.has(node.id);
       const isPending = pendingIds.has(node.id);
       const groupNode = isGroup(node);
@@ -224,8 +222,7 @@ export function SidebarTree({
         "data-tree-row": node.id,
         "data-selected": multiSelected || undefined,
         draggable: (groupNode ? canDragGroup : canDragLeaf) && !isPending,
-        onDragStart: (e: DragEvent<HTMLElement>) =>
-          dnd.handleNodeDragStart(node.id, selection.selectedIds, e),
+        onDragStart: (e: DragEvent<HTMLElement>) => dnd.handleNodeDragStart(node.id, selection.selectedIds, e),
         onDragOver: (e: DragEvent<HTMLElement>) => dnd.handleNodeDragOver(node, e),
         onDrop: dnd.handleDrop,
         onDragEnd: dnd.clearDrag,
@@ -270,11 +267,7 @@ export function SidebarTree({
                 {hasChildren ? (
                   <ChevronRight
                     size={16}
-                    className={cn(
-                      "shrink-0",
-                      isOpen && "rotate-90",
-                      highlighted ? "text-white" : "text-neutral-500",
-                    )}
+                    className={cn("shrink-0", isOpen && "rotate-90", highlighted ? "text-white" : "text-neutral-500")}
                   />
                 ) : (
                   <span aria-hidden="true" className="w-4 shrink-0" />
@@ -302,12 +295,7 @@ export function SidebarTree({
         <>
           {dropLine}
           {(hasSiblingGroups || node.icon || isPending) && (
-            <span
-              className={cn(
-                "flex shrink-0 items-center",
-                hasSiblingGroups && (node.icon || isPending) && "gap-0.5",
-              )}
-            >
+            <span className={cn("flex shrink-0 items-center", hasSiblingGroups && (node.icon || isPending) && "gap-0.5")}>
               {hasSiblingGroups && <span aria-hidden="true" className="w-4 shrink-0" />}
               <NodeIcon icon={node.icon} pending={isPending} highlighted={multiSelected || active} />
             </span>
@@ -317,13 +305,7 @@ export function SidebarTree({
       );
 
       return linkLeaves ? (
-        <Link
-          key={node.id}
-          href={itemHref(basePath, node.id)}
-          aria-current={active ? "page" : undefined}
-          {...rowProps}
-          className={className}
-        >
+        <Link key={node.id} href={itemHref(basePath, node.id)} aria-current={active ? "page" : undefined} {...rowProps} className={className}>
           {content}
         </Link>
       ) : (
@@ -336,37 +318,19 @@ export function SidebarTree({
 
   return (
     <>
-      <div className="shrink-0 px-1 pt-1 pb-px">
-        <div className="flex h-7 items-center justify-between gap-0.5 text-[13px] text-neutral-400">
-          <label className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[2px] px-1.5 text-neutral-400 hover:bg-surface-hover hover:text-neutral-200 focus-within:cursor-text focus-within:bg-surface-hover focus-within:text-white">
-            <Search size={16} aria-hidden="true" className="shrink-0" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setQuery("");
-                  e.currentTarget.blur();
-                }
-              }}
-              placeholder="Search"
-              aria-label={`Search ${rootLabel.toLowerCase()}`}
-              className="w-full min-w-0 cursor-pointer truncate bg-transparent text-[13px] text-current placeholder:text-current placeholder:text-ellipsis focus:cursor-text focus:outline-none focus:placeholder:text-transparent"
-            />
-          </label>
-
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover/sidebar:opacity-100 focus-within:opacity-100">
-            <IconButton
-              icon={CollapseAll}
-              label={hasExpanded ? "Collapse all" : "Expand all"}
-              onClick={toggleAll}
-            />
+      <PanelSearchHeader
+        query={query}
+        onQueryChange={setQuery}
+        ariaLabel={`Search ${rootLabel.toLowerCase()}`}
+        actionsClassName="group-hover/sidebar:opacity-100"
+        actions={
+          <>
+            <IconButton icon={CollapseAll} label={hasExpanded ? "Collapse all" : "Expand all"} onClick={toggleAll} />
             <IconButton icon={SettingsAdjust} label="Filter" />
             <IconButton icon={AddAlt} label="New item" onClick={() => onCreate?.()} />
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <ContextMenu.Root onOpenChange={setMenuOpen}>
         <ContextMenu.Trigger
@@ -398,19 +362,13 @@ export function SidebarTree({
               <div className="flex flex-col gap-px">
                 {renderRows(visibleTree)}
                 {dnd.dropTarget?.kind === "root" && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none mx-1.5 mt-0.5 h-0.5 rounded-full bg-accent"
-                  />
+                  <div aria-hidden="true" className="pointer-events-none mx-1.5 mt-0.5 h-0.5 rounded-full bg-accent" />
                 )}
               </div>
             </ScrollArea>
           )}
         </ContextMenu.Trigger>
-        <TreeContextMenuPopup
-          target={menuTarget}
-          actions={{ onCopy: copyEntries, onCreate, onEdit, onArchive }}
-        />
+        <TreeContextMenuPopup target={menuTarget} actions={{ onCopy: copyEntries, onCreate, onEdit, onArchive }} />
       </ContextMenu.Root>
     </>
   );

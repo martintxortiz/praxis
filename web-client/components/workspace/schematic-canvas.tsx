@@ -1,547 +1,263 @@
 "use client";
 
-import type Konva from "konva";
-import { Fragment, useEffect, useEffectEvent, useRef, useState, type DragEvent as ReactDragEvent } from "react";
-import { Circle, Layer, Line, Rect as KonvaRect, Stage } from "react-konva";
+import { ContextMenu } from "@base-ui/react/context-menu";
+import { ErrorFilled } from "@carbon/icons-react";
+import { useEffect, useEffectEvent, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useDashboard } from "@/components/dashboard/dashboard-provider";
-import { hasDraggedChannels, readDraggedChannels } from "@/lib/channel-dnd";
+import { hasDraggedChannels } from "@/lib/channel-dnd";
 import type { WorkspaceLeafNode } from "@/lib/nodes";
 import {
-  ARROW_GUIDE_HIDE_MS,
-  GUIDE_ANCHOR_RADIUS_PX,
   SCHEMATIC_STYLE,
-  beginDragSession,
-  bringIdsToFront,
-  commitDragSession,
-  createInitialWidgets,
-  createWidgetsFromChannels,
-  measureWidgetRect,
-  normalizeRect,
-  nudgeDeltaFromKey,
-  nudgeWidgets,
-  resizeWidgetInList,
-  sameGuides,
-  screenToWorld,
-  selectInMarquee,
-  startWindowDrag,
-  stepDragSession,
+  hasDraggedAsset,
+  invalidateTextMetricsCache,
   wheelToViewport,
-  type AlignmentGuide,
-  type DragSession,
-  type Rect,
+  type SchematicConnection,
   type SchematicWidget,
-  type Viewport,
 } from "@/lib/schematic";
-import { formatTelemetryValue, telemetry } from "@/lib/telemetry";
-import { SchematicWidgetCard, type WidgetHandlers } from "./schematic-widget";
-import { WorkspaceLoading } from "./workspace-loading";
+import { SchematicContextMenuPopup, type SchematicMenuState } from "./schematic-context-menu";
+import { SchematicController } from "./schematic/controller";
+import {
+  buildContextMenuState,
+  handleCanvasDoubleClick,
+  handleCanvasDrop,
+  handleCanvasMouseDown,
+  handleCanvasTouchStart,
+  handleKeyDown,
+  handleKeyUp,
+} from "./schematic/events";
+import { updateHoverAt } from "./schematic/picking";
 
-const EMPTY_SELECTION: ReadonlySet<string> = new Set();
-
-function measureLiveWidget(widget: SchematicWidget): Rect {
-  return measureWidgetRect(
-    widget,
-    formatTelemetryValue(telemetry.getLatest(widget.channel), { precision: widget.precision }),
-  );
-}
-
-function isTargetIn(target: EventTarget | null, selector: string) {
-  return target instanceof HTMLElement && Boolean(target.isContentEditable || target.closest(selector));
-}
-
-function blurExternalFocus(container: HTMLElement | null) {
-  const active = document.activeElement;
-  if (active instanceof HTMLElement && active !== document.body && !container?.contains(active)) {
-    active.blur();
-  }
-}
-
-export function SchematicCanvas({ workspace }: { workspace: WorkspaceLeafNode }) {
-  const { editingWorkspaceId } = useDashboard();
+export function SchematicCanvas({
+  workspace,
+  initialWidgets,
+  initialConnections = [],
+}: {
+  workspace: WorkspaceLeafNode;
+  initialWidgets: SchematicWidget[];
+  initialConnections?: SchematicConnection[];
+}) {
+  const { editingWorkspaceId, toggleWorkspaceEdit, setSchematicInspector, clearSchematicInspector } =
+    useDashboard();
   const isEditing = editingWorkspaceId === workspace.id;
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<Konva.Stage>(null);
-  const layerRef = useRef<Konva.Layer>(null);
-  const refs = useRef({
-    groups: new Map<string, Konva.Group>(),
-    cleanupDrag: null as (() => void) | null,
-    dragSession: null as DragSession | null,
-    origin: null as { left: number; top: number } | null,
-    arrowTimer: null as ReturnType<typeof setTimeout> | null,
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const menuActionsRef = useRef<ContextMenu.Root.Actions | null>(null);
+  const ctrlRef = useRef<SchematicController | null>(null);
+
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [menuState, setMenuState] = useState<SchematicMenuState | null>(null);
+
+  const initController = useEffectEvent(() => {
+    const ctrl = new SchematicController(initialWidgets, initialConnections, isEditing, {
+      workspaceId: workspace.id,
+      onEnterEditMode: () => toggleWorkspaceEdit(workspace.id),
+      onSetInspector: setSchematicInspector,
+      onSaveError: setSaveError,
+    });
+    ctrl.container = containerRef.current;
+    ctrl.canvas = canvasRef.current;
+    return ctrl;
   });
 
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const [viewport, setViewport] = useState<Viewport | null>(null);
-  const [widgets, setWidgets] = useState<SchematicWidget[]>(createInitialWidgets);
-  const [guides, setGuides] = useState<AlignmentGuide[]>([]);
-  const [marquee, setMarquee] = useState<Rect | null>(null);
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(EMPTY_SELECTION);
-  const [prevEditing, setPrevEditing] = useState(isEditing);
-  const [spacePressed, setSpacePressed] = useState(false);
-
-  if (prevEditing !== isEditing) {
-    setPrevEditing(isEditing);
-    if (!isEditing) {
-      setSelectedIds(EMPTY_SELECTION);
-      setGuides([]);
-      setMarquee(null);
-    }
-  }
-
-  const liveRef = useRef({ widgets, selectedIds, guides, viewport });
+  // Keep host callbacks fresh without tearing down controller state.
   useEffect(() => {
-    liveRef.current = { widgets, selectedIds, guides, viewport };
-  }, [widgets, selectedIds, guides, viewport]);
+    if (!ctrlRef.current) return;
+    ctrlRef.current.host = {
+      workspaceId: workspace.id,
+      onEnterEditMode: () => toggleWorkspaceEdit(workspace.id),
+      onSetInspector: setSchematicInspector,
+      onSaveError: setSaveError,
+    };
+  }, [setSchematicInspector, toggleWorkspaceEdit, workspace.id]);
 
-  const setSelection = (next: ReadonlySet<string>) => {
-    liveRef.current.selectedIds = next;
-    setSelectedIds(next);
-  };
-  const clearArrowTimer = () => {
-    if (refs.current.arrowTimer !== null) {
-      clearTimeout(refs.current.arrowTimer);
-      refs.current.arrowTimer = null;
-    }
-  };
-  const updateGuides = (next: AlignmentGuide[]) => {
-    if (sameGuides(liveRef.current.guides, next)) return;
-    liveRef.current.guides = next;
-    setGuides(next);
-  };
-  const clearGuides = () => {
-    clearArrowTimer();
-    if (liveRef.current.guides.length > 0) updateGuides([]);
-  };
-  const commitViewport = (next: Viewport) => {
-    liveRef.current.viewport = next;
-    setViewport(next);
-  };
-  const bringToFront = (ids: ReadonlySet<string>) => {
-    const next = bringIdsToFront(liveRef.current.widgets, ids);
-    if (next !== liveRef.current.widgets) {
-      liveRef.current.widgets = next;
-      setWidgets(next);
-    }
-  };
-  const stageViewport = (): Viewport | null => {
-    const s = stageRef.current;
-    return s ? { x: s.x(), y: s.y(), scale: s.scaleX() } : liveRef.current.viewport;
-  };
-  const clientToWorld = (clientX: number, clientY: number) => {
-    const el = containerRef.current;
-    const vp = stageViewport();
-    return el && vp ? screenToWorld(vp, el.getBoundingClientRect(), clientX, clientY) : null;
-  };
-
-  const canEditItems = isEditing && !spacePressed;
-
-  // Track container dimensions and compensate origin when sidebar shifts.
+  // Single lifecycle effect: controller, ResizeObserver, wheel zoom, font metrics, keyboard, telemetry.
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+
+    const ctrl = initController();
+    ctrlRef.current = ctrl;
+    ctrl.syncTelemetry();
+
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       const { width, height } = entry.contentRect;
       if (width <= 0 || height <= 0) return;
 
       const rect = el.getBoundingClientRect();
-      const prevOrigin = refs.current.origin;
-      refs.current.origin = { left: rect.left, top: rect.top };
+      const prevOrigin = ctrl.origin;
+      ctrl.origin = { left: rect.left, top: rect.top };
 
-      const stage = stageRef.current;
-      const cur = stage ? { x: stage.x(), y: stage.y(), scale: stage.scaleX() } : liveRef.current.viewport;
-      if (!cur) {
-        const init = { x: Math.round(width / 2), y: Math.round(height / 2), scale: 1 };
-        liveRef.current.viewport = init;
-        setViewport(init);
+      if (!ctrl.viewport) {
+        ctrl.viewport = { x: Math.round(width / 2), y: Math.round(height / 2), scale: 1 };
       } else if (prevOrigin && (rect.left !== prevOrigin.left || rect.top !== prevOrigin.top)) {
-        const next: Viewport = {
-          x: cur.x - (rect.left - prevOrigin.left),
-          y: cur.y - (rect.top - prevOrigin.top),
-          scale: cur.scale,
+        ctrl.viewport = {
+          x: ctrl.viewport.x - (rect.left - prevOrigin.left),
+          y: ctrl.viewport.y - (rect.top - prevOrigin.top),
+          scale: ctrl.viewport.scale,
         };
-        if (stage) {
-          stage.width(width);
-          stage.height(height);
-          stage.position({ x: next.x, y: next.y });
-          stage.draw();
-        }
-        liveRef.current.viewport = next;
-        setViewport(next);
       }
-      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      ctrl.size = { width, height };
+      ctrl.drawNow();
     });
     observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
-  // Redraw canvas text once IBM Plex Mono finishes loading.
-  useEffect(() => {
-    let cancelled = false;
-    const fontSet = document.fonts;
-    if (!fontSet) return;
-    Promise.all([
-      fontSet.load(`400 ${SCHEMATIC_STYLE.titleFontSize}px "IBM Plex Mono"`),
-      fontSet.load(`400 ${SCHEMATIC_STYLE.textFontSize}px "IBM Plex Mono"`),
-      fontSet.ready,
-    ])
-      .then(() => {
-        if (!cancelled) layerRef.current?.batchDraw();
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (!ctrl.viewport) return;
+      const rect = el.getBoundingClientRect();
+      const next = wheelToViewport(ctrl.viewport, e, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+      if (next) ctrl.applyViewportZoom(next);
     };
-  }, []);
-
-  const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
-    if (e.code === "Escape") {
-      setSelection(EMPTY_SELECTION);
-      clearGuides();
-      return;
-    }
-
-    const arrowBlocked = isTargetIn(
-      e.target,
-      'input, textarea, select, [contenteditable="true"], [data-tree-row], [role="dialog"]',
-    );
-    if (isEditing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !arrowBlocked) {
-      e.preventDefault();
-      setSelection(new Set(liveRef.current.widgets.map((w) => w.id)));
-      return;
-    }
-    if (isEditing && !arrowBlocked) {
-      const delta = nudgeDeltaFromKey(e.key, e.shiftKey);
-      if (delta && liveRef.current.selectedIds.size > 0) {
-        e.preventDefault();
-        const result = nudgeWidgets(liveRef.current.widgets, liveRef.current.selectedIds, delta, measureLiveWidget);
-        liveRef.current.widgets = result.widgets;
-        setWidgets(result.widgets);
-        clearArrowTimer();
-        updateGuides(result.guides);
-        if (result.guides.length > 0) {
-          refs.current.arrowTimer = setTimeout(() => {
-            refs.current.arrowTimer = null;
-            updateGuides([]);
-          }, ARROW_GUIDE_HIDE_MS);
-        }
-        return;
+    const onKeyDown = (e: KeyboardEvent) => handleKeyDown(ctrl, e);
+    const onKeyUp = (e: KeyboardEvent) => handleKeyUp(ctrl, e);
+    const onBlur = () => {
+      if (!ctrl.isDragging() && canvas.style.cursor === "crosshair") canvas.style.cursor = "";
+      if (ctrl.spacePressed) {
+        ctrl.spacePressed = false;
+        ctrl.scheduleDraw();
       }
-    }
-    if (
-      e.code === "Space" &&
-      !e.repeat &&
-      !isTargetIn(e.target, 'input, textarea, select, button, a, [contenteditable="true"], [role="button"]')
-    ) {
-      e.preventDefault();
-      setSpacePressed(true);
-    }
-  });
+    };
 
-  useEffect(() => {
-    const onKeyUp = (e: KeyboardEvent) => e.code === "Space" && setSpacePressed(false);
-    const onBlur = () => setSpacePressed(false);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+
+    let cancelled = false;
+    document.fonts
+      ?.load(`400 ${SCHEMATIC_STYLE.textFontSize}px "IBM Plex Mono"`)
+      .then(() => document.fonts.ready)
+      .then(() => {
+        if (cancelled) return;
+        invalidateTextMetricsCache();
+        ctrl.invalidateRoutes();
+        ctrl.scheduleDraw();
+      })
+      .catch(() => {});
+
     return () => {
+      cancelled = true;
+      observer.disconnect();
+      canvas.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      ctrl.dispose();
+      ctrlRef.current = null;
+      clearSchematicInspector(workspace.id);
     };
-  }, []);
+  }, [clearSchematicInspector, workspace.id]);
 
+  // Sync edit mode into controller and close context menu on toggle.
   useEffect(() => {
-    const container = stageRef.current?.container();
-    if (container) container.style.cursor = "";
-  }, [canEditItems]);
+    menuActionsRef.current?.close();
+    ctrlRef.current?.syncEditMode(isEditing);
+  }, [isEditing]);
 
-  useEffect(() => {
-    const bag = refs.current;
-    return () => {
-      bag.cleanupDrag?.();
-      if (bag.arrowTimer !== null) clearTimeout(bag.arrowTimer);
-    };
-  }, []);
-
-  const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
-    e.evt.preventDefault();
-    const stage = stageRef.current;
-    const cur = stageViewport();
-    if (!stage || !cur) return;
-    const next = wheelToViewport(cur, e.evt, stage.getPointerPosition());
-    if (!next) return;
-    stage.scale({ x: next.scale, y: next.scale });
-    stage.position({ x: next.x, y: next.y });
-    clearGuides();
-    commitViewport(next);
+  const openMenuAt = (clientX: number, clientY: number) => {
+    const next = ctrlRef.current ? buildContextMenuState(ctrlRef.current, clientX, clientY) : null;
+    if (!next) return false;
+    setMenuState(next);
+    return true;
   };
 
-  const handleStageMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    blurExternalFocus(containerRef.current);
-    const stage = stageRef.current;
-    if (!stage) return;
-
-    if (e.evt.button === 1) {
-      e.evt.preventDefault();
-      refs.current.cleanupDrag?.();
-      const [startX, startY, ox, oy] = [e.evt.clientX, e.evt.clientY, stage.x(), stage.y()];
-      refs.current.cleanupDrag = startWindowDrag(
-        stage.container(),
-        "",
-        (ev) => stage.position({ x: ox + (ev.clientX - startX), y: oy + (ev.clientY - startY) }),
-        () => {
-          refs.current.cleanupDrag = null;
-          commitViewport({ x: stage.x(), y: stage.y(), scale: stage.scaleX() });
-        },
-      );
+  const handleContextMenu = (e: ReactMouseEvent<HTMLDivElement> & { preventBaseUIHandler?: () => void }) => {
+    if (ctrlRef.current?.isDragging()) {
+      e.preventDefault();
+      e.preventBaseUIHandler?.();
       return;
     }
-
-    if (e.evt.button !== 0 || e.target !== stage) return;
-
-    if (canEditItems && e.evt.shiftKey) {
-      e.evt.preventDefault();
-      stage.stopDrag();
-      refs.current.cleanupDrag?.();
-      const startWorld = clientToWorld(e.evt.clientX, e.evt.clientY);
-      if (!startWorld) return;
-      const base = new Set(liveRef.current.selectedIds);
-
-      refs.current.cleanupDrag = startWindowDrag(
-        stage.container(),
-        "crosshair",
-        (ev) => {
-          const cur = clientToWorld(ev.clientX, ev.clientY);
-          if (!cur) return;
-          const box = normalizeRect(startWorld, cur);
-          setMarquee(box);
-          setSelection(selectInMarquee(liveRef.current.widgets, base, box, measureLiveWidget));
-        },
-        () => {
-          refs.current.cleanupDrag = null;
-          setMarquee(null);
-          bringToFront(liveRef.current.selectedIds);
-        },
-      );
-      return;
-    }
-
-    if (!e.evt.shiftKey && !e.evt.ctrlKey && !e.evt.metaKey) {
-      setSelection(EMPTY_SELECTION);
-      clearGuides();
+    if (e.target !== canvasRef.current || !openMenuAt(e.clientX, e.clientY)) {
+      e.preventBaseUIHandler?.();
     }
   };
-
-  const widgetHandlers: WidgetHandlers = {
-    registerGroup: (id, node) => {
-      if (node) refs.current.groups.set(id, node);
-      else refs.current.groups.delete(id);
-    },
-    select: (id, additive) => {
-      blurExternalFocus(containerRef.current);
-      const cur = liveRef.current.selectedIds;
-      if (additive) {
-        const next = new Set(cur);
-        const deselected = next.has(id);
-        if (deselected) {
-          next.delete(id);
-          refs.current.groups.get(id)?.stopDrag();
-        } else {
-          next.add(id);
-          bringToFront(new Set([id]));
-        }
-        setSelection(next);
-        return !deselected;
-      }
-      if (cur.has(id)) {
-        bringToFront(cur);
-      } else {
-        const next = new Set([id]);
-        setSelection(next);
-        bringToFront(next);
-      }
-      return true;
-    },
-    clickSelect: (id, additive) => {
-      if (!additive && liveRef.current.selectedIds.size > 1 && liveRef.current.selectedIds.has(id)) {
-        const next = new Set([id]);
-        setSelection(next);
-        bringToFront(next);
-      }
-    },
-    dragStart: (id) => {
-      clearArrowTimer();
-      const activeIds = liveRef.current.selectedIds.has(id)
-        ? liveRef.current.selectedIds
-        : new Set([id]);
-      if (!liveRef.current.selectedIds.has(id)) setSelection(activeIds);
-      refs.current.dragSession = beginDragSession(liveRef.current.widgets, activeIds, id, measureLiveWidget);
-    },
-    dragMove: (id, position, altKey) => {
-      const session = refs.current.dragSession;
-      if (!session || session.leadId !== id) return position;
-      const step = stepDragSession(session, position, stageRef.current?.scaleX() ?? 1, altKey);
-      if (!step) return position;
-      updateGuides(step.guides);
-      for (const [wid, startPos] of session.startPositions) {
-        if (wid !== id) {
-          refs.current.groups.get(wid)?.position({ x: startPos.x + step.dx, y: startPos.y + step.dy });
-        }
-      }
-      return step.leadPos;
-    },
-    dragEnd: (id, position) => {
-      const session = refs.current.dragSession;
-      refs.current.dragSession = null;
-      clearGuides();
-      const result = commitDragSession(liveRef.current.widgets, session, id, position);
-      for (const [wid, pos] of result.moved) refs.current.groups.get(wid)?.position(pos);
-      liveRef.current.widgets = result.widgets;
-      setWidgets(result.widgets);
-    },
-    resize: (id, rect, meta) => {
-      const result = resizeWidgetInList(
-        liveRef.current.widgets,
-        id,
-        rect,
-        meta.handle,
-        stageRef.current?.scaleX() ?? 1,
-        meta.altKey,
-        measureLiveWidget,
-      );
-      updateGuides(result.guides);
-      liveRef.current.widgets = result.widgets;
-      setWidgets(result.widgets);
-    },
-    resizeEnd: clearGuides,
-  };
-
-  const handleCanvasDrop = (e: ReactDragEvent<HTMLDivElement>) => {
-    if (!isEditing || !hasDraggedChannels(e.dataTransfer)) return;
-    const channels = readDraggedChannels(e.dataTransfer);
-    const world = clientToWorld(e.clientX, e.clientY);
-    if (channels.length === 0 || !world) return;
-
-    e.preventDefault();
-    blurExternalFocus(containerRef.current);
-    const created = createWidgetsFromChannels(channels, world);
-    setWidgets((prev) => [...prev, ...created]);
-    setSelection(new Set(created.map((w) => w.id)));
-  };
-
-  const view: Viewport = viewport ?? {
-    x: Math.round(size.width / 2),
-    y: Math.round(size.height / 2),
-    scale: 1,
-  };
-  const singleSelected = isEditing && selectedIds.size === 1;
 
   return (
-    <div
-      ref={containerRef}
-      data-workspace-id={workspace.id}
-      data-editing={isEditing || undefined}
-      onDragOver={(e) => {
-        if (isEditing && hasDraggedChannels(e.dataTransfer)) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
+    <ContextMenu.Root
+      actionsRef={menuActionsRef}
+      onOpenChange={(open, details) => {
+        if (open && typeof TouchEvent !== "undefined" && details.event instanceof TouchEvent) {
+          const touch = details.event.touches[0] ?? details.event.changedTouches[0];
+          if (!touch || details.event.target !== canvasRef.current || !openMenuAt(touch.clientX, touch.clientY)) {
+            details.cancel();
+          }
         }
       }}
-      onDrop={handleCanvasDrop}
-      className="relative flex min-h-0 flex-1 cursor-default overflow-hidden bg-surface select-none"
     >
-      {size.width > 0 && size.height > 0 ? (
-        <Stage
-          ref={stageRef}
-          width={size.width}
-          height={size.height}
-          x={view.x}
-          y={view.y}
-          scaleX={view.scale}
-          scaleY={view.scale}
-          draggable
-          onWheel={handleWheel}
-          onMouseDown={handleStageMouseDown}
-          onDragStart={(e) => {
-            const stage = stageRef.current;
-            if (!stage || e.target !== stage) return;
-            if (canEditItems && e.evt?.shiftKey) {
-              stage.stopDrag();
-            }
+      <ContextMenu.Trigger
+        ref={containerRef}
+        data-workspace-id={workspace.id}
+        data-editing={isEditing || undefined}
+        onContextMenu={handleContextMenu}
+        onDragOver={(e) => {
+          if (hasDraggedAsset(e.dataTransfer) || (isEditing && hasDraggedChannels(e.dataTransfer))) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }
+        }}
+        onDrop={(e) => ctrlRef.current && handleCanvasDrop(ctrlRef.current, e)}
+        className="relative flex min-h-0 flex-1 cursor-default overflow-hidden bg-surface select-none"
+      >
+        <canvas
+          ref={canvasRef}
+          onMouseDown={(e) => ctrlRef.current && handleCanvasMouseDown(ctrlRef.current, e)}
+          onMouseMove={(e) => {
+            const ctrl = ctrlRef.current;
+            if (!ctrl) return;
+            ctrl.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+            updateHoverAt(ctrl, e.clientX, e.clientY, e.shiftKey, e.altKey);
           }}
-          onDragEnd={(e) => {
-            const stage = stageRef.current;
-            if (!stage || e.target !== stage) return;
-            commitViewport({ x: stage.x(), y: stage.y(), scale: stage.scaleX() });
+          onMouseLeave={() => {
+            const ctrl = ctrlRef.current;
+            if (!ctrl) return;
+            ctrl.lastPointer = null;
+            if (!ctrl.isDragging() && ctrl.clearHover()) ctrl.scheduleDraw();
           }}
-        >
-          <Layer ref={layerRef}>
-            {widgets.map((widget) => (
-              <SchematicWidgetCard
-                key={widget.id}
-                widget={widget}
-                stageScale={view.scale}
-                editable={canEditItems}
-                selected={isEditing && selectedIds.has(widget.id)}
-                resizable={singleSelected}
-                handlers={widgetHandlers}
-              />
-            ))}
-          </Layer>
-          <Layer listening={false}>
-            {isEditing &&
-              guides.map((guide, index) => (
-                <Fragment key={`${guide.orientation}-${guide.kind}-${index}`}>
-                  <Line
-                    points={
-                      guide.orientation === "vertical"
-                        ? [guide.position, guide.start, guide.position, guide.end]
-                        : [guide.start, guide.position, guide.end, guide.position]
-                    }
-                    stroke={SCHEMATIC_STYLE.accent}
-                    strokeWidth={1}
-                    strokeScaleEnabled={false}
-                    opacity={0.9}
-                    listening={false}
-                  />
-                  {guide.anchors.map((anchor, anchorIndex) => (
-                    <Circle
-                      key={anchorIndex}
-                      x={guide.orientation === "vertical" ? guide.position : anchor}
-                      y={guide.orientation === "vertical" ? anchor : guide.position}
-                      radius={GUIDE_ANCHOR_RADIUS_PX / view.scale}
-                      fill={SCHEMATIC_STYLE.accent}
-                      listening={false}
-                    />
-                  ))}
-                </Fragment>
-              ))}
-            {isEditing && marquee && (
-              <KonvaRect
-                x={marquee.x}
-                y={marquee.y}
-                width={marquee.width}
-                height={marquee.height}
-                fill="rgba(50, 93, 205, 0.12)"
-                stroke={SCHEMATIC_STYLE.accent}
-                strokeWidth={1}
-                strokeScaleEnabled={false}
-                listening={false}
-              />
-            )}
-          </Layer>
-        </Stage>
-      ) : (
-        <WorkspaceLoading />
-      )}
-      {isEditing && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-accent/70"
+          onDoubleClick={(e) => ctrlRef.current && handleCanvasDoubleClick(ctrlRef.current, e)}
+          onTouchStart={(e) => ctrlRef.current && handleCanvasTouchStart(ctrlRef.current, e)}
+          className="block h-full w-full"
         />
-      )}
-    </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            className="absolute right-3 bottom-3 z-20 flex items-center gap-2 rounded-[2px] border border-danger/50 bg-surface-dialog px-2.5 py-1.5 text-xs text-neutral-100"
+          >
+            <ErrorFilled size={14} aria-hidden="true" className="shrink-0 text-danger" />
+            <span>{saveError}</span>
+            <button
+              type="button"
+              onClick={() => ctrlRef.current?.retrySave()}
+              className="cursor-pointer text-neutral-300 underline hover:text-white"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+      </ContextMenu.Trigger>
+
+      <SchematicContextMenuPopup
+        state={menuState}
+        actions={{
+          onEnterEditMode: () => ctrlRef.current?.enterEditModeImmediate(),
+          onCut: () => ctrlRef.current?.cutSelected(),
+          onCopy: () => ctrlRef.current?.copySelected(),
+          onPaste: () => menuState?.kind === "edit" && ctrlRef.current?.pasteClipboard(menuState.world),
+          onDuplicate: () => ctrlRef.current?.duplicateSelected(),
+          onDelete: () => ctrlRef.current?.deleteSelected(),
+          onReverseConnections: () => ctrlRef.current?.transformSelectedConnections("reverse"),
+          onResetConnections: () => ctrlRef.current?.transformSelectedConnections("reset"),
+          onBringToFront: () => ctrlRef.current?.reorderSelected("front"),
+          onBringForward: () => ctrlRef.current?.reorderSelected("forward"),
+          onSendBackward: () => ctrlRef.current?.reorderSelected("backward"),
+          onSendToBack: () => ctrlRef.current?.reorderSelected("back"),
+          onUndo: () => ctrlRef.current?.applyHistoryStep("undo"),
+          onRedo: () => ctrlRef.current?.applyHistoryStep("redo"),
+        }}
+      />
+    </ContextMenu.Root>
   );
 }

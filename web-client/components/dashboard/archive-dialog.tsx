@@ -1,13 +1,10 @@
 "use client";
 
-import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
-import { Checkmark } from "@carbon/icons-react";
 import { useState, useTransition, type FormEvent } from "react";
 import { DialogError, DialogFooter, ModalDialog } from "@/components/ui/dialog";
-import { cn } from "@/lib/cn";
+import { CheckboxControl } from "@/components/ui/form-controls";
 import { isGroup, type TreeNode } from "@/lib/tree";
-import { FOCUS_RING } from "@/lib/ui";
 
 type ArchiveFormProps = {
   nodes: readonly TreeNode[];
@@ -46,18 +43,11 @@ function ArchiveForm({ nodes, onConfirm, onClose }: ArchiveFormProps & { onClose
 
         {hasFolder && (
           <label className="flex w-fit cursor-pointer items-center gap-2 select-none">
-            <Checkbox.Root
+            <CheckboxControl
               checked={recursive}
+              surfaceClassName="bg-field hover:bg-field-hover"
               onCheckedChange={setRecursive}
-              className={cn(
-                "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[2px] border border-line bg-field text-white hover:bg-field-hover data-[checked]:border-accent data-[checked]:bg-accent data-[checked]:hover:bg-accent",
-                FOCUS_RING,
-              )}
-            >
-              <Checkbox.Indicator className="flex items-center justify-center">
-                <Checkmark size={12} />
-              </Checkbox.Indicator>
-            </Checkbox.Root>
+            />
             <span className="text-neutral-100">Recursive</span>
           </label>
         )}
@@ -65,12 +55,7 @@ function ArchiveForm({ nodes, onConfirm, onClose }: ArchiveFormProps & { onClose
         <DialogError message={error} />
       </div>
 
-      <DialogFooter
-        submitLabel="Archive"
-        disabled={nodes.length === 0}
-        pending={pending}
-        autoFocusSubmit
-      />
+      <DialogFooter submitLabel="Archive" disabled={nodes.length === 0} pending={pending} autoFocusSubmit />
     </form>
   );
 }
@@ -89,7 +74,9 @@ export function ArchiveDialog({
 }) {
   const single = formProps.nodes.length === 1 ? formProps.nodes[0] : null;
   const title = single
-    ? isGroup(single) ? "Archive folder" : `Archive ${itemLabel}`
+    ? isGroup(single)
+      ? "Archive folder"
+      : `Archive ${itemLabel}`
     : `Archive ${formProps.nodes.length} items`;
 
   return (

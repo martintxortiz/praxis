@@ -1,7 +1,7 @@
 import { ActivityBar } from "@/components/dashboard/activity-bar";
 import { DashboardProvider } from "@/components/dashboard/dashboard-provider";
 import { DashboardHeader } from "@/components/dashboard/header";
-import { RightRail } from "@/components/dashboard/right-rail";
+import { RightPanel, RightRail } from "@/components/dashboard/right-rail";
 import { DashboardSidebar } from "@/components/dashboard/sidebar";
 import { NodeTreePanel, StaticTreePanel } from "@/components/dashboard/sidebar-loaders";
 import { getNodes } from "@/lib/praxis-api";
@@ -28,9 +28,12 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
               devices: <StaticTreePanel tab="devices" />,
             }}
           />
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-            {children}
-          </main>
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+              {children}
+            </main>
+            <RightPanel />
+          </div>
           <RightRail />
         </div>
       </div>

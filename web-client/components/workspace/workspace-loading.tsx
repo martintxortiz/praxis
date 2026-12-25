@@ -4,7 +4,7 @@ import { CircularDots } from "loading-dev";
 
 /**
  * Centered loading indicator shared across workspace route streaming,
- * dynamic engine chunks (Konva / Dockview), and initial content hydration.
+ * dynamic workspace chunks (Schematic / Dockview), and initial content hydration.
  */
 export function WorkspaceLoading() {
   return (

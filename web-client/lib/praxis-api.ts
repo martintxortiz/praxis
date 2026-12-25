@@ -109,3 +109,11 @@ const fetchTreeNodes = cache(async (tree: TreeKind): Promise<FlatNodeRow[] | nul
 export function getNodes<K extends TreeKind>(tree: K): Promise<NodesForTree<K> | null> {
   return fetchTreeNodes(tree) as Promise<NodesForTree<K> | null>;
 }
+
+export async function getNodeContent(id: string): Promise<Record<string, unknown> | null> {
+  await connection();
+  const res = await apiRequest<unknown>(`/api/v1/nodes/${encodeURIComponent(id)}`);
+  if (!res.ok) return null;
+  const node = asRecord(res.data);
+  return node ? (asRecord(node.content) ?? {}) : null;
+}

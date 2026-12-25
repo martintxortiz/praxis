@@ -15,10 +15,11 @@ import {
   toEditableNode,
 } from "./nodes.ts";
 import {
-  SIDEBAR_DEFAULT_WIDTH,
-  clampSidebarWidth,
-  resolveSidebarWidth,
-  sidebarWidthFromKey,
+  ASSETS_PANEL_WIDTH_SPEC,
+  SIDEBAR_WIDTH_SPEC,
+  clampPanelWidth,
+  panelWidthFromKey,
+  resolvePanelWidth,
 } from "./preferences.ts";
 
 test("itemHref encodes dynamic segment IDs", () => {
@@ -107,13 +108,20 @@ test("findLeafNode, toEditableNode, deriveNodeFormState, adjustRefCounts, and fi
   assert.deepEqual([...counts.entries()], [["a", 1]]);
 });
 
-test("sidebar width clamping and keyboard resizing", () => {
-  assert.equal(clampSidebarWidth(100), 180);
-  assert.equal(clampSidebarWidth(900), 600);
-  assert.equal(clampSidebarWidth(500, 600), 368);
-  assert.equal(resolveSidebarWidth(NaN), SIDEBAR_DEFAULT_WIDTH);
-  assert.equal(sidebarWidthFromKey("ArrowLeft", 300, 1280), 284);
-  assert.equal(sidebarWidthFromKey("ArrowRight", 300, 1280), 316);
-  assert.equal(sidebarWidthFromKey("Home", 420, 1280), SIDEBAR_DEFAULT_WIDTH);
-  assert.equal(sidebarWidthFromKey("Enter", 300, 1280), null);
+test("sidebar and assets panel width clamping and keyboard resizing", () => {
+  assert.equal(clampPanelWidth(100, SIDEBAR_WIDTH_SPEC), 180);
+  assert.equal(clampPanelWidth(900, SIDEBAR_WIDTH_SPEC), 600);
+  assert.equal(clampPanelWidth(500, SIDEBAR_WIDTH_SPEC, 600), 368);
+  assert.equal(resolvePanelWidth(NaN, SIDEBAR_WIDTH_SPEC), SIDEBAR_WIDTH_SPEC.defaultWidth);
+  assert.equal(panelWidthFromKey("ArrowLeft", 300, 1280, SIDEBAR_WIDTH_SPEC), 284);
+  assert.equal(panelWidthFromKey("ArrowRight", 300, 1280, SIDEBAR_WIDTH_SPEC), 316);
+  assert.equal(panelWidthFromKey("Home", 420, 1280, SIDEBAR_WIDTH_SPEC), SIDEBAR_WIDTH_SPEC.defaultWidth);
+  assert.equal(panelWidthFromKey("Enter", 300, 1280, SIDEBAR_WIDTH_SPEC), null);
+
+  assert.equal(clampPanelWidth(100, ASSETS_PANEL_WIDTH_SPEC), 220);
+  assert.equal(clampPanelWidth(900, ASSETS_PANEL_WIDTH_SPEC), 720);
+  assert.equal(resolvePanelWidth(NaN, ASSETS_PANEL_WIDTH_SPEC), ASSETS_PANEL_WIDTH_SPEC.defaultWidth);
+  assert.equal(panelWidthFromKey("ArrowLeft", 400, 1280, ASSETS_PANEL_WIDTH_SPEC), 416);
+  assert.equal(panelWidthFromKey("ArrowRight", 400, 1280, ASSETS_PANEL_WIDTH_SPEC), 384);
+  assert.equal(panelWidthFromKey("Home", 520, 1280, ASSETS_PANEL_WIDTH_SPEC), ASSETS_PANEL_WIDTH_SPEC.defaultWidth);
 });

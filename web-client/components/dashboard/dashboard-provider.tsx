@@ -19,6 +19,24 @@ import {
   type WorkspaceNode,
 } from "@/lib/nodes";
 import { SIDEBAR_OPEN_KEY } from "@/lib/preferences";
+import type {
+  SchematicConnection,
+  SchematicConnectionPropertyPatch,
+  SchematicWidget,
+  SchematicWidgetPropertyPatch,
+} from "@/lib/schematic";
+
+export type SchematicSelectionPatch = {
+  widgetPatch?: SchematicWidgetPropertyPatch;
+  connectionPatch?: SchematicConnectionPropertyPatch;
+};
+
+export type SchematicInspectorSession = {
+  workspaceId: string;
+  selectedWidgets: readonly SchematicWidget[];
+  selectedConnections: readonly SchematicConnection[];
+  onPatch: (patch: SchematicSelectionPatch) => void;
+};
 
 type DashboardContextValue = {
   workspacesPromise: Promise<WorkspaceNode[] | null>;
@@ -29,6 +47,14 @@ type DashboardContextValue = {
   selectTab: (tab: SidebarTab, pathname: string, currentTab: SidebarTab) => void;
   editingWorkspaceId: string | null;
   toggleWorkspaceEdit: (workspaceId: string) => void;
+  propertiesOpen: boolean;
+  schematicInspector: SchematicInspectorSession | null;
+  showAssetsPanel: () => void;
+  setSchematicInspector: (
+    session: SchematicInspectorSession | null,
+    options?: { openProperties?: boolean },
+  ) => void;
+  clearSchematicInspector: (workspaceId: string) => void;
   pendingNodeIds: ReadonlySet<string>;
   addPendingNodes: (ids: readonly string[]) => void;
   removePendingNodes: (ids: readonly string[]) => void;
@@ -53,6 +79,8 @@ export function DashboardProvider({
   const [manualTab, setManualTab] = useState<{ path: string; tab: SidebarTab } | null>(null);
   const [lastTab, setLastTab] = useState<SidebarTab>("explorer");
   const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
+  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [schematicInspector, setInspectorState] = useState<SchematicInspectorSession | null>(null);
   const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [sidebarOpen, saveOpen] = useLocalStorage<boolean>(SIDEBAR_OPEN_KEY, true);
 
@@ -88,6 +116,25 @@ export function DashboardProvider({
     setEditingWorkspaceId((prev) => (prev === workspaceId ? null : workspaceId));
   }, []);
 
+  const showAssetsPanel = useCallback(() => setPropertiesOpen(false), []);
+
+  const setSchematicInspector = useCallback(
+    (session: SchematicInspectorSession | null, options?: { openProperties?: boolean }) => {
+      const hasItems = Boolean(
+        session && (session.selectedWidgets.length > 0 || session.selectedConnections.length > 0),
+      );
+      setInspectorState(hasItems ? session : null);
+      if (!hasItems) setPropertiesOpen(false);
+      else if (options?.openProperties) setPropertiesOpen(true);
+    },
+    [],
+  );
+
+  const clearSchematicInspector = useCallback((workspaceId: string) => {
+    setInspectorState((prev) => (prev?.workspaceId === workspaceId ? null : prev));
+    setPropertiesOpen(false);
+  }, []);
+
   const value = useMemo(
     () => ({
       workspacesPromise,
@@ -98,6 +145,11 @@ export function DashboardProvider({
       selectTab,
       editingWorkspaceId,
       toggleWorkspaceEdit,
+      propertiesOpen,
+      schematicInspector,
+      showAssetsPanel,
+      setSchematicInspector,
+      clearSchematicInspector,
       pendingNodeIds,
       addPendingNodes,
       removePendingNodes,
@@ -111,6 +163,11 @@ export function DashboardProvider({
       selectTab,
       editingWorkspaceId,
       toggleWorkspaceEdit,
+      propertiesOpen,
+      schematicInspector,
+      showAssetsPanel,
+      setSchematicInspector,
+      clearSchematicInspector,
       pendingNodeIds,
       addPendingNodes,
       removePendingNodes,

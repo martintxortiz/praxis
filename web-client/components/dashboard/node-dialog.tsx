@@ -1,9 +1,9 @@
 "use client";
 
-import { Select } from "@base-ui/react/select";
-import { Checkmark, ChevronDown, ChevronRight, Folder, Search } from "@carbon/icons-react";
+import { ChevronRight, Folder, Search } from "@carbon/icons-react";
 import { useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { DialogError, DialogFooter, ModalDialog } from "@/components/ui/dialog";
+import { SelectControl } from "@/components/ui/form-controls";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { TreeBranch, treeRowPadding } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
@@ -15,17 +15,13 @@ import {
   type EditableNode,
 } from "@/lib/nodes";
 import { filterFolderTree, hasFolder, type FolderNode } from "@/lib/tree";
-import { FOCUS_RING, POPUP_CLASS, POPUP_ICON_CLASS, POPUP_ITEM_CLASS } from "@/lib/ui";
+import { FOCUS_RING } from "@/lib/ui";
 import type { NodeTypeOption } from "./config";
 
 const SECTION_CLASS =
   "flex h-7 shrink-0 items-center bg-surface-section px-2 text-xs leading-none text-neutral-400 uppercase";
-const FIELD_SURFACE = "rounded-[2px] bg-field";
-const FIELD_CLASS = cn(
-  FIELD_SURFACE,
-  FOCUS_RING,
-  "min-w-0 w-full px-2 text-neutral-100 hover:bg-field-hover",
-);
+const FIELD_SURFACE = "rounded-[2px] bg-field hover:bg-field-hover";
+const FIELD_CLASS = cn(FIELD_SURFACE, FOCUS_RING, "min-w-0 w-full px-2 text-neutral-100");
 
 function FieldRow({
   as: Tag = "div",
@@ -79,16 +75,13 @@ function NodeForm({
   const [parentId, setParentId] = useState(editingNode?.parent_id ?? initialParentId ?? rootId);
   const [parentQuery, setParentQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [customKey, setCustomKey] = useState<string | null>(
-    editingNode ? (editingNode.key ?? "") : null,
-  );
+  const [customKey, setCustomKey] = useState<string | null>(editingNode ? (editingNode.key ?? "") : null);
   const [customName, setCustomName] = useState<string | null>(editingNode?.name ?? null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const resolvedParentId = hasFolder(parentTree, parentId) ? parentId : rootId;
   const activeType = nodeTypes.find((item) => item.value === type) ?? nodeTypes[0];
-  const ActiveIcon = activeType.icon;
   const form = deriveNodeFormState({
     type,
     typeLabel: activeType.label,
@@ -101,10 +94,7 @@ function NodeForm({
   });
 
   const isSearching = parentQuery.trim().length > 0;
-  const visibleParent = useMemo(
-    () => filterFolderTree(parentTree, parentQuery),
-    [parentTree, parentQuery],
-  );
+  const visibleParent = useMemo(() => filterFolderTree(parentTree, parentQuery), [parentTree, parentQuery]);
 
   const toggleGroup = (id: string) =>
     setCollapsed((prev) => {
@@ -160,15 +150,9 @@ function NodeForm({
               type="button"
               onClick={() => setParentId(node.id)}
               aria-current={selected ? "true" : undefined}
-              className={cn(
-                "flex h-full min-w-0 flex-1 cursor-pointer select-none items-center gap-2 text-left",
-                FOCUS_RING,
-              )}
+              className={cn("flex h-full min-w-0 flex-1 cursor-pointer select-none items-center gap-2 text-left", FOCUS_RING)}
             >
-              <Folder
-                size={16}
-                className={cn("shrink-0", highlighted ? "text-white" : "text-neutral-400")}
-              />
+              <Folder size={16} className={cn("shrink-0", highlighted ? "text-white" : "text-neutral-400")} />
               <span className="truncate">{node.name}</span>
             </button>
           </div>
@@ -189,12 +173,7 @@ function NodeForm({
 
     startTransition(async () => {
       const result = editingNode
-        ? await updateNode({
-            id: editingNode.id,
-            name: form.trimmedName,
-            parent_id: resolvedParentId,
-            description,
-          })
+        ? await updateNode({ id: editingNode.id, name: form.trimmedName, parent_id: resolvedParentId, description })
         : await createNode({
             name: form.trimmedName,
             ...(form.showKey && { key: form.keyValue }),
@@ -218,51 +197,14 @@ function NodeForm({
         <h3 className={SECTION_CLASS}>Properties</h3>
 
         <FieldRow label="Type" required>
-          <Select.Root
+          <SelectControl
+            ariaLabel="Type"
             items={nodeTypes}
             value={type}
             disabled={isEdit}
-            onValueChange={(value) => value && setType(value)}
-          >
-            <Select.Trigger
-              aria-label="Type"
-              className={cn(
-                FIELD_CLASS,
-                "flex h-7 max-w-60 cursor-pointer items-center justify-between gap-2 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-60 data-[disabled]:hover:bg-field",
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <ActiveIcon size={16} className="shrink-0 text-neutral-400" />
-                <Select.Value className="truncate" />
-              </span>
-              <Select.Icon className="shrink-0 text-neutral-400">
-                <ChevronDown size={16} />
-              </Select.Icon>
-            </Select.Trigger>
-            <Select.Portal>
-              <Select.Positioner className="z-50 outline-none" sideOffset={4}>
-                <Select.Popup className={cn(POPUP_CLASS, "min-w-[var(--anchor-width)]")}>
-                  <Select.List className="flex flex-col gap-px">
-                    {nodeTypes.map(({ value, label, icon: Icon }) => (
-                      <Select.Item
-                        key={value}
-                        value={value}
-                        className={cn(POPUP_ITEM_CLASS, "justify-between pr-1")}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Icon size={16} className={POPUP_ICON_CLASS} />
-                          <Select.ItemText className="truncate">{label}</Select.ItemText>
-                        </span>
-                        <Select.ItemIndicator className="shrink-0 text-accent">
-                          <Checkmark size={16} />
-                        </Select.ItemIndicator>
-                      </Select.Item>
-                    ))}
-                  </Select.List>
-                </Select.Popup>
-              </Select.Positioner>
-            </Select.Portal>
-          </Select.Root>
+            triggerClassName={cn(FIELD_SURFACE, "max-w-60 data-[disabled]:hover:bg-field")}
+            onChange={setType}
+          />
         </FieldRow>
 
         {form.showKey && (!isEdit || Boolean(form.keyValue)) && (
@@ -322,7 +264,7 @@ function NodeForm({
             <label
               className={cn(
                 FIELD_SURFACE,
-                "flex h-7 shrink-0 cursor-text items-center gap-2 px-2 text-neutral-100 hover:bg-field-hover focus-within:outline-1 focus-within:outline-neutral-400",
+                "flex h-7 shrink-0 cursor-text items-center gap-2 px-2 text-neutral-100 focus-within:outline-1 focus-within:outline-neutral-400",
               )}
             >
               <Search size={16} className="shrink-0 text-neutral-400" />
@@ -341,7 +283,7 @@ function NodeForm({
               />
             </label>
 
-            <ScrollArea className={FIELD_SURFACE} contentClassName="p-1">
+            <ScrollArea className="rounded-[2px] bg-field" contentClassName="p-1">
               {visibleParent ? (
                 renderFolders([visibleParent])
               ) : (
@@ -356,11 +298,7 @@ function NodeForm({
         <DialogError message={error} />
       </div>
 
-      <DialogFooter
-        submitLabel={isEdit ? "Save" : "Create"}
-        disabled={!form.canSubmit}
-        pending={pending}
-      />
+      <DialogFooter submitLabel={isEdit ? "Save" : "Create"} disabled={!form.canSubmit} pending={pending} />
     </form>
   );
 }

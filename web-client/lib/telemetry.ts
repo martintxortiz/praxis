@@ -17,7 +17,9 @@ export function formatTelemetryValue(
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return fallback;
     const formatted = value.toFixed(precision);
-    return Number(formatted) === 0 ? (0).toFixed(precision) : formatted;
+    return formatted.charCodeAt(0) === 45 && Number(formatted) === 0
+      ? (0).toFixed(precision)
+      : formatted;
   }
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   return value;
@@ -60,13 +62,23 @@ export function createTelemetrySimulator({
 } = {}) {
   const listeners = new Map<string, Set<() => void>>();
   const latest = new Map<string, TelemetryValue>();
+  const configs = new Map<string, SineWaveConfig>();
   let timer: ReturnType<typeof setInterval> | null = null;
   let stopTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const getConfig = (channel: string): SineWaveConfig => {
+    let config = configs.get(channel);
+    if (!config) {
+      config = { ...deriveSineWaveConfig(channel), ...channels[channel] };
+      configs.set(channel, config);
+    }
+    return config;
+  };
+
   const emitChannel = (channel: string, timeSec: number) => {
-    const config = { ...deriveSineWaveConfig(channel), ...channels[channel] };
-    latest.set(channel, evaluateSineWave(config, timeSec));
-    listeners.get(channel)?.forEach((fn) => fn());
+    latest.set(channel, evaluateSineWave(getConfig(channel), timeSec));
+    const subs = listeners.get(channel);
+    if (subs) for (const fn of subs) fn();
   };
 
   const stop = () => {
@@ -90,13 +102,19 @@ export function createTelemetrySimulator({
     if (timer === null) {
       timer = setInterval(() => {
         const t = now() / 1000;
-        for (const ch of listeners.keys()) emitChannel(ch, t);
+        for (const [ch, subs] of listeners) {
+          latest.set(ch, evaluateSineWave(getConfig(ch), t));
+          for (const fn of subs) fn();
+        }
       }, intervalMs);
     }
 
     return () => {
       set.delete(listener);
-      if (set.size === 0) listeners.delete(channel);
+      if (set.size === 0) {
+        listeners.delete(channel);
+        configs.delete(channel);
+      }
       if (listeners.size === 0 && stopTimer === null) {
         stopTimer = setTimeout(() => {
           stopTimer = null;
@@ -114,6 +132,5 @@ export function createTelemetrySimulator({
 }
 
 export const telemetry = createTelemetrySimulator({
-  intervalMs: 100,
-  channels: { turbine: { offset: 15.2, amplitude: 4.5, frequencyHz: 0.2, phase: 0 } },
+  intervalMs: 16,
 });

@@ -19,12 +19,7 @@ export interface TreeGroup<T = TreeNode> {
 
 export type FolderNode = TreeGroup<FolderNode>;
 export type TreeNode = TreeGroup | TreeItem;
-
-export type TreeEntry = {
-  node: TreeNode;
-  ancestors: readonly TreeGroup[];
-};
-
+export type TreeEntry = { node: TreeNode; ancestors: readonly TreeGroup[] };
 export type CopyField = "name" | "path" | "id";
 
 export type TreePrefs = {
@@ -173,7 +168,6 @@ export function filterTree<T extends TreeNode>(
         node.name.toLowerCase().includes(q) ||
         Boolean(key?.toLowerCase().includes(q)) ||
         (isPath && (path.toLowerCase().includes(q) || Boolean(key && `${prefix}/${key}`.toLowerCase().includes(q))));
-
       if (matches) return [node];
       if (!isGroup(node)) return [];
       const children = visit(node.children as readonly T[], path);
@@ -227,16 +221,14 @@ export function buildTreeFromFlat<T extends string>(
 }
 
 // ---------------------------------------------------------------------------
-// Tree preferences & collapse helpers
+// Tree preferences & cookie persistence (SSR-consistent sibling order)
 // ---------------------------------------------------------------------------
 
 export function normalizeTreePrefs(value: unknown): TreePrefs {
   if (!isObj(value)) return EMPTY_TREE_PREFS;
-
   const collapsed = Array.isArray(value.collapsed)
     ? [...new Set(value.collapsed.filter((id): id is string => typeof id === "string"))]
     : [];
-
   const order: Record<string, string[]> = {};
   if (isObj(value.order)) {
     for (const [k, v] of Object.entries(value.order)) {
@@ -244,18 +236,14 @@ export function normalizeTreePrefs(value: unknown): TreePrefs {
       if (valid.length > 0) order[k] = valid;
     }
   }
-
   let parents: Record<string, string> | undefined;
   if (isObj(value.parents)) {
     for (const [k, v] of Object.entries(value.parents)) {
       if (typeof v === "string") (parents ??= {})[k] = v;
     }
   }
-
   return parents ? { collapsed, order, parents } : { collapsed, order };
 }
-
-const MAX_COOKIE_VALUE_BYTES = 3800;
 
 export const treePrefsCookieName = (scope: string) => `praxis_tree_${scope}`;
 
@@ -272,26 +260,23 @@ export function writeTreePrefsCookie(scope: string, prefs: TreePrefs) {
   if (typeof document === "undefined") return;
   try {
     const encoded = encodeURIComponent(JSON.stringify(prefs));
-    if (encoded.length <= MAX_COOKIE_VALUE_BYTES) {
+    if (encoded.length <= 3800) {
       document.cookie = `${treePrefsCookieName(scope)}=${encoded}; path=/; max-age=31536000; SameSite=Lax`;
     }
   } catch {}
 }
 
-export function toggleCollapsed(prefs: TreePrefs, id: string): TreePrefs {
-  return {
-    ...prefs,
-    collapsed: prefs.collapsed.includes(id)
-      ? prefs.collapsed.filter((x) => x !== id)
-      : [...prefs.collapsed, id],
-  };
-}
+export const toggleCollapsed = (prefs: TreePrefs, id: string): TreePrefs => ({
+  ...prefs,
+  collapsed: prefs.collapsed.includes(id)
+    ? prefs.collapsed.filter((x) => x !== id)
+    : [...prefs.collapsed, id],
+});
 
-export function expandCollapsed(prefs: TreePrefs, id: string): TreePrefs {
-  return prefs.collapsed.includes(id)
+export const expandCollapsed = (prefs: TreePrefs, id: string): TreePrefs =>
+  prefs.collapsed.includes(id)
     ? { ...prefs, collapsed: prefs.collapsed.filter((x) => x !== id) }
     : prefs;
-}
 
 function orderIds(ids: readonly string[], saved: readonly string[] | undefined): string[] {
   if (!saved?.length) return [...ids];
@@ -301,13 +286,8 @@ function orderIds(ids: readonly string[], saved: readonly string[] | undefined):
   return [...head, ...ids.filter((id) => !placed.has(id))];
 }
 
-function isUnder(id: string, ancestors: ReadonlySet<string>, parentOf: ReadonlyMap<string, string>) {
-  return ancestorIds(id, (cur) => parentOf.get(cur), ROOT_ID).some((cur) => ancestors.has(cur));
-}
-
-function hasCycle(id: string, parentOf: ReadonlyMap<string, string>) {
-  return ancestorIds(parentOf.get(id), (cur) => parentOf.get(cur), ROOT_ID).includes(id);
-}
+const isUnder = (id: string, ancestors: ReadonlySet<string>, parentOf: ReadonlyMap<string, string>) =>
+  ancestorIds(id, (cur) => parentOf.get(cur), ROOT_ID).some((cur) => ancestors.has(cur));
 
 /** Applies saved sibling ordering (and optional local parent overrides) on top of a base tree. */
 export function applyTreePrefs(
@@ -323,14 +303,16 @@ export function applyTreePrefs(
   const parents = new Map(base.parentOf);
 
   if (hasParents && prefs.parents) {
+    const hasCycle = (id: string) =>
+      ancestorIds(parents.get(id), (cur) => parents.get(cur), ROOT_ID).includes(id);
     for (const [id, defaultParent] of base.parentOf) {
       const override = prefs.parents[id];
       if (override === ROOT_ID || (override !== undefined && isGroup(base.nodes.get(override)))) {
         parents.set(id, override);
       }
-      if (hasCycle(id, parents)) {
+      if (hasCycle(id)) {
         parents.set(id, defaultParent);
-        if (hasCycle(id, parents)) parents.set(id, ROOT_ID);
+        if (hasCycle(id)) parents.set(id, ROOT_ID);
       }
     }
   }
@@ -348,7 +330,7 @@ export function applyTreePrefs(
 }
 
 // ---------------------------------------------------------------------------
-// Selection, clipboard formatting, and DnD helpers
+// Selection, clipboard formatting, DnD, and archiving
 // ---------------------------------------------------------------------------
 
 export function toTreeEntries(index: TreeIndex, ids: readonly string[]): TreeEntry[] {
@@ -367,7 +349,9 @@ export function resolveSelectionTargets(
   const ids =
     selectedIds.size > 0 && (!rowId || selectedIds.has(rowId))
       ? visibleIds.filter((id) => selectedIds.has(id))
-      : rowId ? [rowId] : [];
+      : rowId
+        ? [rowId]
+        : [];
   return toTreeEntries(index, ids);
 }
 
@@ -397,16 +381,14 @@ export function stepVisibleId(
   const curIdx = focusedId ? visibleIds.indexOf(focusedId) : -1;
   const nextIdx =
     curIdx === -1
-      ? delta > 0 ? 0 : visibleIds.length - 1
+      ? delta > 0
+        ? 0
+        : visibleIds.length - 1
       : Math.max(0, Math.min(visibleIds.length - 1, curIdx + delta));
   return visibleIds[nextIdx];
 }
 
-export function formatTreeEntries(
-  entries: readonly TreeEntry[],
-  field: CopyField,
-  rootLabel: string,
-) {
+export function formatTreeEntries(entries: readonly TreeEntry[], field: CopyField, rootLabel: string) {
   return entries
     .map(({ node, ancestors }) =>
       field === "id"
@@ -424,15 +406,10 @@ export function sameDropTarget(a: DropTarget | null, b: DropTarget | null) {
   return a.kind === "root" || (b.kind === "node" && a.id === b.id && a.position === b.position);
 }
 
-export function computeDropPosition(
-  node: TreeNode,
-  isOpen: boolean,
-  ratio: number,
-): DropPosition {
+export function computeDropPosition(node: TreeNode, isOpen: boolean, ratio: number): DropPosition {
   if (!isGroup(node)) return ratio < 0.5 ? "before" : "after";
-  const expandedWithChildren = isOpen && node.children.length > 0;
   if (ratio < 0.25) return "before";
-  if (!expandedWithChildren && ratio > 0.75) return "after";
+  if (!(isOpen && node.children.length > 0) && ratio > 0.75) return "after";
   return "inside";
 }
 
@@ -441,9 +418,7 @@ export function resolveDraggedIds(
   id: string,
   selectedIds: ReadonlySet<string>,
 ): string[] {
-  return selectedIds.has(id)
-    ? index.flatOrder.filter((nodeId) => selectedIds.has(nodeId))
-    : [id];
+  return selectedIds.has(id) ? index.flatOrder.filter((nodeId) => selectedIds.has(nodeId)) : [id];
 }
 
 export function resolveDrop(
@@ -463,8 +438,12 @@ export function resolveDrop(
     target.kind === "root"
       ? ROOT_ID
       : target.position === "inside"
-        ? isGroup(current.nodes.get(target.id)) ? target.id : null
-        : current.nodes.has(target.id) ? (current.parentOf.get(target.id) ?? ROOT_ID) : null;
+        ? isGroup(current.nodes.get(target.id))
+          ? target.id
+          : null
+        : current.nodes.has(target.id)
+          ? (current.parentOf.get(target.id) ?? ROOT_ID)
+          : null;
   if (!destParentId) return null;
 
   const movingSet = new Set(movingIds);
@@ -542,10 +521,8 @@ export function planArchiveNodes<T extends string>(
   if (validTargets.length === 0) return { reparent: [], archive: [] };
 
   const getAncestors = (id: string) => ancestorIds(byId.get(id)?.parent_id, (cur) => byId.get(cur)?.parent_id);
-  const sortBottomUp = (ids: Iterable<string>) => {
-    const depth = new Map([...ids].map((id) => [id, getAncestors(id).length]));
-    return [...depth.keys()].sort((a, b) => depth.get(b)! - depth.get(a)!);
-  };
+  const sortBottomUp = (ids: Iterable<string>) =>
+    [...ids].sort((a, b) => getAncestors(b).length - getAncestors(a).length);
 
   if (recursive) {
     const archiveSet = new Set<string>();

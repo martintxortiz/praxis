@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import type { WorkspaceLeafNode } from "@/lib/nodes";
+import type { SchematicConnection, SchematicWidget } from "@/lib/schematic";
 import { WorkspaceLoading } from "./workspace-loading";
 
 const SchematicCanvas = dynamic(
@@ -16,13 +17,27 @@ const GridLayout = dynamic(
 
 /**
  * Dispatches a workspace node to its type-specific renderer.
- * Both Konva and Dockview are loaded client-only (`ssr: false`) to avoid
+ * Canvas and Dockview are loaded client-only (`ssr: false`) to avoid
  * server-side DOM/canvas dependencies and keep workspace bundles split.
  */
-export function WorkspaceView({ workspace }: { workspace: WorkspaceLeafNode }) {
+export function WorkspaceView({
+  workspace,
+  initialWidgets,
+  initialConnections,
+}: {
+  workspace: WorkspaceLeafNode;
+  initialWidgets?: SchematicWidget[];
+  initialConnections?: SchematicConnection[];
+}) {
   switch (workspace.type) {
     case "SCHEMATIC":
-      return <SchematicCanvas workspace={workspace} />;
+      return (
+        <SchematicCanvas
+          workspace={workspace}
+          initialWidgets={initialWidgets ?? []}
+          initialConnections={initialConnections ?? []}
+        />
+      );
     case "GRID":
       return <GridLayout workspace={workspace} />;
     case "TABLE":
