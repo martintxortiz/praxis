@@ -18,7 +18,7 @@ import type { CanvasView } from "../canvas/canvas-view";
 import { symbolLibrary } from "../symbols/library";
 import { createSymbol, readSymbolFile, saveSymbolFile, type SchematicSymbol } from "../symbols/symbol";
 import { AssetPreview } from "./asset-preview";
-import { SymbolDialog, saveSymbols } from "./symbol-dialog";
+import { SymbolDialog, removeSymbol, saveSymbols } from "./symbol-dialog";
 
 const INDENT = treeIndent(0);
 
@@ -167,7 +167,7 @@ function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; 
             <MenuItem
               icon={isBuiltIn ? Reset : TrashCan}
               label={isBuiltIn ? "Reset to default" : "Delete symbol"}
-              onClick={() => symbolLibrary.remove(symbol.id)}
+              onClick={() => removeSymbol(symbol.id)}
             />
           </>
         )}

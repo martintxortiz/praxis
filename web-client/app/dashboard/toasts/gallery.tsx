@@ -17,7 +17,7 @@ import { notMovedToast } from "@/features/nodes/node-tree";
 import { encodeBlueprint } from "@/features/schematic/editing/blueprint";
 import { NOTHING_TO_PASTE, SchematicEditor } from "@/features/schematic/editing/editor";
 import { importToast } from "@/features/schematic/panels/assets-panel";
-import { SYMBOLS_NOT_STORED } from "@/features/schematic/panels/symbol-dialog";
+import { SYMBOL_NOT_REMOVED, SYMBOLS_NOT_STORED } from "@/features/schematic/panels/symbol-dialog";
 import { sendFromSchematic } from "@/features/schematic/send-command";
 import { CONNECTION_LOST, failure, success } from "@/lib/result";
 import { DATA_TYPES } from "@/lib/rules";
@@ -175,6 +175,7 @@ const SYMBOL_TOASTS: Buttons = {
   "Partly imported": () => showToast(importToast({ count: 3, unreadable: ["pump.svg"] })),
   "Import failed": () => showToast(importToast({ count: 0, unreadable: ["pump.svg"] })),
   "Not stored": () => showToast(SYMBOLS_NOT_STORED),
+  "Not removed": () => showToast(SYMBOL_NOT_REMOVED),
 };
 
 type OpenDialog = { readonly kind: "command"; readonly outcome: CommandOutcome; readonly dataType: DataType } | { readonly kind: "archive" };

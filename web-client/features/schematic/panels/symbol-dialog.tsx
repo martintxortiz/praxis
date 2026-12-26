@@ -32,6 +32,17 @@ export function saveSymbols(symbols: readonly SchematicSymbol[]) {
   if (!symbolLibrary.save(symbols)) showToast(SYMBOLS_NOT_STORED);
 }
 
+export const SYMBOL_NOT_REMOVED: ToastOptions = {
+  type: "warning",
+  text: "The browser could not store this change. After a reload, the symbol is as it was before.",
+  stays: true,
+};
+
+/** Deletes a symbol or restores the built-in one, and warns when the browser could not store that. */
+export function removeSymbol(id: string) {
+  if (!symbolLibrary.remove(id)) showToast(SYMBOL_NOT_REMOVED);
+}
+
 /** Adds a symbol to the library, or edits one. */
 export function SymbolDialog({
   symbol,
