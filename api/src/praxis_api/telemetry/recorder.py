@@ -12,9 +12,10 @@ from sqlmodel import Session, col, select
 from praxis_api.db.engine import engine
 from praxis_api.nodes.models import DataType, Node, NodeType, Tree, find_device
 from praxis_api.telemetry.catalog import catalog
+from praxis_api.telemetry.events import events
 from praxis_api.telemetry.gaps import find_gaps
 from praxis_api.telemetry.hub import DeviceLink, hub
-from praxis_api.telemetry.models import Announcement, ChannelDefinition, Frame, sample_time
+from praxis_api.telemetry.models import Announcement, ChannelDefinition, Frame, Level, sample_time
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -35,6 +36,7 @@ ON CONFLICT DO NOTHING
 """
 
 type Row = tuple[datetime, str, float | None, str | None, str]
+type Gap = tuple[str, int, datetime | str, datetime]  # device, number of frames, and the time before and after them
 
 
 class Recorder:
@@ -85,7 +87,7 @@ class Recorder:
             while True:
                 self._storing_since = time.monotonic()
                 try:
-                    has_changed_tree = await asyncio.to_thread(self._store, batch)
+                    has_changed_tree, gaps = await asyncio.to_thread(self._store, batch)
                     break
                 except Exception:
                     self._has_failed = True
@@ -97,11 +99,15 @@ class Recorder:
             self._queued_bytes -= size
             if has_changed_tree:
                 hub.tree_version += 1
+            for device, frames, *_ in gaps:
+                name = catalog.device_name(device)
+                events.add(Level.WARNING, f"{frames} {'frame' if frames == 1 else 'frames'} of {name} did not arrive")
             for link, message in batch:
                 if isinstance(message, Frame):
                     link.confirm(message.seq)
 
-    def _store(self, messages: list[tuple[DeviceLink, Frame | Announcement]]) -> bool:
+    def _store(self, messages: list[tuple[DeviceLink, Frame | Announcement]]) -> tuple[bool, list[Gap]]:
+        """Returns whether the tree changed, and which frames turned out to be missing."""
         batch = [(link, message) for link, message in messages if isinstance(message, Frame)]
         commands = {
             link.device_id: {name: definition.type for name, definition in message.commands.items()}
@@ -148,7 +154,7 @@ class Recorder:
         # Devices that do not send types leave them open until there is a value, so those channels are looked at again.
         self._registered |= devices.keys() & types.keys()
         self._registered_devices |= new_devices
-        return has_changed_tree
+        return has_changed_tree, gaps
 
 
 def _store_samples(session: Session, rows: list[Row]) -> None:
@@ -210,6 +216,9 @@ def _update_tree(
         content = dict(node.content)
         if definition and definition.unit:
             content["unit"] = definition.unit
+        if definition:
+            content.pop("event", None)
+            content |= _event_content(definition)
         # A command with the same name keeps the type it is sent with.
         if node.type != NodeType.COMMAND and channel in types and ((definition and definition.type) or not content.get("type")):
             content["type"] = types[channel].value
@@ -226,8 +235,14 @@ def _update_tree(
         content = {"key": channel, "unit": definitions[channel].unit if channel in definitions else ""}
         if channel in types:
             content["type"] = types[channel].value
+        if channel in definitions:
+            content |= _event_content(definitions[channel])
         session.add(Node(name=channel, type=NodeType.DATA, parent_id=folders[device].id, content=content, created_by=device))
     return has_changes or bool(folders)
+
+
+def _event_content(definition: ChannelDefinition) -> dict[str, object]:
+    return {"event": definition.event.model_dump(mode="json")} if definition.event else {}
 
 
 def _update_commands(session: Session, announced: dict[str, dict[str, DataType]]) -> bool:

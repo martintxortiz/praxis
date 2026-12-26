@@ -26,6 +26,9 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
 - **Clocks:** samples have the time of the device, and commands have the time of the API. The API measures how far the clock of each device is ahead, and stores it in the table `clock_offset` on every connection and when it changes by 100 ms or more. Subtract `offset_ms` from the time of a sample to compare it with a command. The API logs a warning when a clock is off by a second or more. The offset includes the delay of the network.
 - **`--` on screen** means there is no value: none was received yet, or the device reported an invalid reading.
 - **A red ring** means that the value is stale: there was no new one for 5 seconds, or for the time in "Stale after" in the properties of the widget. The last value stays visible, and the line of a chart is interrupted. The cause does not matter, it can be the sensor, the device, the API or the network. Sending the same value again counts as a new one. Choose a longer time for a channel that is slow on purpose.
+- **Events and alerts:** the API records what happened in the table `event`, with the level `info`, `warning` or `critical`. An alert is an event above `info`. It is active until its cause is gone, and then gets an `ended_at`. The bar at the bottom of the web client has a tab for each system, with the number of active alerts. It lists the newest 100 events. `/ws/live` sends them as `"events"`, with every system as `"systems"`, when a browser connects and after each change. They are kept in memory too, so alerts still arrive when the database does not answer.
+- **Events are channels:** a device defines a `bool` channel with `"event": {"system": "Propulsion", "level": "critical", "text": "…"}` in `channels`. The event lasts for as long as the channel is `true`. Several devices can write to the same system. Archive the channel to remove the event. What happened while a device was offline is added later, with the time of the device.
+- **What Praxis itself raises:** these are in the system `Praxis`, and are not channels. A device that is not connected and a database that is not storing are `critical`. A clock that is off by a second or more is a `warning`. Missing frames and refused values are a `warning` without a duration. Every device that connected before is expected to be connected, also after a restart of the API. Archive a device that is out of service to end its alerts.
 - **HTTP:** `PATCH /nodes` changes several nodes of a tree, all or none. `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. At most 8 history requests run at once, and every request to the database stops after 10 seconds. `GET /health` tells whether telemetry is being stored: `status` is `degraded` when the database refuses it or does not answer. A request has at most 10 MB. A `PATCH` with `expected_updated_at` is refused with 409 when someone else changed the node since.
 
 Run the API as one process, because the live values are kept in memory. Devices are not authenticated yet, so only expose the API to a network you trust.
@@ -102,6 +105,16 @@ cd device
 uv run main.py    # simulated device, its channels are defined in main.py
 uv run python -m unittest discover -s tests
 ```
+
+### Event simulator
+
+Run it at the repository root with the local API running, to see the event bar change. Two devices go through the same 40 seconds again and again, and both write to the system `Propulsion`. [Its settings](simulators/events/config.py) have every event and when it starts and stops.
+
+```bash
+uv run --project device -m simulators.events
+```
+
+After you stop it, Praxis reports `Device 1000000003` and `Device 1000000004` as not connected. Archive both in the Devices tree to end those alerts.
 
 ### KEG simulator
 

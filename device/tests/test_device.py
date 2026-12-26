@@ -91,6 +91,19 @@ class DeviceTests(unittest.TestCase):
         device.push({"f": float("nan"), "i": None})
         self.assertEqual([json.loads(text)["values"] for _, text in device._frames], [{"f": 1, "i": 2, "b": True, "s": "x"}, {"f": None, "i": None}])
 
+    def test_an_event_is_a_bool_channel(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        device.create_event("hot", system="Propulsion", level="critical", text="Too hot")
+        device.push({"hot": True})
+        frame = json.loads(device._frames[0][1])
+        definition = {"type": "bool", "event": {"system": "Propulsion", "level": "critical", "text": "Too hot"}}
+        self.assertEqual((frame["channels"], frame["values"]), ({"hot": definition}, {"hot": True}))
+        with self.assertRaises(TypeError):
+            device.push({"hot": 1.0})
+        for wrong in ({"level": "error"}, {"system": ""}, {"system": "x" * 33}, {"text": ""}, {"text": "x" * 201}):
+            with self.assertRaises(ValueError):
+                device.create_event("cold", **{"system": "Propulsion", "text": "Too cold"} | wrong)
+
     def test_a_push_that_is_too_big_for_the_api_is_split(self) -> None:
         device = Device(2000000001, NOWHERE)
         values = {f"text_{i}": "x" * 1000 for i in range(2500)}

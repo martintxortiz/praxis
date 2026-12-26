@@ -1,4 +1,5 @@
-import { isFiniteNumber, isRecord, parseJson } from "../../lib/values.ts";
+import { isFiniteNumber, isRecord, isText, parseJson } from "../../lib/values.ts";
+import { readEvents, type LiveEvent } from "../events/event.ts";
 import type { TelemetryValue } from "./telemetry.ts";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
@@ -46,9 +47,12 @@ export function createLiveSource(initialUrl = "") {
   const readings = new Map<string, Reading>();
   const stateListeners = new Set<() => void>();
   const treeListeners = new Set<() => void>();
+  const eventListeners = new Set<() => void>();
   const bytes = { received: 0, sent: 0 };
   let url = initialUrl;
   let revision = 0;
+  let events: readonly LiveEvent[] = [];
+  let systems: readonly string[] = [];
   let state: ConnectionState = "connecting";
   let socket: WebSocket | null = null;
   let isStarted = false;
@@ -172,6 +176,11 @@ export function createLiveSource(initialUrl = "") {
         notify(channel);
       }
     }
+    if ("events" in message) {
+      events = readEvents(message.events);
+      systems = Array.isArray(message.systems) ? message.systems.filter(isText) : [];
+      for (const listener of eventListeners) listener();
+    }
     if (message.treeChanged === true) for (const listener of treeListeners) listener();
   }
 
@@ -239,5 +248,10 @@ export function createLiveSource(initialUrl = "") {
     onStateChange: listen(stateListeners),
     /** A device added channels to the tree, or may have while there was no connection. */
     onTreeChange: listen(treeListeners),
+    /** The newest events and every active one, as the API last sent them. */
+    events: () => events,
+    /** Every system that has events defined, also when nothing happened. */
+    systems: () => systems,
+    onEventsChange: listen(eventListeners),
   };
 }

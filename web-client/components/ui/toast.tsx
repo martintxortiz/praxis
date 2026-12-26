@@ -47,14 +47,14 @@ export function showToast({ action, stays, id: givenId, ...message }: ToastOptio
 /** Closes a toast that stays, once what it says is no longer true. Without an id it closes all of them. */
 export const closeToast = (id?: string) => manager.close(id);
 
-/** The corner where toasts appear, left of the rail. Needed once, in the layout. */
+/** The corner where toasts appear, left of the rail and above the event bar. Needed once, in the layout. */
 export function Toaster() {
   /** Not part of the toast, which may disappear while the user is still reading. */
   const [details, setDetails] = useState<{ readonly message: Message; readonly isOpen: boolean } | null>(null);
   return (
     <Toast.Provider toastManager={manager}>
       <Toast.Portal>
-        <Toast.Viewport className="fixed right-12 bottom-3 z-60 flex w-90 max-w-[calc(100vw-4rem)] flex-col-reverse gap-2 outline-none">
+        <Toast.Viewport className="fixed right-12 bottom-12 z-60 flex w-90 max-w-[calc(100vw-4rem)] flex-col-reverse gap-2 outline-none">
           <ToastList onShowDetails={(message) => setDetails({ message, isOpen: true })} />
         </Toast.Viewport>
       </Toast.Portal>

@@ -81,6 +81,7 @@ class Hub:
         self.latest: dict[str, Reading] = {}
         self.types: dict[str, DataType] = {}  # what devices defined since the API started
         self.commandable: dict[str, DeviceLink] = {}  # the connected devices that take commands
+        self.connections: dict[str, int] = {}  # how many each device has. It stays at 0 when a device is gone.
         self._viewers: dict[str, set[Viewer]] = {}  # by the channels they show
 
     def show(self, viewer: Viewer, channels: Iterable[str]) -> None:
@@ -120,9 +121,14 @@ class Hub:
             for viewer in self._viewers.get(channel, ()):
                 viewer.add(channel, reading)
 
+    def join(self, link: DeviceLink) -> None:
+        """Starts a connection. A device can have two for a moment, when it is back before the old one is known to be dead."""
+        self.connections[link.device_id] = self.connections.get(link.device_id, 0) + 1
+
     def drop(self, link: DeviceLink) -> None:
         """Ends a connection. Its last values stay, and viewers see by their age that they are stale."""
         link.is_open = False
+        self.connections[link.device_id] -= 1
         if self.commandable.get(link.device_id) is link:
             del self.commandable[link.device_id]
         for id in link.pending:

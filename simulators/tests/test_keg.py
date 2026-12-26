@@ -1,14 +1,48 @@
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import call, create_autospec, patch
 
 from device import Device
 from simulators.keg import config
-from simulators.keg.__main__ import KegRunner
+from simulators.keg.__main__ import KegRunner, claim_device, main
 from simulators.keg.sensors import TankSensors
 from simulators.keg.simulation import LOX, Fluid, KegSimulation, Tank, Valve
 
 
 class KegTests(unittest.TestCase):
+    def test_duplicate_publisher_exits_before_connecting(self) -> None:
+        with TemporaryDirectory() as directory, patch("tempfile.gettempdir", return_value=directory):
+            with claim_device(config.DEVICE_ID), patch("simulators.keg.__main__.Device") as device:
+                with self.assertRaisesRegex(SystemExit, "already running"):
+                    main()
+                device.assert_not_called()
+            with claim_device(config.DEVICE_ID):
+                pass
+
+    def test_valve_states_stay_boolean_while_sensors_fluctuate(self) -> None:
+        device = create_autospec(Device, instance=True)
+        with patch("simulators.keg.__main__.time") as clock:
+            clock.monotonic.return_value = 0.0
+            runner = KegRunner(KegSimulation())
+
+            def tick(seconds: float) -> None:
+                if device.push.call_count == 1:
+                    for command in device.register_command.call_args_list:
+                        command.kwargs["handler"](True)
+                if device.push.call_count == 50:
+                    raise KeyboardInterrupt
+                clock.monotonic.return_value += seconds
+
+            clock.sleep.side_effect = tick
+            with self.assertRaises(KeyboardInterrupt):
+                runner.run(device)
+
+        for index, push in enumerate(device.push.call_args_list):
+            states = [value for key, value in push.args[0].items() if key.endswith("_valve_state")]
+            self.assertEqual(len(states), 10)
+            for state in states:
+                self.assertIs(state, index > 0)
+
     def test_engine_display_requires_both_main_paths_and_liquid(self) -> None:
         keg = KegSimulation()
         for tank in (keg.etoh, keg.lox):

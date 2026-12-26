@@ -1,7 +1,7 @@
-import type { PanelWidth } from "@/components/ui/resizable-panel";
+import type { PanelSize } from "@/components/ui/resizable-panel";
 
 export const SIDEBAR_OPEN_KEY = "praxis:sidebar-open";
-export const SIDEBAR_WIDTH: PanelWidth = { storageKey: "praxis:sidebar-width", initial: 300, min: 180, max: 600 };
+export const SIDEBAR_WIDTH: PanelSize = { storageKey: "praxis:sidebar-width", initial: 300, min: 180, max: 600 };
 
 /**
  * Runs in the browser before the first paint. The server does not know how the user left the sidebar,

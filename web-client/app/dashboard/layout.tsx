@@ -1,5 +1,6 @@
 import { BUTTON } from "@/components/ui/styles";
 import { Toaster } from "@/components/ui/toast";
+import { EventBar } from "@/features/events/event-bar";
 import { getNodes } from "@/features/nodes/api";
 import { NodeTreePanel } from "@/features/nodes/node-tree-panel";
 import { NodesProvider } from "@/features/nodes/nodes-context";
@@ -31,6 +32,7 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
             {children}
           </div>
         </div>
+        <EventBar />
       </div>
       <Toaster />
       <TelemetryToasts />

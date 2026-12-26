@@ -15,7 +15,9 @@ from starlette.datastructures import Headers
 
 from praxis_api.db.base import utcnow
 from praxis_api.nodes.router import SessionDep
+from praxis_api.telemetry.catalog import catalog
 from praxis_api.telemetry.clock import ClockWatch
+from praxis_api.telemetry.events import events
 from praxis_api.telemetry.hub import DeviceLink, Viewer, hub
 from praxis_api.telemetry.journal import Outcome, record_end
 from praxis_api.telemetry.models import (
@@ -26,6 +28,7 @@ from praxis_api.telemetry.models import (
     CommandResult,
     DeviceId,
     Frame,
+    Level,
     ResultMessage,
     Sample,
 )
@@ -39,6 +42,7 @@ CommandMessage: TypeAdapter[Announcement | ResultMessage] = TypeAdapter(Announce
 # Both sides send something every second. Longer silence means the connection is dead, even if it still looks open.
 SILENCE_SECONDS = 5
 HEARTBEAT_SECONDS = 1
+MAX_REFUSAL_LENGTH = 500  # in an event, because every viewer gets it. The log has all of it.
 # How many history requests run at once. The others wait, so that slow ones leave connections for everything else.
 HISTORY_TURNS = asyncio.Semaphore(8)
 LIVE_INTERVAL_SECONDS = 0.02  # at most 50 updates per second, so that devices sending 20 per second do not lose any in between
@@ -86,9 +90,11 @@ async def ingest(
         return await socket.close(1008)
     await socket.accept()
     link = DeviceLink(device_id, socket, session)
+    hub.join(link)
     acks = asyncio.create_task(_send_acks(socket, link))
     clock = ClockWatch(device_id)
     logger.info("Device %s connected", device_id)
+    events.add(Level.INFO, f"{catalog.device_name(device_id)} connected")
     reason = "disconnected"
     skips_storing = False
     try:
@@ -114,7 +120,9 @@ async def ingest(
                 is_live = frame.seq >= live_from
                 if refusal := hub.refuse(link, frame, is_live):
                     logger.error("Device %s sent values that are not stored: %s", device_id, refusal)
+                    events.add(Level.WARNING, f"{catalog.device_name(device_id)} sent values that are not stored: {refusal[:MAX_REFUSAL_LENGTH]}")
                     await socket.send_json({"error": refusal})
+                events.receive(link, frame, is_live)
                 if not is_live:
                     while recorder.is_full:
                         await asyncio.sleep(LIVE_INTERVAL_SECONDS)
@@ -198,6 +206,8 @@ async def live(socket: WebSocket) -> None:
 
     The viewer sends `{"channels": [key]}` to choose the channels, which replaces its previous choice.
     `"treeChanged": true` is added when a device added channels to the tree.
+    `"events"` has the newest events and every active one, and `"systems"` every system that has events defined, see `events.py`.
+    They are in the first message, and again after a change.
     """
     if not _is_own_page(socket.headers):
         logger.warning("Rejected live WebSocket from origin %r", socket.headers.get("origin"))
@@ -214,6 +224,7 @@ async def live(socket: WebSocket) -> None:
 
     receiving = asyncio.create_task(receive_subscriptions())
     tree_version = hub.tree_version
+    events_version: int | None = None
     sent_at = 0.0
     try:
         while not receiving.done():
@@ -237,6 +248,10 @@ async def live(socket: WebSocket) -> None:
             if hub.tree_version != tree_version:
                 tree_version = hub.tree_version
                 message["treeChanged"] = True
+            if events.version != events_version:
+                events_version = events.version
+                message["events"] = events.messages()
+                message["systems"] = events.systems
             if changed or len(message) > 1 or time.monotonic() - sent_at >= HEARTBEAT_SECONDS:
                 async with asyncio.timeout(SILENCE_SECONDS):
                     await socket.send_text(json.dumps(message, separators=(",", ":")))

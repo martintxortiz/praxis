@@ -4,7 +4,10 @@ import time
 from sqlalchemy import insert
 
 from praxis_api.db.base import utcnow
+from praxis_api.telemetry.catalog import catalog
+from praxis_api.telemetry.events import events
 from praxis_api.telemetry.journal import ClockOffset, journal
+from praxis_api.telemetry.models import Level
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -48,5 +51,8 @@ class ClockWatch:
             return
         self._recorded = offset
         journal.write(insert(ClockOffset).values(device=self._device_id, measured_at=utcnow(), offset_ms=offset))
-        if abs(offset) >= WARN_MS:
+        is_wrong = abs(offset) >= WARN_MS
+        text = f"The clock of {catalog.device_name(self._device_id)} is off by more than {WARN_MS / 1000:g} second"
+        events.set_active(f"clock:{self._device_id}", is_wrong, Level.WARNING, text)
+        if is_wrong:
             logger.warning("The clock of device %s is off by %.1f seconds", self._device_id, offset / 1000)

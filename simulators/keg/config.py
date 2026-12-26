@@ -1,7 +1,9 @@
 """Edit these settings and restart KEG to apply them."""
 
 DEVICE_ID: int = 1000000002
-INGEST_URL: str = "ws://127.0.0.1:8000/api/v1/ws/ingest"
+# Keep one ingest URL uncommented and restart KEG to switch servers.
+INGEST_URL: str = "wss://api.atalase.tech/api/v1/ws/ingest"
+# INGEST_URL: str = "ws://127.0.0.1:8000/api/v1/ws/ingest"
 SAMPLE_INTERVAL_SECONDS: float = 0.05
 
 # Both tanks use the same capacity and fill target.

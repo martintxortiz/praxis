@@ -12,7 +12,17 @@ from typing import NamedTuple
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import ClientConnection, connect
 
-from device.rules import CHANNEL_KEY, DEVICE_ID, MAX_FRAME_CHARS, MAX_TEXT_LENGTH, MAX_UNIT_LENGTH, PRIORITIES
+from device.rules import (
+    CHANNEL_KEY,
+    DEVICE_ID,
+    LEVELS,
+    MAX_EVENT_TEXT_LENGTH,
+    MAX_FRAME_CHARS,
+    MAX_SYSTEM_LENGTH,
+    MAX_TEXT_LENGTH,
+    MAX_UNIT_LENGTH,
+    PRIORITIES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +65,7 @@ class Device:
             raise ValueError(f"{device_id!r} is not a device ID, which has 10 digits")
         self._on_connection_lost = on_connection_lost
         self._types: dict[str, type] = {}
-        self._new_channels: dict[str, dict[str, str]] = {}  # sent along with the next frame
+        self._new_channels: dict[str, dict[str, object]] = {}  # sent along with the next frame
         self._frames: deque[tuple[int, str]] = deque()  # not stored by the API yet
         self._sent = 0  # how many of those were sent over the current connection
         self._next_seq = 0
@@ -70,13 +80,30 @@ class Device:
 
     def create_channel(self, name: str, unit: str = "", type: type[float | int | bool | str] = float) -> None:
         """Defines a channel. It has this name everywhere: in the database and on every screen."""
-        _check_definition(name, type)
         _check_text(unit, MAX_UNIT_LENGTH)
+        self._define(name, type, {"unit": unit, "type": type.__name__})
+
+    def create_event(self, name: str, *, system: str, text: str, level: str = "info") -> None:
+        """Defines a bool channel that is True for as long as something lasts, such as a pressure that is too high.
+
+        Praxis lists the event in the tab of its system, such as "Propulsion". Several devices can write to the same system,
+        each with channels of its own. `level` is "info", "warning" or "critical". The last two are alerts.
+        """
+        if level not in LEVELS:
+            raise ValueError(f"{name}: level has to be one of: {', '.join(LEVELS)}")
+        if not system or not text:
+            raise ValueError(f"{name}: an event needs a system and a text")
+        _check_text(system, MAX_SYSTEM_LENGTH)
+        _check_text(text, MAX_EVENT_TEXT_LENGTH)
+        self._define(name, bool, {"type": "bool", "event": {"system": system, "level": level, "text": text}})
+
+    def _define(self, name: str, type: type, definition: dict[str, object]) -> None:
+        _check_definition(name, type)
         with self._changed:
             if name in self._commands:
                 raise ValueError(f"{name!r} is already a command")
             self._types[name] = type
-            self._new_channels[name] = {"unit": unit, "type": type.__name__}
+            self._new_channels[name] = definition
 
     def register_command(self, name: str, *, type: type[float | int | bool | str], handler: Callable) -> None:
         """Lets Praxis call `handler(value)`. The command fails when it raises, and succeeds when it returns.
@@ -109,7 +136,7 @@ class Device:
             self._new_channels = {}
             self._changed.notify_all()
 
-    def _add_frame(self, time_ns: int, values: dict[str, Value], channels: dict[str, dict[str, str]]) -> None:
+    def _add_frame(self, time_ns: int, values: dict[str, Value], channels: dict[str, dict[str, object]]) -> None:
         """Keeps a frame until the API has stored it. One that is too big for the API becomes two frames with the same time."""
         message = json.dumps({"seq": self._next_seq, "time": time_ns, "values": values, "channels": channels})
         if len(message) > MAX_FRAME_CHARS:

@@ -1,10 +1,11 @@
-import { Notification, User } from "@carbon/icons-react";
+import { User } from "@carbon/icons-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { FOCUS_RING } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 import { HOME } from "@/lib/routes";
+import { Clock } from "./clock";
 import { ConnectionStatus } from "./connection-status";
 import { PageTitle } from "./page-title";
 
@@ -30,14 +31,12 @@ export function Header() {
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {/* TODO: replace the placeholder with a live UTC clock. */}
         <div className="flex h-7 items-center gap-1 px-2 font-mono text-[13px] text-neutral-300">
-          <span>09:23</span>
+          <Clock />
           <span className="text-neutral-400">UTC</span>
         </div>
-        {/* TODO: the buttons for notifications and the account do nothing yet. */}
-        <IconButton icon={Notification} label="Notifications" disabled />
         <ConnectionStatus />
+        {/* TODO: the account button does nothing yet. */}
         <IconButton icon={User} label="Account" disabled />
       </div>
     </header>

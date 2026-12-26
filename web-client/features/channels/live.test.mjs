@@ -156,6 +156,21 @@ test("tells when a device added channels to the tree", (t) => {
   assert.equal(changes, 2);
 });
 
+test("keeps the last events, also without a connection", (t) => {
+  const sockets = fakeSockets(t);
+  const source = createLiveSource("ws://api");
+  let changes = 0;
+  source.onEventsChange(() => changes++);
+  assert.deepEqual(source.events(), []);
+  sockets[0].onopen();
+  sockets[0].receive({ values: {}, events: [{ id: "a", system: "Praxis", level: "critical", text: "No", start: 1, end: null }], systems: ["Fuel", 1] });
+  const events = source.events();
+  sockets[0].receive({ values: {} });
+  sockets[0].onclose();
+  assert.equal(source.events(), events);
+  assert.deepEqual([events.length, changes, source.systems()], [1, 1, ["Fuel"]]);
+});
+
 test("switches cleanly to another URL", async (t) => {
   const sockets = fakeSockets(t);
   const source = createLiveSource();

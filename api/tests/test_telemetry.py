@@ -273,7 +273,7 @@ class TelemetryTests(unittest.TestCase):
     def test_a_proxy_can_be_between_the_page_and_the_api(self) -> None:
         headers = {"X-Forwarded-Host": "praxis.example.com"}
         with connect(f"{self.ws}/live", origin="https://praxis.example.com", additional_headers=headers) as viewer:
-            self.assertEqual(json.loads(viewer.recv(timeout=5)), {"values": {}})
+            self.assertEqual(json.loads(viewer.recv(timeout=5))["values"], {})
         with self.assertRaises(InvalidStatus), connect(f"{self.ws}/live", origin="https://evil.example", additional_headers=headers):
             pass
 
@@ -629,6 +629,101 @@ class TelemetryTests(unittest.TestCase):
             device.send(json.dumps({"seq": 1, "time": START, "values": {"y_late": False}, "channels": channels}))
             self.wait_for_ack(device, 1)
         self.assertEqual(types(), guessed | {"y_num": "int", "y_wrong": "float", "y_late": "bool"})
+
+    def wait_for_event(self, viewer, is_expected, seconds: float = 10) -> dict:
+        """The first event that is as expected. Viewers get all of them when they connect, and again after each change."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            for event in json.loads(viewer.recv(timeout=5)).get("events", []):
+                if is_expected(event):
+                    return event
+        raise AssertionError("There was no such event")
+
+    def test_a_missing_device_is_an_alert_until_it_is_back(self) -> None:
+        name = "Device 2000000012"
+        lost = f"{name} is not connected"
+        with self.viewer() as viewer:
+            with self.device("2000000012", session="a") as device:
+                self.send(device, 0, {"e_a": 1})
+                self.wait_for_ack(device, 0)
+                connected = self.wait_for_event(viewer, lambda event: event["text"] == f"{name} connected")
+                self.assertEqual((connected["level"], connected["system"]), ("info", "Praxis"))
+                self.assertEqual(connected["start"], connected["end"])
+            alert = self.wait_for_event(viewer, lambda event: event["text"] == lost)
+            self.assertEqual((alert["level"], alert["end"]), ("critical", None))
+
+            with self.device("2000000012", session="b"), self.device("2000000012", session="c") as newer:
+                ended = self.wait_for_event(viewer, lambda event: event["id"] == alert["id"] and event["end"])
+                self.assertGreater(ended["end"], ended["start"])
+                self.send(newer, 0, {"e_a": 2})
+                self.wait_for_ack(newer, 0)
+
+            # Archiving the device means that nobody misses it anymore.
+            again = self.wait_for_event(viewer, lambda event: event["text"] == lost and event["end"] is None)
+            node = next(n for n in self.http.get("/nodes", params={"tree": "Devices"}).json() if n["name"] == name)
+            self.http.patch(f"/nodes/{node['id']}", json={"archived": True}).raise_for_status()
+            self.wait_for_event(viewer, lambda event: event["id"] == again["id"] and event["end"])
+        stored = f"SELECT level, ended_at IS NOT NULL FROM event WHERE text = '{lost}'"
+        self.wait_until(lambda: self.query(stored) == [("critical", True)] * 2)
+
+    def test_devices_send_events_as_channels(self) -> None:
+        def define(level: str = "critical", text: str = "Too hot") -> dict:
+            return {"type": "bool", "event": {"system": "Propulsion", "level": level, "text": text}}
+
+        def frame(device, seq: int, values: dict, channels: dict | None = None) -> None:
+            time_ns = START + seq * 10**9
+            device.send(json.dumps({"seq": seq, "time": time_ns, "values": values, "channels": channels or {}}))
+            self.wait_for_ack(device, seq)
+
+        def stored(key: str) -> list[tuple]:
+            return self.query(f"SELECT system, level, ended_at IS NOT NULL FROM event WHERE key = '{key}' ORDER BY started_at")
+
+        with self.viewer() as viewer, self.device("2000000014", session="a") as hot, self.device("2000000015", session="a") as cold:
+            frame(hot, 0, {"x_hot": True}, {"x_hot": define()})
+            alert = self.wait_for_event(viewer, lambda event: event["text"] == "Too hot")
+            self.assertEqual((alert["system"], alert["level"], alert["end"]), ("Propulsion", "critical", None))
+            frame(cold, 0, {"x_cold": True}, {"x_cold": define("warning", "Too cold")})  # another device, in the same system
+            self.assertEqual(self.wait_for_event(viewer, lambda event: event["text"] == "Too cold")["system"], "Propulsion")
+            frame(hot, 1, {"x_hot": None})  # not a valid reading, so nobody knows
+            frame(hot, 2, {"x_hot": True})
+            frame(hot, 3, {"x_hot": False})
+            self.wait_for_event(viewer, lambda event: event["id"] == alert["id"] and event["end"])
+            self.assertEqual(stored("x_hot"), [("Propulsion", "critical", True)])
+            device_error = {"seq": 4, "time": START, "values": {}, "channels": {"x_bad": define() | {"type": "float"}}}
+            hot.send(json.dumps(device_error))
+            self.assertIn("error", json.loads(hot.recv(timeout=5)))
+        self.assertEqual([s["value"] for s in self.http.get("/channels/x_hot/history").json()], [0, 1, None, 1])
+
+        # What happened offline counts, but a frame that is sent again does not count twice.
+        with self.device("2000000014", live_from=6, session="a") as device:
+            frame(device, 2, {"x_hot": True})
+            frame(device, 3, {"x_hot": False})
+            frame(device, 4, {"x_hot": True})
+            frame(device, 5, {"x_hot": False})
+        self.wait_until(lambda: stored("x_hot") == [("Propulsion", "critical", True)] * 2)
+        lasted = self.query("SELECT extract(epoch FROM ended_at - started_at)::int FROM event WHERE key = 'x_hot' ORDER BY started_at")
+        self.assertEqual(lasted[0], (1,))  # by the clock of the device, which is in the past here
+
+        # Archiving the channel ends its event, and the system disappears with its last event.
+        with self.viewer() as viewer:
+            self.assertEqual(json.loads(viewer.recv(timeout=5))["systems"], ["Propulsion"])
+            nodes = self.http.get("/nodes", params={"tree": "Channels"}).json()
+            changes = [{"id": node["id"], "archived": True} for node in nodes if node["name"] in ("x_hot", "x_cold")]
+            self.http.patch("/nodes", json=changes).raise_for_status()
+            deadline = time.monotonic() + 8
+            while json.loads(viewer.recv(timeout=5)).get("systems") != []:
+                self.assertLess(time.monotonic(), deadline)
+        self.wait_until(lambda: stored("x_cold") == [("Propulsion", "warning", True)])
+
+    def test_lost_data_and_a_wrong_clock_are_events(self) -> None:
+        with self.viewer() as viewer, self.device("2000000013", session="a") as device:
+            device.send(json.dumps({"seq": 2, "time": START, "values": {"w_a": 1}, "channels": {"w_a": {"type": "float"}}}))
+            missing = self.wait_for_event(viewer, lambda event: event["text"] == "2 frames of Device 2000000013 did not arrive")
+            self.assertEqual(missing["level"], "warning")
+            self.send(device, 3, {"w_a": "text"})
+            self.wait_for_event(viewer, lambda event: "sent values that are not stored: w_a" in event["text"])
+        with self.viewer() as viewer:  # the clock is only measured when the connection ends or after 5 seconds
+            self.wait_for_event(viewer, lambda event: event["text"] == "The clock of Device 2000000013 is off by more than 1 second")
 
     def test_a_silent_device_is_disconnected(self) -> None:
         with self.device("2000000010") as device:

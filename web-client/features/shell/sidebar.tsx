@@ -71,7 +71,7 @@ function SidebarParts({ panels, choice, setChoice, path }: SidebarProps & { path
         {/* TODO: settings do nothing yet. */}
         <IconButton icon={Settings} label="Settings" disabled />
       </nav>
-      <ResizablePanel label="Sidebar" side="left" width={SIDEBAR_WIDTH} maxWidth="calc(100% - 232px)" data-sidebar="">
+      <ResizablePanel label="Sidebar" side="left" size={SIDEBAR_WIDTH} maxSize="calc(100% - 232px)" data-sidebar="">
         {path !== null &&
           TABS.map(({ id, label }) => (
             <div key={id} role="region" aria-label={label} className={cn("min-h-0 flex-1 flex-col", id === activeTab ? "flex" : "hidden")}>

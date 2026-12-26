@@ -7,7 +7,7 @@ from praxis_api.db.engine import engine
 
 # Imported so that their tables are known to SQLModel.metadata.
 from praxis_api.nodes import models  # noqa: F401
-from praxis_api.telemetry import gaps, journal  # noqa: F401
+from praxis_api.telemetry import events, gaps, journal  # noqa: F401
 
 
 def include_object(_object, _name, _type, is_in_database: bool, model) -> bool:

@@ -15,9 +15,11 @@ from praxis_api.nodes.models import create_roots
 from praxis_api.nodes.router import devices_router, nodes_router
 from praxis_api.telemetry.catalog import catalog
 from praxis_api.telemetry.commands import commands_router
+from praxis_api.telemetry.events import events
 from praxis_api.telemetry.journal import journal
 from praxis_api.telemetry.recorder import recorder
 from praxis_api.telemetry.router import telemetry_router
+from praxis_api.telemetry.watch import load_known_devices, watch
 
 MAX_BODY_BYTES = 10_000_000  # the web client accepts schematics of up to 8 MB
 
@@ -28,9 +30,13 @@ async def lifespan(app: FastAPI):
     with Session(engine) as session:
         create_roots(session)
         catalog.refresh(session)
+        load_known_devices(session)
+        events.load(session)
     recording = asyncio.create_task(recorder.run())
     journaling = asyncio.create_task(journal.run())
+    watching = asyncio.create_task(watch())
     yield
+    watching.cancel()
     # Frames that are still queued were not confirmed, so their devices send them again.
     recording.cancel()
     await journal.finish()

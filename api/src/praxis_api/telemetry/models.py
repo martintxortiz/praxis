@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
-from typing import Annotated
+from enum import StrEnum
+from typing import Annotated, Self
 
-from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, model_validator
 
 from praxis_api.nodes.models import DataType
 
@@ -10,6 +11,8 @@ CHANNEL_KEY = r"^[A-Za-z0-9_]{1,128}$"
 DEVICE_ID = r"^[1-9][0-9]{9}$"
 MAX_TEXT_LENGTH = 1024
 MAX_UNIT_LENGTH = 32
+MAX_SYSTEM_LENGTH = 32
+MAX_EVENT_TEXT_LENGTH = 200
 MAX_FRAME_CHARS = 1_000_000
 
 ChannelKey = Annotated[str, Field(pattern=CHANNEL_KEY)]
@@ -23,9 +26,32 @@ Value = (
 )
 
 
+class Level(StrEnum):
+    """How bad an event is, from the least to the most. Everything above `info` is an alert."""
+
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class EventDefinition(BaseModel):
+    """Makes a bool channel an event, which lasts for as long as the channel is true. Stored as `event` in the content of the channel."""
+
+    system: str = Field(min_length=1, max_length=MAX_SYSTEM_LENGTH, pattern=r"^[^\x00]*$")  # its tab. Several devices can share one.
+    level: Level
+    text: str = Field(min_length=1, max_length=MAX_EVENT_TEXT_LENGTH, pattern=r"^[^\x00]*$")
+
+
 class ChannelDefinition(BaseModel):
     unit: str = Field(default="", max_length=MAX_UNIT_LENGTH, pattern=r"^[^\x00]*$")
     type: DataType | None = None  # older devices do not send it
+    event: EventDefinition | None = None
+
+    @model_validator(mode="after")
+    def only_bool_channels_are_events(self) -> Self:
+        if self.event and self.type is not DataType.BOOL:
+            raise ValueError("only a bool channel can be an event")
+        return self
 
 
 class Frame(BaseModel):

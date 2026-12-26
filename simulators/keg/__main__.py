@@ -2,16 +2,41 @@
 
 import logging
 import math
+import sys
+import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
+from pathlib import Path
 
 from device import Device
 
 from . import config
 from .sensors import Gauge, TankSensors
 from .simulation import KegSimulation, Valve
+
+
+@contextmanager
+def claim_device(device_id: int) -> Iterator[None]:
+    """Keep local KEG instances from interleaving samples for the same device."""
+    path = Path(tempfile.gettempdir()) / f"praxis-keg-{device_id}.lock"
+    # Closing the file releases the lock, even if the simulator exits abruptly.
+    with path.open("a+b") as lock:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
+            raise SystemExit(f"KEG is already running for device {device_id}.") from None
+        yield
 
 
 class KegRunner:
@@ -113,8 +138,9 @@ def main() -> None:
         raise ValueError("The sample interval must be positive and finite.")
     runner = KegRunner(KegSimulation())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    device = Device(config.DEVICE_ID, url=config.INGEST_URL, on_connection_lost=runner.close_valves)
-    runner.run(device)
+    with claim_device(config.DEVICE_ID):
+        device = Device(config.DEVICE_ID, url=config.INGEST_URL, on_connection_lost=runner.close_valves)
+        runner.run(device)
 
 
 if __name__ == "__main__":

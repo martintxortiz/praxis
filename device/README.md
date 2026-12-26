@@ -18,6 +18,19 @@ while True:
 - `push` never waits. Without a connection, values are kept in memory (up to 100,000 pushes) and sent later.
   After that the oldest are lost. The API records which ones in the table `telemetry_gap`.
 
+## Events and alerts
+
+```python
+device.create_event("lox_overpressure", system="Propulsion", level="critical", text="LOX tank is above 2.5 bar(a)")
+device.push({"lox_overpressure": pressure > 2.5})  # true for as long as it lasts
+```
+
+- An event is a `bool` channel. It is stored, sent again after a lost connection, and can be shown like any other channel.
+- The web client lists it in the tab of its system. Several devices can write to the same system, each with channels of its own. The name has to be exactly the same.
+- `level` is `info`, `warning` or `critical`. The last two are alerts, which the bar counts while they are active.
+- A noisy sensor near its limit starts the same event many times. Use a lower limit to end it than to start it.
+- `None` means that there is no valid reading. The event stays as it was.
+
 ## Losing the connection
 
 ```python

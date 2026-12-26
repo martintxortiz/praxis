@@ -10,7 +10,16 @@ import json
 from pathlib import Path
 
 from praxis_api.nodes.models import ALLOWED_TYPES, DataType, NodeType, Priority
-from praxis_api.telemetry.models import CHANNEL_KEY, DEVICE_ID, MAX_FRAME_CHARS, MAX_TEXT_LENGTH, MAX_UNIT_LENGTH
+from praxis_api.telemetry.models import (
+    CHANNEL_KEY,
+    DEVICE_ID,
+    MAX_EVENT_TEXT_LENGTH,
+    MAX_FRAME_CHARS,
+    MAX_SYSTEM_LENGTH,
+    MAX_TEXT_LENGTH,
+    MAX_UNIT_LENGTH,
+    Level,
+)
 
 REPOSITORY = Path(__file__).parents[2]
 NOTE = "Written by api/scripts/write_rules.py. Do not edit: change the API and run that again."
@@ -33,6 +42,9 @@ export const DATA_TYPES = {json.dumps(list(DataType))} as const;
 /** Which command goes first when several wait for the same device. Critical ones do not wait at all. */
 export const PRIORITIES = {json.dumps(list(Priority))} as const;
 
+/** How bad an event is, from the least to the most. Everything above "info" is an alert. */
+export const LEVELS = {json.dumps(list(Level))} as const;
+
 export const CHANNEL_KEY = /{CHANNEL_KEY}/;
 
 /** The longest text that a command or a channel can have as its value. */
@@ -43,8 +55,11 @@ export const MAX_TEXT_LENGTH = {MAX_TEXT_LENGTH};
 CHANNEL_KEY = r"{CHANNEL_KEY}"
 DEVICE_ID = r"{DEVICE_ID}"
 PRIORITIES = {json.dumps(list(reversed(Priority)))}  # the most urgent first
+LEVELS = {json.dumps(list(Level))}  # everything above "info" is an alert
 MAX_TEXT_LENGTH = {MAX_TEXT_LENGTH}
 MAX_UNIT_LENGTH = {MAX_UNIT_LENGTH}
+MAX_SYSTEM_LENGTH = {MAX_SYSTEM_LENGTH}
+MAX_EVENT_TEXT_LENGTH = {MAX_EVENT_TEXT_LENGTH}
 MAX_FRAME_CHARS = {MAX_FRAME_CHARS:_}
 """,
 }

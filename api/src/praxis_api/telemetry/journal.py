@@ -25,7 +25,7 @@ class Outcome(StrEnum):
     UNKNOWN = "unknown"  # sent, but there was no answer. It may or may not have been executed, or still be running.
 
 
-def _stored_as_text(type: type[StrEnum]) -> Enum:
+def stored_as_text(type: type[StrEnum]) -> Enum:
     """Stores the values as text, not as a PostgreSQL enum, so that adding one later needs no migration."""
     return Enum(type, native_enum=False, length=32, values_callable=list)
 
@@ -39,11 +39,11 @@ class CommandRecord(SQLModel, table=True):
     device: str = Field(primary_key=True)
     key: str
     value: Any = Field(sa_type=JSON().with_variant(JSONB, "postgresql"), nullable=False)
-    priority: Priority = Field(sa_type=_stored_as_text(Priority))
+    priority: Priority = Field(sa_type=stored_as_text(Priority))
     sender: str | None = None  # empty until users can log in
     sent_at: datetime = Field(sa_type=DateTime(timezone=True), index=True)  # by the clock of the API, like `answered_at`
     answered_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
-    outcome: Outcome = Field(sa_type=_stored_as_text(Outcome))
+    outcome: Outcome = Field(sa_type=stored_as_text(Outcome))
     error: str | None = None
 
 
