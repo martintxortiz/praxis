@@ -39,8 +39,9 @@ const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const ROOT_PAINT: Paint = { fill: "currentColor", stroke: "none", dash: [], cap: "round", join: "round", matrix: IDENTITY };
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
 const PATH_TOKEN = /[a-zA-Z]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
-const TAG = /<\s*(\/?)\s*([a-zA-Z][\w:-]*)((?:\s+[^<>]*?)?)\s*(\/?)\s*>/g;
-const ATTRIBUTE = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+// Every character can match in one way only, here and below. Otherwise the time to give up on broken text explodes with its length.
+const TAG = /<(\/?)([a-zA-Z][\w:-]*)(?=[\s/>])([^<>]*)>/g;
+const ATTRIBUTE = /(?<![\w:.-])([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const LINE_CAPS: readonly CanvasLineCap[] = ["butt", "round", "square"];
 const LINE_JOINS: readonly CanvasLineJoin[] = ["bevel", "miter", "round"];
@@ -49,15 +50,16 @@ const IGNORED_TAGS = new Set(["defs", "clippath", "mask", "pattern", "lineargrad
 
 export function parseSvg(source: string): SvgDrawing | null {
   if (!source.includes("<svg")) return null;
-  const svg = source.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[\s\S]*?>/gi, "");
+  const svg = source.replace(/<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!DOCTYPE[\s\S]*?(?:>|$)/gi, "");
   const shapes: SvgShape[] = [];
   const bounds = new Bounds();
   const parents: Paint[] = [ROOT_PAINT];
   let ignoredDepth = 0;
   let strokeWidth: number | undefined;
 
-  for (const [, closing, rawTag, rawAttributes, selfClosing] of svg.matchAll(TAG)) {
+  for (const [, closing, rawTag, rawAttributes] of svg.matchAll(TAG)) {
     const tag = rawTag.toLowerCase();
+    const selfClosing = rawAttributes.trimEnd().endsWith("/");
     if (IGNORED_TAGS.has(tag)) {
       if (closing) ignoredDepth = Math.max(0, ignoredDepth - 1);
       else if (!selfClosing) ignoredDepth++;
@@ -80,7 +82,7 @@ export function parseSvg(source: string): SvgDrawing | null {
 
   const rect = bounds.rect();
   if (shapes.length === 0 || !rect) return null;
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(svg)?.[1].replace(/\s+/g, " ").trim() ?? "";
+  const title = /<title[^<>]*>([^<]*)/i.exec(svg)?.[1].replace(/\s+/g, " ").trim() ?? "";
   return { title, bounds: rect, strokeWidth: strokeWidth ?? 1.35, shapes };
 }
 
@@ -140,7 +142,7 @@ const multiply = (a: Matrix, b: Matrix): Matrix => [
 ];
 
 const readTransform = (raw: string): Matrix =>
-  [...raw.matchAll(/([a-zA-Z]+)\s*\(([^)]*)\)/g)]
+  [...raw.matchAll(/(?<![a-zA-Z])([a-zA-Z]+)\s*\(([^()]*)\)/g)]
     .map(([, name, args]) => transformMatrix(name.toLowerCase(), readNumbers(args)))
     .reduce(multiply, IDENTITY);
 

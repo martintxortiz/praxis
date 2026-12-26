@@ -60,7 +60,8 @@ export const isLeaf = <T extends TreeName>(node: Node<T>): node is Leaf<T> => no
 export const channelKey = (channel: Pick<Node, "id" | "key">) => channel.key || channel.id;
 
 /** Whether the user can send this command. One without a device counts too: the API refuses it and says why. */
-export const canSend = (node: Node): node is Node & { readonly dataType: DataType } => node.type === "COMMAND" && node.dataType !== null;
+export const canSend = (node: Node): node is Node & { readonly dataType: DataType } =>
+  node.type === "COMMAND" && node.dataType !== null && node.key !== "";
 /** Whether a control on a schematic can send it, which are all on/off. */
 export const isSwitch = (node: Node) => canSend(node) && node.dataType === "bool";
 

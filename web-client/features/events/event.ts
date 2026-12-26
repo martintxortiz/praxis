@@ -1,5 +1,5 @@
 import { LEVELS } from "../../lib/rules.ts";
-import { isFiniteNumber, isRecord, isText } from "../../lib/values.ts";
+import { isFiniteNumber, isRecord, isText, uniqueById } from "../../lib/values.ts";
 
 export type Level = (typeof LEVELS)[number];
 
@@ -19,15 +19,18 @@ export interface LiveEvent {
   readonly end: number | null;
 }
 
+/** Whether `Date` can show it. It throws for anything larger. */
+const isTime = (value: unknown): value is number => isFiniteNumber(value) && Math.abs(value) <= 8.64e15;
+
 /** Reads one event as sent by the API. A level that this page does not know yet counts as critical, so that it is never hidden. */
 function readEvent(raw: unknown): LiveEvent | null {
   if (!isRecord(raw)) return null;
   const { id, system, level, text, start, end } = raw;
-  if (!isText(id) || !isText(system) || typeof text !== "string" || !isFiniteNumber(start) || (end !== null && !isFiniteNumber(end))) return null;
+  if (!isText(id) || !isText(system) || typeof text !== "string" || !isTime(start) || (end !== null && !isTime(end))) return null;
   return { id, system, level: LEVELS.find((other) => other === level) ?? "critical", text, start, end };
 }
 
-export const readEvents = (raw: unknown): LiveEvent[] => (Array.isArray(raw) ? raw.map(readEvent).filter((event) => event !== null) : []);
+export const readEvents = (raw: unknown): LiveEvent[] => (Array.isArray(raw) ? uniqueById(raw.map(readEvent)) : []);
 
 export const isActive = (event: LiveEvent) => event.end === null;
 

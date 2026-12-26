@@ -205,6 +205,33 @@ test("a newer version from the server replaces the content, but never unsaved ch
   assert.match(takeToasts().join(), /1 item could not be read.*changed elsewhere/);
 });
 
+test("a newer version from the server waits while something is dragged, because dropping it would bring the old one back", () => {
+  const editor = open();
+  const newer = { content: { components: [box("z", 0, 0)] }, updatedAt: "3" };
+  editor.showPreview(editor.getState().document);
+  editor.receive(newer);
+  assert.ok(idsIn(editor).includes("a"));
+  editor.clearPreview();
+  editor.receive(newer);
+  assert.deepEqual(idsIn(editor), ["z"]);
+});
+
+test("saving goes on after an unexpected error", async () => {
+  const saved = [];
+  const saver = new Saver(
+    async (value) => (saved.push(value), value),
+    (value) => {
+      if (value === "first") throw new Error("unexpected");
+    },
+  );
+  saver.schedule("first", 1000);
+  await assert.rejects(saver.flush());
+  assert.ok(!saver.isBusy);
+  saver.schedule("second", 1000);
+  await saver.flush();
+  assert.deepEqual(saved, ["first", "second"]);
+});
+
 test("a save tells which version it is based on", async () => {
   const versions = [];
   const editor = open({ ...CONTENT, saveId: "first" }, async (_, version) => (versions.push(version), { ok: true, value: "2" }));

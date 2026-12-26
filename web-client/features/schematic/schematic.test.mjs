@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { channelUnits } from "../channels/units.ts";
 import { findTarget } from "./editing/connect.ts";
+import { hangsFrom } from "./model/connection.ts";
 import { resizeRect, snapMove } from "./editing/snapping.ts";
 import { cloneDocument, createSymbolWidget, createWidget, patchDocument, readDocument, reorder, saveDocument } from "./model/document.ts";
 import { growRect, lineCrossesRect } from "./model/geometry.ts";
@@ -88,6 +89,11 @@ test("unusable property values fall back, and numbers are kept within their limi
   assert.deepEqual([widget.strokeColor, widget.strokeWidth, widget.borderRadius, widget.showLabel], ["#ffffff", 32, 2, false]);
 });
 
+test("positions and sizes stay small enough to work with", () => {
+  const { widgets } = read([{ kind: "label", id: "a", x: 1e300, y: -1e300, width: 1e300, height: 20 }]);
+  assert.deepEqual(rectOf(widgets[0]), { x: 1e7, y: -1e7, width: 10_000, height: 20 });
+});
+
 test("every kind of widget can be created, saved and loaded", () => {
   for (const kind of Object.keys(WIDGETS)) {
     const widget = kind === "symbol" ? createSymbolWidget("flow-valve", { x: 50, y: 50 }) : createWidget(kind, { x: 50, y: 50 });
@@ -158,6 +164,10 @@ test("the scale of a chart has round limits and only changes when it has to", ()
     assert.ok(min < value && value < max);
   }
   assert.deepEqual([5, 0.5, 0.02, 200].map(decimalsOf), [0, 1, 2, 0]);
+  // Such as a time in nanoseconds. Adding a small step to it changes nothing, so the labels would never reach the top.
+  const [low, high] = stableRange(null, 1.7e18, 1.7e18 + 512);
+  assert.ok(high - low > 1e6);
+  assert.deepEqual(stableRange([NaN, NaN], 40.2, 59.9), [38, 62]);
 });
 
 test("a value shows flow at the selected precision with one decimal place by default", (t) => {
@@ -370,6 +380,20 @@ test("hand-placed corners are followed until a widget blocks them", () => {
   assert.notDeepEqual(layoutOf(read([...parts, box("wall", 220, 150)], connections)).routes.get("c"), manual);
 });
 
+test("a line between two ports in the same place does not crash, also with a corner placed by hand", () => {
+  const corner = [{ x: 100, y: 30 }];
+  const { routes } = layoutOf(read([box("a", 0, 0), box("b", 50, 30)], [line("c", at("a", "right"), at("b", "top"), { waypoints: corner })]));
+  assert.ok(routes.get("c").length > 0);
+});
+
+test("lines that each branch from the two before them do not hang the check for loops", () => {
+  const lines = Array.from({ length: 60 }, (_, i) =>
+    line(`l${i}`, i > 0 ? tap(`l${i - 1}`, 0.5) : at("a", "right"), i > 1 ? tap(`l${i - 2}`, 0.5) : at("b", "left")),
+  );
+  assert.ok(!hangsFrom("l59", "other", lines));
+  assert.ok(hangsFrom("l59", "l0", lines));
+});
+
 test("connections that hang from each other in a circle do not hang the router", () => {
   const document = read([box("a", 0, 0)]);
   const [c] = read([box("a", 0, 0), box("b", 200, 0)], [line("c", at("a", "right"), at("b", "left"))]).connections;
@@ -415,6 +439,9 @@ test("shapes of an SVG are measured with their transforms", () => {
 test("broken or hostile SVG text is rejected or read as far as possible, without hanging", () => {
   assert.equal(parseSvg("not an image"), null);
   assert.equal(parseSvg(svg("<script>alert(1)</script>")), null);
+  for (const start of ["<svg><a", "<svg><a ", "<svg>"]) {
+    for (const part of [" ", "a", "/", "a=1 ", "<!--", "<title>"]) assert.equal(parseSvg(`${start}${part.repeat(200_000)}>`), null);
+  }
   for (const d of ["M 0 0 L 10 10 Z 5", "M 0 0 L 10", "M 0 0 C 1 2 3", "L"]) {
     const drawing = parseSvg(svg(`<path d="${d}" stroke="#000"/>`));
     if (drawing) assert.ok(Object.values(drawing.bounds).every(Number.isFinite), d);
@@ -424,6 +451,8 @@ test("broken or hostile SVG text is rejected or read as far as possible, without
 test("symbols survive exporting and importing, and get ids that are not taken", () => {
   const symbol = createSymbol({ name: "My Pump", svg: svg('<circle cx="20" cy="20" r="15" stroke="#fff"/>') }, new Set(["my-pump"]));
   assert.equal(symbol.id, "my-pump-2");
+  const long = "x".repeat(64);
+  assert.equal(createSymbol({ name: long, svg: symbol.svg }, new Set([long, long.slice(0, 60)]))?.id, `${long.slice(0, 60)}-2`);
   assert.deepEqual(readSymbolFile(JSON.parse(saveSymbolFile([symbol]))), [symbol]);
   assert.deepEqual(readSymbolFile({ symbols: [{ id: "../x", name: "x", folder: "x", svg: symbol.svg }] }), []);
 });

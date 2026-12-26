@@ -102,13 +102,16 @@ export function dropBrokenConnections(connections: readonly Connection[], widget
 /** True when `connectionId` is, or hangs off, `ancestorId`. Tapping it from the ancestor would make a loop. */
 export function hangsFrom(connectionId: string, ancestorId: string | undefined, connections: readonly Connection[]): boolean {
   if (!ancestorId) return false;
-  const isAncestor = (id: string, seen: readonly string[]): boolean => {
+  /** Each connection is looked at once, also when several others lead to it. */
+  const seen = new Set<string>();
+  const isAncestor = (id: string): boolean => {
     if (id === ancestorId) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
     const connection = connections.find((c) => c.id === id);
-    if (!connection || seen.includes(id)) return false;
-    return [connection.from, connection.to].some((end) => isTap(end) && isAncestor(end.connectionId, [...seen, id]));
+    return connection !== undefined && [connection.from, connection.to].some((end) => isTap(end) && isAncestor(end.connectionId));
   };
-  return isAncestor(connectionId, []);
+  return isAncestor(connectionId);
 }
 
 /** Whether a connection between these ends is allowed. `editedId` is the connection being changed, if any. */

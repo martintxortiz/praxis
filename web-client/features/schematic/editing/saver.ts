@@ -27,12 +27,15 @@ export class Saver<T, R> {
     clearTimeout(this.timer);
     if (this.isSaving) return;
     this.isSaving = true;
-    while (this.waiting) {
-      const { value } = this.waiting;
-      this.waiting = null;
-      const result = await this.save(value);
-      if (!this.waiting) this.onSaved(result);
+    try {
+      while (this.waiting) {
+        const { value } = this.waiting;
+        this.waiting = null;
+        const result = await this.save(value);
+        if (!this.waiting) this.onSaved(result);
+      }
+    } finally {
+      this.isSaving = false; // Also after an unexpected error, or nothing would ever be saved again.
     }
-    this.isSaving = false;
   }
 }

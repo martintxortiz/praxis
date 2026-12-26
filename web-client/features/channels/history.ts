@@ -15,6 +15,9 @@ const CLOCK_JUMP_MS = 1000;
 /** The API gives the age of a value from here on. Such a value was there before, so its time says nothing about the clock of the device. */
 const OLD_MS = 1000;
 
+/** Longer than the API lets a query run, including its wait for other queries. */
+const TIMEOUT_MS = 30_000;
+
 type Sample = readonly [time: number, value: number | null];
 
 /** The last `range` milliseconds of a channel. Times are Unix milliseconds by the clock of the device, in ascending order. */
@@ -118,7 +121,7 @@ export const readSamples = (raw: unknown): Sample[] =>
 async function fetchSamples(channel: string, range: number): Promise<Sample[]> {
   const start = new Date(Date.now() - range).toISOString();
   const query = new URLSearchParams({ start, step: `${range / 1000 / STEPS}`, limit: "10000" });
-  const response = await fetch(`/api/v1/channels/${encodeURIComponent(channel)}/history?${query}`);
+  const response = await fetch(`/api/v1/channels/${encodeURIComponent(channel)}/history?${query}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) throw new Error(`History request failed (${response.status})`);
   return readSamples(await response.json());
 }

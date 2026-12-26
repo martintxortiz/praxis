@@ -44,7 +44,12 @@ export function resolveRoutes(connections: readonly Connection[], placed: Placem
 }
 
 /** The line between two ends: through the corners placed by hand if it can, otherwise the automatic route. */
-export function routeConnection(start: AttachedEnd, end: AttachedEnd, waypoints: readonly Point[] = [], widgetRects: readonly Rect[]): Point[] {
+export function routeConnection(
+  start: AttachedEnd,
+  end: AttachedEnd,
+  waypoints: readonly Point[] = [],
+  widgetRects: readonly Rect[],
+): readonly Point[] {
   const from = start.facing(waypoints[0] ?? end.point),
     to = end.facing(waypoints[waypoints.length - 1] ?? start.point);
   return routeThrough(from, to, waypoints, widgetRects) ?? routeBetween(from, to, widgetRects);
@@ -90,6 +95,7 @@ function routeThrough(from: RouteEnd, to: RouteEnd, waypoints: readonly Point[],
   const points = [from.point, ...corners, to.point];
   const isDiagonal = someSegment(points, (a, b) => Math.abs(a.x - b.x) > 0.75 && Math.abs(a.y - b.y) > 0.75);
   const route = simplify(points);
+  if (route.length < 2) return null; // Both ends are in the same place.
   return isDiagonal || isBlocked(route, from, to, widgetRects) ? null : route;
 }
 

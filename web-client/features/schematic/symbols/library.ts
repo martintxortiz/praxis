@@ -1,4 +1,4 @@
-import { readStored, writeStored } from "../../../lib/storage.ts";
+import { readStored, subscribeStored, writeStored } from "../../../lib/storage.ts";
 import catalog from "./catalog.json" with { type: "json" };
 import { readSymbolFile, saveSymbol, type SchematicSymbol } from "./symbol.ts";
 
@@ -10,20 +10,27 @@ const byId = (symbols: readonly SchematicSymbol[]) => new Map(symbols.map((symbo
 const builtIn: ReadonlyMap<string, SchematicSymbol> = byId(readSymbolFile(catalog));
 const builtInList: readonly SchematicSymbol[] = [...builtIn.values()];
 const listeners = new Set<() => void>();
-let custom: ReadonlyMap<string, SchematicSymbol> = byId(readSymbolFile(readStored(STORAGE_KEY)));
+const readCustom = (): ReadonlyMap<string, SchematicSymbol> => byId(readSymbolFile(readStored(STORAGE_KEY)));
+let custom = readCustom();
 /** Custom symbols replace built-in ones with the same id, in place. */
 let all: ReadonlyMap<string, SchematicSymbol> = new Map([...builtIn, ...custom]);
 let list: readonly SchematicSymbol[] = [...all.values()];
 
-/** Returns whether the browser stored the change. If not, it is gone after a reload. */
-function setCustom(next: ReadonlyMap<string, SchematicSymbol>): boolean {
+function showCustom(next: ReadonlyMap<string, SchematicSymbol>) {
   custom = next;
   all = new Map([...builtIn, ...custom]);
   list = [...all.values()];
-  const isStored = writeStored(STORAGE_KEY, custom.size > 0 ? { version: 1, symbols: Array.from(custom.values(), saveSymbol) } : null);
   for (const listener of listeners) listener();
-  return isStored;
 }
+
+/** Returns whether the browser stored the change. If not, it is gone after a reload. */
+function setCustom(next: ReadonlyMap<string, SchematicSymbol>): boolean {
+  showCustom(next);
+  return writeStored(STORAGE_KEY, next.size > 0 ? { version: 1, symbols: Array.from(next.values(), saveSymbol) } : null);
+}
+
+// Follows other tabs. Otherwise the next change in this one would delete the symbols that were added there.
+if (typeof window !== "undefined") subscribeStored(STORAGE_KEY, () => showCustom(readCustom()));
 
 export const symbolLibrary = {
   /** `list` returns the same array until something changes, so React can subscribe to it. */

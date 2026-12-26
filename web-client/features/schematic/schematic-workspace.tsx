@@ -29,11 +29,18 @@ function openSchematic(node: StoredNode): CanvasView {
   return view;
 }
 
+/** Makes the browser ask before it closes the page while a change is not saved yet. */
+function keepUnsaved(e: BeforeUnloadEvent) {
+  if ([...opened.values()].some(({ editor }) => editor.hasUnsavedChanges)) e.preventDefault();
+}
+
 export function SchematicWorkspace({ node }: { node: StoredNode }) {
   const [view] = useState(() => openSchematic(node));
   const { editor } = view;
   const isEditing = useEditorState(editor, (state) => state.isEditing);
   useEffect(() => editor.receive(node), [editor, node]);
+  // Never removed, because a failed save also counts after going to another page. Adding the same function again does nothing.
+  useEffect(() => window.addEventListener("beforeunload", keepUnsaved), []);
 
   return (
     <PageFrame

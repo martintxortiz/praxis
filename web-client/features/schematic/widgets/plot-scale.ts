@@ -13,12 +13,14 @@ const PARTS = 10;
 const MARGIN = 0.04;
 /** Zooms in only when the values need less than this part of the height. */
 const SHRINK_BELOW = 0.5;
+/** Smallest height, as a part of the values. Closer together, numbers are too coarse to count from one label to the next. */
+const PRECISION = 1e-11;
 
 /** A range of whole steps around the values. Keeps the previous one while it still fits, so that the scale does not move all the time. */
 export function stableRange(previous: Range | null, min: number, max: number): Range {
-  const span = max - min || Math.abs(max) * 0.1 || 1;
+  const span = Math.max(max - min || Math.abs(max) * 0.1 || 1, Math.max(Math.abs(min), Math.abs(max)) * PRECISION);
   const step = STEPS.find((candidate) => candidate >= span / PARTS) ?? span;
   const next: Range = [Math.floor((min - span * MARGIN) / step) * step, Math.ceil((max + span * MARGIN) / step) * step];
-  if (!previous || min < previous[0] || max > previous[1]) return next;
+  if (!previous || !(min >= previous[0] && max <= previous[1])) return next;
   return next[1] - next[0] < (previous[1] - previous[0]) * SHRINK_BELOW ? next : previous;
 }

@@ -67,7 +67,7 @@ export const chartWidget = defineWidget({
       const { lineColor, lineWidth, curve } = w;
       // Samples of a long time range are further apart than they were measured, by almost two steps at most.
       const maxGap = Math.max(staleMs(w), history.step * 2);
-      drawPlot(painter, history, area, { lineColor, lineWidth, curve, maxGap, padX, fontSize: scaled(10, w.size) });
+      drawPlot(painter, w.id, history, area, { lineColor, lineWidth, curve, maxGap, padX, fontSize: scaled(10, w.size) });
     } else {
       const y = area.y + (area.height - titleSize) / 2;
       painter.text(w.channel ? "No data" : "No channel", { ...area, y, size: titleSize, color: COLORS.muted, align: "center" });

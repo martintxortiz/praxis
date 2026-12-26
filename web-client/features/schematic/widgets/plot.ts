@@ -27,8 +27,16 @@ const TIME_LENGTH = "00:00:00".length;
 const MIN_VALUE_LENGTH = 4;
 const TIME_STEPS_MS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((seconds) => seconds * 1000);
 
+/** The largest side of the canvas of a plot. Zoomed in further it is stretched, because a canvas of 10,000 by 5,000 already takes 200 MB. */
+const MAX_PIXELS = 4096;
+/** While zooming, a plot is stretched instead of drawn again for every step, which takes a few milliseconds for each chart. */
+const ZOOM_REDRAW_MS = 250;
+
 interface Drawn {
   readonly look: string;
+  /** Pixels per canvas unit that it was drawn with. */
+  readonly scale: number;
+  readonly drawnAt: number;
   readonly plot: uPlot;
   readonly shown: Shown;
 }
@@ -41,23 +49,26 @@ interface Shown {
   values: Range | null;
 }
 
-/**
- * The plot of each history, drawn on a canvas of its own that is not on the page.
- * ponytail: two charts of the same channel and time range share one, and draw it again for each other when they look different.
- */
-const plots = new WeakMap<ChannelHistory, Drawn>();
+/** The plot of each chart, by the id of its widget. It is drawn on a canvas of its own that is not on the page. */
+const plots = new WeakMap<ChannelHistory, Map<string, Drawn>>();
 
 /** Draws the history of a channel with a time axis. The plot itself is only drawn again when it changed, not when the view moves. */
-export function drawPlot({ ctx, scale }: Painter, history: ChannelHistory, area: Rect, style: PlotStyle) {
+export function drawPlot({ ctx, scale: zoom }: Painter, id: string, history: ChannelHistory, area: Rect, style: PlotStyle) {
+  const { devicePixelRatio } = window;
+  const scale = Math.min(zoom, MAX_PIXELS / devicePixelRatio / Math.max(area.width, area.height));
   const size = { width: Math.round(area.width * scale), height: Math.round(area.height * scale) };
   if (size.width < MIN_PIXELS || size.height < MIN_PIXELS) return;
 
-  const look = JSON.stringify([size, scale, window.devicePixelRatio, style]);
-  let drawn = plots.get(history);
-  if (drawn?.look !== look) {
+  const ofHistory = plots.get(history) ?? new Map<string, Drawn>();
+  plots.set(history, ofHistory);
+  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style]);
+  let drawn = ofHistory.get(id);
+  // The next step of the time axis draws it sharp again.
+  const isZooming = drawn !== undefined && drawn.scale !== scale && performance.now() - drawn.drawnAt < ZOOM_REDRAW_MS;
+  if (drawn?.look !== look || (drawn.scale !== scale && !isZooming)) {
     const shown: Shown = { version: history.version, end: history.now(), values: drawn?.shown.values ?? null };
-    drawn = { look, shown, plot: createPlot(history, shown, size, scale, style) };
-    plots.set(history, drawn);
+    drawn = { look, scale, drawnAt: performance.now(), shown, plot: createPlot(history, shown, size, scale, style) };
+    ofHistory.set(id, drawn);
   }
   const { plot, shown } = drawn;
   // Moves by whole pixels only. In between, every sample would be blurred a little differently each time, which looks restless.
@@ -69,11 +80,13 @@ export function drawPlot({ ctx, scale }: Painter, history: ChannelHistory, area:
     plot.batch(() => plot.setData([history.times, history.values]));
   }
 
-  // Copied pixel by pixel, because placing it between pixels would blur it.
-  const { a: zoom, e: left, f: top } = ctx.getTransform();
+  // Copied pixel by pixel unless it is stretched, because placing it between pixels would blur it.
+  const { a, e: left, f: top } = ctx.getTransform();
+  const { canvas } = plot.ctx;
+  const stretch = zoom / drawn.scale;
   ctx.save();
   ctx.resetTransform();
-  ctx.drawImage(plot.ctx.canvas, Math.round(area.x * zoom + left), Math.round(area.y * zoom + top));
+  ctx.drawImage(canvas, Math.round(area.x * a + left), Math.round(area.y * a + top), canvas.width * stretch, canvas.height * stretch);
   ctx.restore();
 }
 

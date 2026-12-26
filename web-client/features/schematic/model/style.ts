@@ -16,6 +16,8 @@ export const CORNER_RADIUS = 2;
 /** Limits for editable numbers, as [min, max]. */
 export const LIMITS = {
   widgetSize: [16, 10_000],
+  /** Far beyond any real schematic. Much larger numbers are too coarse to move by a pixel. */
+  position: [-1e7, 1e7],
   labelSize: [8, 72],
   strokeWidth: [0, 32],
   connectionWidth: [1, 24],

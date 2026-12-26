@@ -1,4 +1,4 @@
-import { axisOfDirection, growRect, segmentCrossesRect, type Point, type Rect } from "../model/geometry.ts";
+import { LENGTH, axisOfDirection, growRect, otherAxis, type Axis, type Point, type Rect } from "../model/geometry.ts";
 
 /** Finds the cheapest path along a grid of horizontal and vertical lines (the A* algorithm). */
 
@@ -44,10 +44,8 @@ export function findGridPath(
   const isDone = new Uint8Array(cost.length);
   const distanceLeft = (column: number, row: number) => Math.abs(xs[column] - xs[end.column]) + Math.abs(ys[row] - ys[end.row]);
 
-  // Only obstacles near a grid line can be in the way of a step along it.
-  const roomy = obstacles.map((r) => growRect(r, CLEARANCE));
-  const nearColumn = xs.map((x) => roomy.filter((r) => x > r.x && x < r.x + r.width));
-  const nearRow = ys.map((y) => roomy.filter((r) => y > r.y && y < r.y + r.height));
+  const rowCosts = obstacleCosts("x", xs, ys, obstacles);
+  const columnCosts = obstacleCosts("y", ys, xs, obstacles);
 
   const queue = new PriorityQueue();
   const startState = stateOf(start.column, start.row, start.out);
@@ -66,7 +64,6 @@ export function findGridPath(
 
     const column = columnOf(state),
       row = rowOf(state);
-    const from = { x: xs[column], y: ys[row] };
     for (const direction of DIRECTIONS) {
       const nextColumn = column + direction.x,
         nextRow = row + direction.y;
@@ -74,12 +71,12 @@ export function findGridPath(
       const next = stateOf(nextColumn, nextRow, direction);
       if (isDone[next]) continue;
 
-      const to = { x: xs[nextColumn], y: ys[nextRow] };
       const goesBack = column === start.column && row === start.row && direction.x === -start.out.x && direction.y === -start.out.y;
       const arrivesFromBehind = nextColumn === end.column && nextRow === end.row && direction.x === end.out.x && direction.y === end.out.y;
-      let stepCost = Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+      let stepCost = Math.abs(xs[nextColumn] - xs[column]) + Math.abs(ys[nextRow] - ys[row]);
       if ((next & 1) !== (state & 1)) stepCost += BEND_COST;
-      stepCost += obstacleCost(from, to, direction.x !== 0 ? nearRow[row] : nearColumn[column]);
+      stepCost +=
+        direction.x !== 0 ? rowCosts[row * xs.length + Math.min(column, nextColumn)] : columnCosts[column * ys.length + Math.min(row, nextRow)];
       if (goesBack) stepCost += REVERSE_COST;
       if (arrivesFromBehind) stepCost += REVERSE_COST;
       const total = cost[state] + stepCost;
@@ -97,10 +94,29 @@ export function findGridPath(
   return path.reverse();
 }
 
-/** `roomy` are obstacles that include their clearance. */
-function obstacleCost(from: Point, to: Point, roomy: readonly Rect[]): number {
-  if (roomy.some((r) => segmentCrossesRect(from, to, growRect(r, -CLEARANCE - 0.5)))) return CROSSING_COST;
-  return roomy.some((r) => segmentCrossesRect(from, to, r)) ? TIGHT_GAP_COST : 0;
+/**
+ * What the obstacles add to the cost of every step along `axis`, worked out once because the search asks for each of them many times.
+ * The step that starts at `stops[i]` on `lines[j]` is at `j * stops.length + i`.
+ */
+function obstacleCosts(axis: Axis, stops: readonly number[], lines: readonly number[], obstacles: readonly Rect[]): Float64Array {
+  const costs = new Float64Array(stops.length * lines.length);
+  const cross = otherAxis(axis);
+  const add = (r: Rect, cost: number) => {
+    const start = r[axis],
+      end = start + r[LENGTH[axis]];
+    for (const [j, line] of lines.entries()) {
+      if (line <= r[cross] || line >= r[cross] + r[LENGTH[cross]]) continue;
+      for (let i = 0; i + 1 < stops.length && stops[i] < end; i++) {
+        const index = j * stops.length + i;
+        if (stops[i + 1] > start && costs[index] < cost) costs[index] = cost;
+      }
+    }
+  };
+  for (const r of obstacles) {
+    add(growRect(r, CLEARANCE), TIGHT_GAP_COST);
+    add(growRect(r, -0.5), CROSSING_COST);
+  }
+  return costs;
 }
 
 /** Binary heap: `pop` returns the state with the lowest cost. */

@@ -201,8 +201,8 @@ async function importSymbols(files: readonly File[]): Promise<ImportResult> {
     const text = await file.text().catch(() => "");
     const json = parseJson(text);
     const symbol = json === undefined ? createSymbol({ svg: text, name: nameFromFile(file.name) }, takenIds) : null;
-    if (symbol) takenIds.add(symbol.id);
     const found = symbol ? [symbol] : readSymbolFile(json);
+    for (const { id } of found) takenIds.add(id);
     if (found.length === 0) unreadable.push(file.name);
     imported.push(...found);
   }

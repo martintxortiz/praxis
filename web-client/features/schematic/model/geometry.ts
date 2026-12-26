@@ -46,11 +46,16 @@ export const sameRect = (a: Rect, b: Rect) => (["x", "y", "width", "height"] as 
 /** Smallest rectangle containing every point. */
 export function boundsOf(points: readonly Point[]): Rect | null {
   if (points.length === 0) return null;
-  const xs = points.map((p) => p.x),
-    ys = points.map((p) => p.y);
-  const x = Math.min(...xs),
-    y = Math.min(...ys);
-  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  let { x, y } = points[0],
+    right = x,
+    bottom = y;
+  for (const p of points) {
+    x = Math.min(x, p.x);
+    y = Math.min(y, p.y);
+    right = Math.max(right, p.x);
+    bottom = Math.max(bottom, p.y);
+  }
+  return { x, y, width: right - x, height: bottom - y };
 }
 
 export const unionRects = (rects: readonly Rect[]) => boundsOf(rects.flatMap((r) => [r, { x: r.x + r.width, y: r.y + r.height }]));

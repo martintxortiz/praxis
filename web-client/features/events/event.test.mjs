@@ -14,6 +14,8 @@ test("only valid events are read, and an unknown level is never hidden", () => {
     ],
   );
   assert.deepEqual(readEvents("events"), []);
+  assert.deepEqual(readEvents([raw("late", "info", 1e16, null), raw("later", "info", 1, 1e16)]), [], "no date can show these");
+  assert.equal(readEvents([raw("a", "info", 1, 1), raw("a", "info", 2, 2)]).length, 1);
 });
 
 test("active alerts come first and are the only ones that count", () => {

@@ -1,4 +1,4 @@
-import { clamp, isFiniteNumber, isRecord, isText, roundTo, uniqueById } from "../../../lib/values.ts";
+import { clamp, isFiniteNumber, isRecord, isText, randomId, roundTo, uniqueById } from "../../../lib/values.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { saveSymbol } from "../symbols/symbol.ts";
 import { definitionOf, isWidgetKind, rectOf, type Widget, type WidgetKind } from "../widgets/registry.ts";
@@ -6,6 +6,7 @@ import { symbolOf } from "../widgets/symbol.ts";
 import { areJoinable, connectionFields, connectionTest, dropBrokenConnections, isTap, type Connection, type ConnectionEnd } from "./connection.ts";
 import { readFields, savedFields } from "./fields.ts";
 import { SIDES, translate, unionRects, type Point } from "./geometry.ts";
+import { LIMITS } from "./style.ts";
 import { widgetEnd } from "./ports.ts";
 
 /** Widgets are drawn in order, so the last one is in front. Documents are never modified, only replaced. */
@@ -43,6 +44,8 @@ export const saveDocument = ({ widgets, connections }: SchematicDocument): Saved
   connections: connections.map(saveConnection),
 });
 
+const readPosition = (value: number) => clamp(value, ...LIMITS.position);
+
 function readWidget(raw: unknown): Widget | null {
   if (!isRecord(raw)) return null;
   const { kind: savedKind = "channel", asset, symbol, title, borderWidth, orientation } = raw;
@@ -58,8 +61,8 @@ function readWidget(raw: unknown): Widget | null {
     embedded: symbol,
     rotation: raw.rotation ?? (orientation === "vertical" ? 90 : 0),
   };
-  const isSize = (value: unknown) => (isFiniteNumber(value) && value > 0 ? value : undefined);
-  const base = { id: raw.id, kind, x: raw.x, y: raw.y, width: isSize(raw.width), height: isSize(raw.height) };
+  const isSize = (value: unknown) => (isFiniteNumber(value) && value > 0 ? Math.min(value, LIMITS.widgetSize[1]) : undefined);
+  const base = { id: raw.id, kind, x: readPosition(raw.x), y: readPosition(raw.y), width: isSize(raw.width), height: isSize(raw.height) };
   const widget = { ...base, ...readFields(definition.fields, values) } as Widget;
   return (definition.isUsable?.(widget) ?? true) ? widget : null;
 }
@@ -115,7 +118,9 @@ function readEnd(raw: unknown, widgets: ReadonlyMap<string, Widget>): Connection
 
 function readWaypoints(raw: unknown): Point[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const points = raw.flatMap((p) => (isRecord(p) && isFiniteNumber(p.x) && isFiniteNumber(p.y) ? [{ x: roundTo(p.x, 2), y: roundTo(p.y, 2) }] : []));
+  const points = raw.flatMap((p) =>
+    isRecord(p) && isFiniteNumber(p.x) && isFiniteNumber(p.y) ? [{ x: roundTo(readPosition(p.x), 2), y: roundTo(readPosition(p.y), 2) }] : [],
+  );
   return points.length === raw.length ? points : undefined;
 }
 
@@ -125,7 +130,7 @@ function readWaypoints(raw: unknown): Point[] | undefined {
 export function createWidget(kind: WidgetKind, center: Point, values: Readonly<Record<string, unknown>> = {}): Widget {
   const definition = definitionOf(kind);
   const widget = {
-    id: crypto.randomUUID(),
+    id: randomId(),
     kind,
     x: 0,
     y: 0,
@@ -157,7 +162,7 @@ export function createChannelWidgets(channels: readonly { readonly key: string; 
 
 export const createConnection = (from: ConnectionEnd, to: ConnectionEnd): Connection => ({
   kind: "connection",
-  id: crypto.randomUUID(),
+  id: randomId(),
   from,
   to,
   ...readFields(connectionFields, {}),
@@ -268,7 +273,7 @@ export function copySelection({ widgets, connections }: SchematicDocument, ids: 
 
 /** A copy with new ids, moved by `offset`. */
 export function cloneDocument({ widgets, connections }: SchematicDocument, offset: Point): SchematicDocument {
-  const newIds = new Map([...widgets, ...connections].map(({ id }) => [id, crypto.randomUUID() as string]));
+  const newIds = new Map([...widgets, ...connections].map(({ id }) => [id, randomId()]));
   const newId = (id: string) => newIds.get(id) ?? id;
   const move = (p: Point) => ({ x: Math.round(p.x + offset.x), y: Math.round(p.y + offset.y) });
   const cloneEnd = (end: ConnectionEnd) =>

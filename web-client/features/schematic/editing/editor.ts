@@ -27,6 +27,7 @@ import { placeWidgets, type Layout, type PlacedWidget } from "../model/ports.ts"
 import { anchorJunctions, moveAnchors, type JunctionAnchors } from "../routing/junctions.ts";
 import { applyAnchors, resolveRoutes } from "../routing/routes.ts";
 import { CONNECTION_LOST, type Result } from "../../../lib/result.ts";
+import { randomId } from "../../../lib/values.ts";
 import { rectOf, type Widget } from "../widgets/registry.ts";
 import { decodeBlueprint, encodeBlueprint, isBlueprint, writeClipboard } from "./blueprint.ts";
 import { createHistory, record, redo, undo, type History } from "./history.ts";
@@ -88,8 +89,8 @@ export class SchematicEditor {
   /** Time of the newest version on the server that this editor knows about. */
   private updatedAt: string;
   /** The result of a retry replaces the error it followed. */
-  private readonly saveToastId = crypto.randomUUID();
-  private readonly id = crypto.randomUUID();
+  private readonly saveToastId = randomId();
+  private readonly id = randomId();
   private openedSaveId: unknown;
   private readonly listeners = new Set<() => void>();
   /** The document as it would be if the user let go now, while something is being dragged. */
@@ -209,9 +210,17 @@ export class SchematicEditor {
 
   // Changing the document
 
-  /** Takes over a newer version from the server, unless there are changes here that still have to be saved. */
+  /** Whether closing the page now would lose changes. */
+  get hasUnsavedChanges() {
+    return this.saver.isBusy || this.current.saveError !== null;
+  }
+
+  /**
+   * Takes over a newer version from the server, unless there are changes here that still have to be saved, or something is being dragged:
+   * dropping it would replace the newer version with the older one that the drag started from.
+   */
   receive({ content, updatedAt }: StoredVersion) {
-    if (updatedAt <= this.updatedAt || this.saver.isBusy || this.current.saveError) return;
+    if (updatedAt <= this.updatedAt || this.hasUnsavedChanges || this.preview) return;
     this.updatedAt = updatedAt;
     this.openedSaveId = content.saveId;
     const { document, skipped } = readDocument(content);
@@ -415,6 +424,7 @@ export class SchematicEditor {
     let skipped = 0;
     if (isBlueprint(text) && text !== clipboard?.text) {
       const read = readDocument((await decodeBlueprint(text)) ?? {});
+      if (!this.current.isEditing) return; // Edit mode was left in the meantime.
       const copied = read.document;
       if (copied.widgets.length === 0) {
         this.notify({ type: "error", text: "Couldn’t paste, because the copied schematic parts are damaged or incomplete." });

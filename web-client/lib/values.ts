@@ -13,6 +13,9 @@ export function roundTo(value: number, decimals: number): number {
   return Math.round(value * scale) / scale;
 }
 
+/** `crypto.randomUUID` does not exist on pages without HTTPS, such as Praxis at the address of a computer in the local network. */
+export const randomId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, "0")).join("");
+
 /** Copy of `source` with `item` added, or removed if it was already there. */
 export function toggled<T>(source: ReadonlySet<T>, item: T): Set<T> {
   const next = new Set(source);

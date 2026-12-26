@@ -120,7 +120,9 @@ const areIds = (ids: unknown): ids is readonly string[] => Array.isArray(ids) &&
 
 async function changeNodes(changes: Parameters<typeof patchNodes>[0]): Promise<Result> {
   const result = await patchNodes(changes);
-  refreshTrees(); // Also after a failure, because that may come from a tree that is out of date.
+  // Also after a refusal, because that may come from a tree that is out of date. Without an answer there is nothing newer to show,
+  // and the open page would be replaced by an error.
+  if (result.ok || result.status !== undefined) refreshTrees();
   return result.ok ? success(undefined) : result;
 }
 

@@ -103,7 +103,8 @@ function uniqueId(name: string, takenIds: ReadonlySet<string>): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  const base = isSymbolId(slug) ? slug : `symbol-${slug || "custom"}`.slice(0, 60);
+  // Leaves room for the number, because longer ids are not valid.
+  const base = (isSymbolId(slug) ? slug : `symbol-${slug || "custom"}`).slice(0, 60);
   let id = base;
   for (let n = 2; takenIds.has(id); n++) id = `${base}-${n}`;
   return id;

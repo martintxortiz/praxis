@@ -36,6 +36,9 @@ export const MIN_STUB = 2;
 const ALIGNED = 0.5;
 const SAME_POINT = 0.25;
 const MAX_GRID_OBSTACLES = 32;
+const MAX_KEPT_ROUTES = 2000;
+/** Routes by everything they depend on. While something is dragged, most lines stay the same from one frame to the next. */
+const keptRoutes = new Map<string, readonly Point[]>();
 
 /** Drops repeated points and points in the middle of a straight line. */
 export function simplify(points: readonly Point[]): Point[] {
@@ -62,7 +65,7 @@ const cornerTowards = (from: RouteEnd, target: Point): Point => {
   return pointOn(axis, target[axis], from.point[otherAxis(axis)]);
 };
 
-export function routeBetween(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]): Point[] {
+export function routeBetween(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]): readonly Point[] {
   const area = relevantArea(from, to, widgetRects);
   const corners = simpleShapes(from, to).find((shape) => {
     const line = [from.edge, ...shape, to.edge];
@@ -132,7 +135,17 @@ function stubLength(end: RouteEnd, obstacles: readonly Rect[]): number {
   return gap <= 1 ? 0 : gap / 2;
 }
 
-function routeOnGrid(from: RouteEnd, to: RouteEnd, { obstacles, bounds }: Area): Point[] {
+function routeOnGrid(from: RouteEnd, to: RouteEnd, area: Area): readonly Point[] {
+  const key = JSON.stringify([from, to, area.obstacles]);
+  const kept = keptRoutes.get(key);
+  if (kept) return kept;
+  const route = searchGrid(from, to, area);
+  if (keptRoutes.size >= MAX_KEPT_ROUTES) keptRoutes.clear();
+  keptRoutes.set(key, route);
+  return route;
+}
+
+function searchGrid(from: RouteEnd, to: RouteEnd, { obstacles, bounds }: Area): Point[] {
   const first = step(from.edge, from.out, stubLength(from, obstacles));
   const last = step(to.edge, to.out, stubLength(to, obstacles));
   const nearby = nearestObstacles(from, to, obstacles);
@@ -187,7 +200,7 @@ function gridLines(axis: Axis, ends: readonly [number, number], bounds: Rect, ob
 const nearestIndex = (lines: readonly number[], target: number) => lines.indexOf(lowestBy(lines, (line) => Math.abs(line - target))!);
 
 /** Route to a point that is not attached to anything, for a connection that is still being drawn. */
-export function routeToPoint(from: RouteEnd, target: Point, widgetRects: readonly Rect[]): Point[] {
+export function routeToPoint(from: RouteEnd, target: Point, widgetRects: readonly Rect[]): readonly Point[] {
   const { edge } = from;
   if (along(edge, target, from.out) >= 0) {
     const corner = cornerTowards(from, target);
