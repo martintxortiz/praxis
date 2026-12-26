@@ -21,7 +21,6 @@ from websockets.sync.client import connect
 
 load_dotenv()
 
-ORIGIN = "http://localhost:3000"
 START = 1_798_000_000_123_456_000
 
 
@@ -57,11 +56,12 @@ class TelemetryTests(unittest.TestCase):
             port = free.getsockname()[1]
         cls.api = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "praxis_api.main:app", "--port", str(port), "--log-level", "critical"],
-            env=os.environ | {"DATABASE_URL": url.render_as_string(hide_password=False), "ALLOWED_ORIGINS": ORIGIN, "COMMAND_DEVICES": "1000000001, 1000000002"},
+            env=os.environ | {"DATABASE_URL": url.render_as_string(hide_password=False), "COMMAND_DEVICES": "1000000001, 1000000002"},
         )
         cls.addClassCleanup(cls.api.wait)
         cls.addClassCleanup(cls.api.terminate)
         cls.ws = f"ws://127.0.0.1:{port}/api/v1/ws"
+        cls.origin = f"http://127.0.0.1:{port}"
         cls.http = httpx.Client(base_url=f"http://127.0.0.1:{port}/api/v1")
         for _ in range(100):
             try:
@@ -100,12 +100,12 @@ class TelemetryTests(unittest.TestCase):
         records = self.http.get("/commands", params={"key": key}).raise_for_status().json()
         return [(r["device"], r["value"], r["priority"], r["outcome"], r["error"], r["answered_at"] is not None) for r in records]
 
-    def device(self, name: str, live_from: int = 0):
-        return connect(f"{self.ws}/ingest/{name}?live_from={live_from}")
+    def device(self, name: str, live_from: int = 0, session: str = ""):
+        return connect(f"{self.ws}/ingest/{name}?live_from={live_from}&session={session}")
 
     @contextmanager
     def viewer(self, *channels: str):
-        with connect(f"{self.ws}/live", origin=ORIGIN) as viewer:
+        with connect(f"{self.ws}/live", origin=self.origin) as viewer:
             viewer.send(json.dumps({"channels": channels}))
             yield viewer
 
@@ -229,11 +229,25 @@ class TelemetryTests(unittest.TestCase):
                 self.wait_for_ack(device, 4)
                 self.send(device, 5, {"l_a": 1, "l_b": 1})
                 seen = receive_until(viewer, lambda seen: seen["values"])
-                self.assertEqual((seen["values"], seen["times"]), ({"l_a": 1}, {"l_a": START // 10**6}))
+                self.assertEqual((seen["values"], seen["times"]), ({"l_a": 1}, {"l_a": (START + 5000) / 10**6}))
                 self.send(device, 6, {"l_b": 2})
                 viewer.send(json.dumps({"channels": ["l_a", "l_b"]}))
                 receive_until(viewer, lambda seen: seen["values"] == {"l_a": 1, "l_b": 2})
             receive_until(viewer, lambda seen: seen["values"] == {"l_a": None, "l_b": None})
+
+    def test_other_sites_cannot_send_commands(self) -> None:
+        """Browsers only let another site send JSON after asking for permission, which the API never gives."""
+        with self.device("1000000001") as device:
+            self.announce(device, c_site="bool")
+            for type in (None, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"):
+                headers = {"Content-Type": type} if type else {}
+                answer = self.http.post("/commands/c_site", content='{"value": true}', headers=headers)
+                self.assertEqual(answer.status_code, 422, type)
+            with self.assertRaises(TimeoutError):
+                device.recv(timeout=0.3)
+        asked = {"Origin": "https://evil.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+        answer = self.http.options("/commands/c_site", headers=asked)
+        self.assertNotIn("access-control-allow-origin", answer.headers)
 
     def test_bad_input_is_refused(self) -> None:
         with self.device("2000000006") as device:
@@ -242,11 +256,72 @@ class TelemetryTests(unittest.TestCase):
                         '{"seq":0,"time":1,"values":{"b_x":[1]}}', '{"seq":0,"time":99999999999999999999,"values":{"b_x":1}}'):
                 device.send(bad)
                 self.assertIn("error", json.loads(device.recv(timeout=5)), bad)
+            device.send(" " * 1_000_001)
+            self.assertIn("error", json.loads(device.recv(timeout=5)))
             self.send(device, 0, {"b_ok": 1}, time_ns=2**63 - 1)  # and the connection still works
             self.wait_for_ack(device, 0)
-        for path, origin in [("ingest/2000000006", ORIGIN), ("ingest/simulator", None), ("ingest/123", None), ("live", "http://evil.example"), ("live", None)]:
+        for path, origin in [("ingest/2000000006", self.origin), ("ingest/simulator", None), ("ingest/123", None), ("live", "http://evil.example"), ("live", None)]:
             with self.assertRaises(InvalidStatus, msg=(path, origin)), connect(f"{self.ws}/{path}", origin=origin):
                 pass
+
+    def test_a_proxy_can_be_between_the_page_and_the_api(self) -> None:
+        headers = {"X-Forwarded-Host": "praxis.example.com"}
+        with connect(f"{self.ws}/live", origin="https://praxis.example.com", additional_headers=headers) as viewer:
+            self.assertEqual(json.loads(viewer.recv(timeout=5)), {"values": {}})
+        with self.assertRaises(InvalidStatus), connect(f"{self.ws}/live", origin="https://evil.example", additional_headers=headers):
+            pass
+
+    def test_viewers_get_the_peaks_between_two_messages(self) -> None:
+        with self.viewer("k_a") as viewer, self.device("2000000013") as device:
+            for seq in range(400):
+                self.send(device, seq, {"k_a": 500 if seq == 201 else -500 if seq == 207 else 20 + seq % 2})
+            newest = START // 10**6 + 0.456 + 0.399
+            seen: list[list] = []
+            while not seen or seen[-1][0] < newest - 0.0005:
+                message = json.loads(viewer.recv(timeout=5))
+                peaks = message.get("peaks", {}).get("k_a", [])
+                self.assertLessEqual(len(peaks), 2)
+                seen += peaks
+                if "k_a" in message["values"]:
+                    seen.append([message["times"]["k_a"], message["values"]["k_a"]])
+        self.assertTrue({500, -500} <= {value for _, value in seen})
+        self.assertEqual(seen, sorted(seen, key=lambda sample: sample[0]))
+        self.assertLess(len(seen), 400)
+
+    def test_missing_frames_are_recorded(self) -> None:
+        def gaps() -> list[tuple]:
+            return self.query("SELECT session, first_seq, frames, after IS NULL FROM telemetry_gap WHERE device = '2000000014' ORDER BY session, first_seq")
+
+        with self.device("2000000014", session="a") as device:
+            for seq in (0, 1, 5):
+                self.send(device, seq, {"g_a": seq})
+            self.wait_for_ack(device, 5)
+        with self.device("2000000014", session="a") as device:
+            for seq in (4, 5, 6, 10):  # some are sent again, and then the device had to forget some
+                self.send(device, seq, {"g_a": seq})
+            self.wait_for_ack(device, 10)
+        with self.device("2000000014", session="b") as device:  # the program started again
+            self.send(device, 0, {})
+            self.wait_for_ack(device, 0)
+        with self.device("2000000014", session="c") as device:
+            self.send(device, 3, {})
+            self.wait_for_ack(device, 3)
+        with self.device("2000000014") as device:  # an older device
+            self.send(device, 7, {})
+            self.wait_for_ack(device, 7)
+        self.assertEqual(gaps(), [("a", 2, 3, False), ("a", 7, 3, False), ("c", 0, 3, True)])
+
+    def test_samples_that_are_already_stored_do_not_stop_new_ones(self) -> None:
+        with self.device("2000000015") as device:
+            self.send(device, 0, {"r_a": 1, "r_b": "x"})
+            self.wait_for_ack(device, 0)
+        self.sql("SELECT compress_chunk(chunk, if_not_compressed => true) FROM show_chunks('sample') AS chunk")  # as after a day
+        with self.device("2000000015") as device:
+            self.send(device, 0, {"r_a": 2, "r_b": "y", "r_c": None})
+            self.send(device, 1, {"r_a": 3})
+            self.wait_for_ack(device, 1)
+        stored = self.query("SELECT channel, value, text FROM sample WHERE channel LIKE 'r\\_%%' ORDER BY channel, time")
+        self.assertEqual(stored, [("r_a", 1, None), ("r_a", 3, None), ("r_b", None, "x"), ("r_c", None, None)])
 
     def test_live_values_continue_while_the_database_fails(self) -> None:
         with self.viewer("f_a") as viewer, self.device("2000000007") as device:
@@ -261,6 +336,96 @@ class TelemetryTests(unittest.TestCase):
             self.wait_for_ack(device, 0)
         self.assertEqual(self.http.get("/health").json() | {"timestamp": ""}, {"status": "ok", "timestamp": "", "is_storing": True, "queued_samples": 0})
         self.assertEqual(len(self.http.get("/channels/f_a/history").json()), 1)
+
+    def test_slow_history_does_not_stop_other_requests(self) -> None:
+        with ThreadPoolExecutor(20) as pool, self.db.connect() as connection:
+            connection.exec_driver_sql("BEGIN")
+            connection.exec_driver_sql("LOCK TABLE sample")  # no history request can finish
+            waiting = [pool.submit(self.http.get, "/channels/slow_a/history") for _ in range(20)]
+            time.sleep(1)
+            try:
+                self.assertEqual(self.http.get("/nodes", params={"tree": "Devices"}, timeout=3).status_code, 200)
+            finally:
+                connection.exec_driver_sql("COMMIT")
+            self.assertEqual({request.result().status_code for request in waiting}, {200})
+
+    def test_health_shows_when_the_database_does_not_answer(self) -> None:
+        with self.device("2000000016") as device, self.db.connect() as connection:
+            connection.exec_driver_sql("BEGIN")
+            connection.exec_driver_sql("LOCK TABLE sample")
+            for seq in range(7):  # storing waits for the lock
+                self.send(device, seq, {"stuck_a": seq})
+                time.sleep(1)
+            health = self.http.get("/health").json()
+            self.assertEqual((health["status"], health["is_storing"]), ("degraded", False))
+            connection.exec_driver_sql("COMMIT")
+            self.wait_for_ack(device, 6)
+        self.assertEqual(self.http.get("/health").json()["status"], "ok")
+
+    def test_a_problem_with_the_tree_does_not_stop_samples(self) -> None:
+        with self.device("2000000017") as device:  # more channels than PostgreSQL accepts parameters
+            names = [f"w_{i:x}" for i in range(66_000)]
+            self.send(device, 0, dict.fromkeys(names, 1))
+            for seq in range(1, 60):
+                self.send(device, seq, {})
+                time.sleep(0.5)
+                if self.query("SELECT 1 FROM sample WHERE channel = 'w_0'"):
+                    break
+            else:
+                self.fail("The frame was not stored")
+        self.sql("DELETE FROM node WHERE name LIKE 'w\\_%%'")
+        # Not possible through the API, but nothing in the database prevents it.
+        self.sql("INSERT INTO node (id, name, type, content, created_at, updated_at) "
+                 "VALUES (gen_random_uuid(), 'broken', 'COMMAND', '{\"key\": [1], \"devices\": null}', now(), now())")
+        try:
+            with self.device("1000000001") as device:
+                device.send(json.dumps({"commands": {"c_beside_broken": {"type": "bool"}}}))
+                self.send(device, 0, {"w_after": 1})
+                self.wait_for_ack(device, 0)
+        finally:
+            self.sql("DELETE FROM node WHERE name = 'broken'")
+        self.assertEqual(len(self.http.get("/channels/w_after/history").json()), 1)
+
+    def test_values_that_would_make_a_channel_wrong_are_not_stored(self) -> None:
+        def stored(channel: str) -> list:
+            return [sample["value"] for sample in self.http.get(f"/channels/{channel}/history").json()]
+
+        def send(device, seq: int, values: dict, **channels: str) -> str:
+            channels = {name: {"type": type} for name, type in channels.items()}
+            device.send(json.dumps({"seq": seq, "time": START + seq * 1000, "values": values, "channels": channels}))
+            answer = json.loads(device.recv(timeout=5))
+            if "error" in answer:
+                self.wait_for_ack(device, seq)
+            return answer.get("error", "")
+
+        with self.device("2000000018") as first, self.device("2000000019") as second:
+            self.assertEqual(send(first, 0, {"v_f": 1.5, "v_i": 1}, v_f="float", v_i="int"), "")
+            error = send(first, 1, {"v_f": "OPEN", "v_i": 2**53 + 1, "v_ok": 1})
+            self.assertIn("v_f: 'OPEN' is not a valid float", error)
+            self.assertIn("v_i", error)
+            self.assertEqual(send(first, 2, {"v_i": 1.5, "v_f": None}), "", "reported once")
+            self.assertIn("2000000018", send(second, 3, {"v_f": 100, "v_second": 1}, v_f="str"))
+        self.assertEqual((stored("v_f"), stored("v_i"), stored("v_ok"), stored("v_second")), ([None, 1.5], [1], [1], [1]))
+        with self.device("2000000019") as second:  # hardware can be replaced
+            self.assertEqual(send(second, 4, {"v_f": 100}), "")
+        self.assertEqual(stored("v_f"), [100, None, 1.5])
+
+    def test_two_folders_can_never_be_inside_each_other(self) -> None:
+        root = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["type"] == "ROOT")
+        with ThreadPoolExecutor(2) as pool:
+            for _ in range(30):
+                a, b = (self.http.post("/nodes", json={"name": "m", "type": "GROUP", "parent_id": root["id"]}).json()["id"] for _ in "ab")
+                moves = [pool.submit(self.http.patch, f"/nodes/{x}", json={"parent_id": y}) for x, y in ((a, b), (b, a))]
+                self.assertEqual(sorted(move.result().status_code for move in moves), [200, 422])
+
+    def test_changes_to_an_old_version_are_refused(self) -> None:
+        root = next(n for n in self.http.get("/nodes", params={"tree": "Workspaces"}).json() if n["type"] == "ROOT")
+        node = self.http.post("/nodes", json={"name": "s", "type": "SCHEMATIC", "parent_id": root["id"]}).json()
+        self.assertEqual(self.http.post("/nodes", json={"name": "\0", "type": "GROUP", "parent_id": root["id"]}).status_code, 422)
+        for name, status in [("first", 200), ("second", 409)]:
+            change = {"name": name, "expected_updated_at": node["updated_at"]}
+            self.assertEqual(self.http.patch(f"/nodes/{node['id']}", json=change).status_code, status)
+        self.assertEqual(self.http.get(f"/nodes/{node['id']}").json()["name"], "first")
 
     def announce(self, device, **commands: str) -> None:
         device.send(json.dumps({"commands": {name: {"type": type} for name, type in commands.items()}}))
@@ -359,9 +524,10 @@ class TelemetryTests(unittest.TestCase):
             self.http.patch(f"/nodes/{folder['id']}", json={"archived": True}).raise_for_status()
             self.assertEqual(self.command("c_moved", 1).status_code, 404)
             self.http.patch(f"/nodes/{folder['id']}", json={"archived": False}).raise_for_status()
-            broken = node["content"] | {"devices": [["1"]]}  # must only break itself
-            self.http.patch(f"/nodes/{node['id']}", json={"content": broken}).raise_for_status()
+            self.sql(f"UPDATE node SET content = content || '{{\"devices\": [[\"1\"]]}}' WHERE id = '{node['id']}'")  # must only break itself
+            self.http.patch(f"/nodes/{node['id']}", json={"content": node["content"] | {"description": "Moved"}}).raise_for_status()
             self.assertEqual(self.command("c_moved", 1).status_code, 404)
+            self.sql(f"UPDATE node SET content = content || '{{\"devices\": [\"1000000001\"]}}' WHERE id = '{node['id']}'")
             self.http.patch(f"/nodes/{node['id']}", json={"content": node["content"]}).raise_for_status()
             self.assertEqual(self.command("c_moved", 1).status_code, 422)
 
@@ -413,6 +579,11 @@ class TelemetryTests(unittest.TestCase):
             self.announce(first, c_abort="bool")
             with self.device("1000000002") as second:
                 self.announce(second, c_abort="bool")
+                self.assertEqual(devices(), ["1000000001", "1000000002"])
+                # A user saves what they read before the second device registered.
+                node = next(n for n in self.http.get("/nodes", params={"type": "COMMAND"}).json() if n["name"] == "c_abort")
+                old = {"content": node["content"] | {"devices": ["1000000001"], "description": "Stops everything"}}
+                self.http.patch(f"/nodes/{node['id']}", json=old).raise_for_status()
                 self.assertEqual(devices(), ["1000000001", "1000000002"])
                 for ok, outcome in [(True, "succeeded"), (False, "failed")]:
                     response = pool.submit(self.command, "c_abort", True)

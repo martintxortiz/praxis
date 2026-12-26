@@ -1,73 +1,100 @@
 import asyncio
 import logging
+import time
+from collections.abc import Callable
+from datetime import datetime
 
+from psycopg.errors import UniqueViolation
+from sqlalchemy import ARRAY, String, any_, cast
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlmodel import Session, col, select
 
 from praxis_api.db.engine import engine
 from praxis_api.nodes.models import DataType, Node, NodeType, Tree, find_device
 from praxis_api.telemetry.catalog import catalog
+from praxis_api.telemetry.gaps import find_gaps
 from praxis_api.telemetry.hub import DeviceLink, hub
-from praxis_api.telemetry.models import Announcement, ChannelDefinition, Frame
+from praxis_api.telemetry.models import Announcement, ChannelDefinition, Frame, sample_time
 
 logger = logging.getLogger("uvicorn.error")
 
-MAX_QUEUED_SAMPLES = 1_000_000  # roughly 100 MB
+MAX_QUEUED_BYTES = 250_000_000
+# Roughly what a message takes in memory: a part for each message, and a part for each of its characters.
+BYTES_PER_MESSAGE = 1000
+BYTES_PER_CHARACTER = 6
 BATCH_SAMPLES = 20_000
 RETRY_SECONDS = 1
+STUCK_SECONDS = 5  # a batch that takes longer means that the database does not answer
 
-INSERT_SAMPLES = """
+COPY_SAMPLES = "COPY sample (time, channel, value, text, device) FROM STDIN (FORMAT BINARY)"
+SAMPLE_TYPES = ("timestamptz", "text", "float8", "text", "text")
+INSERT_NEW_SAMPLES = """
 INSERT INTO sample (time, channel, value, text, device)
-SELECT 'epoch'::timestamptz + us * '1 microsecond'::interval, channel, value, text, device
-FROM unnest(%s::bigint[], %s::text[], %s::float8[], %s::text[], %s::text[]) AS row (us, channel, value, text, device)
+SELECT * FROM unnest(%s::timestamptz[], %s::text[], %s::float8[], %s::text[], %s::text[])
 ON CONFLICT DO NOTHING
 """
+
+type Row = tuple[datetime, str, float | None, str | None, str]
 
 
 class Recorder:
     """Stores frames in the order they arrive. A frame is confirmed to its device only once it is committed."""
 
     def __init__(self) -> None:
-        self.is_storing = True
         self.queued_samples = 0  # including the batch that is being stored
-        self._queue: asyncio.Queue[tuple[DeviceLink, Frame | Announcement]] = asyncio.Queue()
+        self._queued_bytes = 0
+        self._has_failed = False
+        self._storing_since: float | None = None
+        self._queue: asyncio.Queue[tuple[DeviceLink, Frame | Announcement, int]] = asyncio.Queue()
         self._registered: set[str] = set()  # channels
         self._registered_devices: set[str] = set()
 
     @property
+    def is_storing(self) -> bool:
+        """False while the database refuses a batch, or does not answer."""
+        is_stuck = self._storing_since is not None and time.monotonic() - self._storing_since > STUCK_SECONDS
+        return not self._has_failed and not is_stuck
+
+    @property
     def is_full(self) -> bool:
-        return self.queued_samples >= MAX_QUEUED_SAMPLES
+        return self._queued_bytes >= MAX_QUEUED_BYTES
 
     @property
     def has_caught_up(self) -> bool:
-        return self.queued_samples < MAX_QUEUED_SAMPLES / 2
+        return self._queued_bytes < MAX_QUEUED_BYTES / 2
 
-    def add(self, link: DeviceLink, frame: Frame) -> None:
-        self.queued_samples += len(frame.values)
-        self._queue.put_nowait((link, frame))
-
-    def register(self, link: DeviceLink, announcement: Announcement) -> None:
-        """Adds the commands of a device to the tree. In the same queue as frames, so that both never create the same folder."""
-        self._queue.put_nowait((link, announcement))
+    def add(self, link: DeviceLink, message: Frame | Announcement, characters: int) -> None:
+        """Queues a message that was `characters` long. The commands of a device are in the same queue as frames, so that both
+        never create the same folder."""
+        size = BYTES_PER_MESSAGE + BYTES_PER_CHARACTER * characters
+        self.queued_samples += _count_samples(message)
+        self._queued_bytes += size
+        self._queue.put_nowait((link, message, size))
 
     async def run(self) -> None:
         while True:
-            batch = [await self._queue.get()]
-            samples = _count_samples(batch[0][1])
-            while samples < BATCH_SAMPLES and not self._queue.empty():
-                batch.append(self._queue.get_nowait())
-                samples += _count_samples(batch[-1][1])
+            link, message, size = await self._queue.get()
+            batch, samples = [(link, message)], _count_samples(message)
+            while samples < BATCH_SAMPLES and len(batch) < BATCH_SAMPLES and not self._queue.empty():
+                link, message, more = self._queue.get_nowait()
+                batch.append((link, message))
+                samples += _count_samples(message)
+                size += more
 
             # Never gives up on a batch: frames are checked on arrival, so a failure is the database's and not theirs.
             while True:
+                self._storing_since = time.monotonic()
                 try:
                     has_changed_tree = await asyncio.to_thread(self._store, batch)
                     break
                 except Exception:
-                    self.is_storing = False
+                    self._has_failed = True
                     logger.exception("Could not store %d samples, trying again", samples)
                     await asyncio.sleep(RETRY_SECONDS)
-            self.is_storing = True
+            self._has_failed = False
+            self._storing_since = None
             self.queued_samples -= samples
+            self._queued_bytes -= size
             if has_changed_tree:
                 hub.tree_version += 1
             for link, message in batch:
@@ -81,13 +108,14 @@ class Recorder:
             for link, message in messages
             if isinstance(message, Announcement)
         }
-        rows = [
-            (frame.time // 1000, channel, None, value, link.device_id)
-            if isinstance(value, str)
-            else (frame.time // 1000, channel, value if value is None else float(value), None, link.device_id)
-            for link, frame in batch
-            for channel, value in frame.values.items()
-        ]
+        rows: list[Row] = []
+        for link, frame in batch:
+            measured_at = sample_time(frame.time)
+            for channel, value in frame.values.items():
+                if isinstance(value, str):
+                    rows.append((measured_at, channel, None, value, link.device_id))
+                else:
+                    rows.append((measured_at, channel, value if value is None else float(value), None, link.device_id))
         devices = {channel: device for _, channel, _, _, device in rows if channel not in self._registered}
         definitions: dict[str, ChannelDefinition] = {}
         types: dict[str, DataType] = {}
@@ -100,18 +128,18 @@ class Recorder:
                     types[channel] = DataType(type(value).__name__)
         types |= {channel: definition.type for channel, definition in definitions.items() if definition.type}
         new_devices = {link.device_id for link, _ in messages} - self._registered_devices
-        if not rows and not devices and not commands and not new_devices:
-            return False
         with Session(engine) as session:
-            has_changed_tree = _add_devices(session, new_devices)
-            if devices and _update_tree(session, devices, definitions, types):
+            has_changed_tree = _change_tree(session, lambda: _add_devices(session, new_devices))
+            if devices and _change_tree(session, lambda: _update_tree(session, devices, definitions, types)):
                 has_changed_tree = True
-            if commands and _update_commands(session, commands):
+            if commands and _change_tree(session, lambda: _update_commands(session, commands)):
                 has_changed_tree = True
             if rows:
-                columns = tuple(list(column) for column in zip(*rows, strict=True))
-                session.connection().exec_driver_sql(INSERT_SAMPLES, columns)
+                _store_samples(session, rows)
+            gaps = [(gap.device, gap.frames, gap.after or "the start", gap.before) for gap in find_gaps(session, batch)]
             session.commit()
+            for gap in gaps:
+                logger.warning("Device %s: %d frames are missing between %s and %s", *gap)
             # When this fails, the whole batch is stored again, which is harmless. Then only `is_stale` still knows of the change.
             if has_changed_tree or catalog.is_stale:
                 catalog.is_stale = True
@@ -123,8 +151,35 @@ class Recorder:
         return has_changed_tree
 
 
+def _store_samples(session: Session, rows: list[Row]) -> None:
+    """Stores samples, except those that are already stored."""
+    connection = session.connection()
+    try:
+        # COPY is several times faster, but fails when any sample is already there. That is rare: only after a lost connection.
+        with connection.begin_nested(), connection.connection.cursor() as cursor, cursor.copy(COPY_SAMPLES) as copy:
+            copy.set_types(SAMPLE_TYPES)
+            for row in rows:
+                copy.write_row(row)
+    except UniqueViolation:
+        columns = tuple(list(column) for column in zip(*rows, strict=True))
+        connection.exec_driver_sql(INSERT_NEW_SAMPLES, columns)
+
+
 def _count_samples(message: Frame | Announcement) -> int:
     return len(message.values) if isinstance(message, Frame) else 0
+
+
+def _change_tree(session: Session, change: Callable[[], bool]) -> bool:
+    """Makes a change to the tree, and returns whether there was any. One that is not possible is skipped, because a problem with
+    one node must never stop the samples of every device. Trouble with the database itself is raised, to try the batch again."""
+    try:
+        with session.begin_nested():
+            return change()
+    except Exception as error:
+        if isinstance(error, SQLAlchemyError) and not isinstance(error, (DataError, IntegrityError)):
+            raise
+        logger.exception("Could not update the tree. The samples are stored without it")
+        return False
 
 
 def _add_devices(session: Session, ids: set[str]) -> bool:
@@ -146,7 +201,8 @@ def _update_tree(
     New channels go in a folder named after their device. Where a channel is, and whether it is archived, is up to the user.
     """
     key = col(Node.content)["key"].as_string()
-    existing = session.exec(select(Node).where(key.in_(devices))).all()
+    is_known = key == any_(cast(list(devices), ARRAY(String)))  # one parameter, because PostgreSQL accepts at most 65,535
+    existing = session.exec(select(Node).where(is_known).order_by(col(Node.id)).with_for_update(key_share=True)).all()
     has_changes = False
     for node in existing:
         channel = node.content["key"]
@@ -177,7 +233,9 @@ def _update_tree(
 def _update_commands(session: Session, announced: dict[str, dict[str, DataType]]) -> bool:
     """Lists on every command the devices that have it. `announced` has all the commands of each device that connected."""
     has_changes = False
-    nodes = list(session.exec(select(Node).where(Node.type == NodeType.COMMAND)).all())
+    # Locked, so that nobody changes them between reading and writing. The order prevents a deadlock with `update_nodes`.
+    query = select(Node).where(Node.type == NodeType.COMMAND).order_by(col(Node.id)).with_for_update(key_share=True)
+    nodes = list(session.exec(query).all())
     for device, commands in sorted(announced.items()):
         for node in nodes:
             name, before = node.content.get("key"), node.content.get("devices", [])

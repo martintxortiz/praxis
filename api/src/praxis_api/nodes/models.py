@@ -4,7 +4,7 @@ from random import randint
 from typing import Any, Self
 from uuid import UUID
 
-from pydantic import model_validator
+from pydantic import AwareDatetime, model_validator
 from sqlalchemy import JSON, Enum, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Session, SQLModel, col, select
@@ -91,6 +91,12 @@ class NodeUpdate(SQLModel):
     content: dict[str, Any] | None = None
     archived: bool | None = None
     updated_by: str | None = None
+    # The `updated_at` of the version that these changes are based on. When it is not the newest anymore, nothing is changed.
+    expected_updated_at: AwareDatetime | None = None
+
+    @property
+    def is_move(self) -> bool:
+        return self.parent_id is not None
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> Self:
@@ -98,6 +104,12 @@ class NodeUpdate(SQLModel):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
+
+
+class NodeChange(NodeUpdate):
+    """One of several changes that are made together."""
+
+    id: UUID
 
 
 def create_roots(session: Session) -> None:

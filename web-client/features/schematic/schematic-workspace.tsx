@@ -24,7 +24,7 @@ const opened = new Map<string, CanvasView>();
 
 function openSchematic(node: StoredNode): CanvasView {
   const view =
-    opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content) => saveSchematic(node.id, content), showToast), sendFromSchematic);
+    opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content, version) => saveSchematic(node.id, content, version), showToast), sendFromSchematic);
   opened.set(node.id, view);
   return view;
 }

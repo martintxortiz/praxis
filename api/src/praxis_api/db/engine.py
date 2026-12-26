@@ -27,7 +27,10 @@ def _database_url() -> str | URL:
     )
 
 
+# For everything in the background: storing telemetry, the journal and migrations.
 engine = create_engine(_database_url(), pool_pre_ping=True)
+# For HTTP requests. Separate, so that slow requests cannot hold up telemetry. The web client gives up after 10 seconds too.
+request_engine = create_engine(_database_url(), pool_pre_ping=True, connect_args={"options": "-c statement_timeout=10s"})
 
 
 def migrate_database() -> None:
@@ -38,5 +41,5 @@ def migrate_database() -> None:
 
 
 def get_session() -> Generator[Session, None, None]:
-    with Session(engine) as session:
+    with Session(request_engine) as session:
         yield session

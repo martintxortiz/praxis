@@ -34,15 +34,24 @@ export class ChannelHistory {
     return Date.now() + (this.clockOffset ?? 0) - DELAY_MS;
   }
 
+  /** Adds what happened between the newest value and the one before it. The clock only follows the newest. */
+  addPeaks(peaks: readonly Sample[]) {
+    for (const [time, value] of peaks) if (value !== null) this.append(time, value);
+  }
+
   add(time: number, value: number) {
+    this.append(time, value);
+    const offset = time - Date.now();
+    const change = offset - (this.clockOffset ?? Infinity);
+    this.clockOffset = Math.abs(change) > CLOCK_JUMP_MS ? offset : offset - change * (1 - CLOCK_SMOOTHING);
+  }
+
+  private append(time: number, value: number) {
     // Later samples are from before the clock of the device was set back, or mark a gap that turned out not to be one.
     while (this.times.length > 0 && this.times[this.times.length - 1] >= time) this.remove(this.times.length - 1);
     this.times.push(time);
     this.values.push(value);
     this.thinOut();
-    const offset = time - Date.now();
-    const change = offset - (this.clockOffset ?? Infinity);
-    this.clockOffset = Math.abs(change) > CLOCK_JUMP_MS ? offset : offset - change * (1 - CLOCK_SMOOTHING);
   }
 
   /** Interrupts the line after the last value. */
@@ -103,7 +112,7 @@ export const readSamples = (raw: unknown): Sample[] =>
 async function fetchSamples(channel: string, range: number): Promise<Sample[]> {
   const start = new Date(Date.now() - range).toISOString();
   const query = new URLSearchParams({ start, step: `${range / 1000 / STEPS}`, limit: "10000" });
-  const response = await fetch(`/api/channels/${encodeURIComponent(channel)}/history?${query}`);
+  const response = await fetch(`/api/v1/channels/${encodeURIComponent(channel)}/history?${query}`);
   if (!response.ok) throw new Error(`History request failed (${response.status})`);
   return readSamples(await response.json());
 }
@@ -133,6 +142,7 @@ function start(channel: string, range: number): Shared {
   };
   const stopValues = telemetry.subscribe(channel, () => {
     const value = numberOf(telemetry.latest(channel));
+    history.addPeaks(telemetry.peaks(channel).map(([time, peak]) => [time, numberOf(peak)]));
     if (value === null) history.interrupt();
     else history.add(telemetry.time(channel) ?? Date.now(), value);
     notify();

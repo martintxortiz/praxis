@@ -8,6 +8,7 @@ import { DIALOG_FIELD, INPUT } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
 import type { DataType } from "@/features/nodes/node";
 import { cn } from "@/lib/cn";
+import { MAX_TEXT_LENGTH } from "@/lib/rules";
 import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue, sendCommand } from "./commands";
 import { formatTelemetry, telemetry } from "./telemetry";
 
@@ -112,7 +113,7 @@ function ValueControl({ id, dataType, text, onChange }: { id: string; dataType: 
       id={id}
       type="text"
       required
-      maxLength={1024} // The most that the API accepts.
+      maxLength={MAX_TEXT_LENGTH}
       data-autofocus
       autoComplete="off"
       spellCheck={false}

@@ -11,7 +11,7 @@ import type { CommandOutcome, sendCommand } from "@/features/channels/commands";
 import { channelHistory } from "@/features/channels/history";
 import { telemetry } from "@/features/channels/telemetry";
 import { ArchiveDialog } from "@/features/nodes/archive-dialog";
-import { DATA_TYPES, type DataType } from "@/features/nodes/node";
+import type { DataType } from "@/features/nodes/node";
 import { notGroupedToast, notSavedToast, updatedToast } from "@/features/nodes/node-dialog";
 import { notMovedToast } from "@/features/nodes/node-tree";
 import { encodeBlueprint } from "@/features/schematic/editing/blueprint";
@@ -20,6 +20,7 @@ import { importToast } from "@/features/schematic/panels/assets-panel";
 import { SYMBOLS_NOT_STORED } from "@/features/schematic/panels/symbol-dialog";
 import { sendFromSchematic } from "@/features/schematic/send-command";
 import { CONNECTION_LOST, failure, success } from "@/lib/result";
+import { DATA_TYPES } from "@/lib/rules";
 
 /**
  * Runs the real code of the app with made-up answers, so that what shows here is what the user gets.
@@ -97,7 +98,7 @@ function dropConnection() {
 function restoreConnection() {
   if (telemetry.url === DEAD_URL) telemetry.setUrl(realUrl);
 }
-/** The name is not a valid channel, so the server refuses the request. */
+/** The name is not a valid channel, so the API refuses the request. */
 const failHistory = () => channelHistory.subscribe("not a channel", 1000, () => {})();
 
 // Trees

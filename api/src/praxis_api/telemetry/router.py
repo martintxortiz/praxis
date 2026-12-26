@@ -3,26 +3,36 @@ import json
 import logging
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator
 from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from pydantic import AwareDatetime, BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import text
+from starlette.datastructures import Headers
 
 from praxis_api.db.base import utcnow
 from praxis_api.nodes.router import SessionDep
 from praxis_api.telemetry.clock import ClockWatch
-from praxis_api.telemetry.hub import DeviceLink, Reading, hub
+from praxis_api.telemetry.hub import DeviceLink, Viewer, hub
 from praxis_api.telemetry.journal import Outcome, record_end
-from praxis_api.telemetry.models import Announcement, Channel, ChannelKey, CommandResult, DeviceId, Frame, ResultMessage, Sample
+from praxis_api.telemetry.models import (
+    MAX_FRAME_CHARS,
+    Announcement,
+    Channel,
+    ChannelKey,
+    CommandResult,
+    DeviceId,
+    Frame,
+    ResultMessage,
+    Sample,
+)
 from praxis_api.telemetry.recorder import recorder
 
 logger = logging.getLogger("uvicorn.error")
 
-MAX_FRAME_CHARS = 1_000_000
 # The IDs of the devices that may take commands: the simulator, unless set otherwise. Devices and users are not authenticated yet,
 # so real hardware has to wait.
 COMMAND_DEVICES = {id.strip() for id in os.environ.get("COMMAND_DEVICES", "1000000001").split(",")}
@@ -30,29 +40,19 @@ CommandMessage: TypeAdapter[Announcement | ResultMessage] = TypeAdapter(Announce
 # Both sides send something every second. Longer silence means the connection is dead, even if it still looks open.
 SILENCE_SECONDS = 5
 HEARTBEAT_SECONDS = 1
+# How many history requests run at once. The others wait, so that slow ones leave connections for everything else.
+HISTORY_TURNS = asyncio.Semaphore(8)
 LIVE_INTERVAL_SECONDS = 0.02  # at most 50 updates per second, so that devices sending 20 per second do not lose any in between
 
 
-def _origin(address: str) -> str | None:
-    """The part of an address that browsers send as the origin. HTTPS unless given."""
-    address = address.strip()
-    url = urlsplit(address if "://" in address else f"https://{address}")
-    return f"{url.scheme}://{url.netloc.lower()}" if url.scheme in {"http", "https"} and url.netloc else None
+def _is_own_page(headers: Headers) -> bool:
+    """Whether a page of Praxis itself opens the WebSocket. Browsers do not protect those from other sites, so the API has to.
 
+    The page and the API have the same address for the browser. A proxy in between passes that on as X-Forwarded-Host.
+    """
+    page = urlsplit(headers.get("origin", "")).netloc.lower()
+    return page != "" and page in {headers.get("host", "").lower(), headers.get("x-forwarded-host", "").lower()}
 
-def _allowed_origins(env: Mapping[str, str] = os.environ) -> set[str]:
-    """Pages that may read live values. Browsers do not protect WebSockets from other sites, so the API has to."""
-    configured = env.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
-    origins = {_origin(address) for address in configured}
-    for key in ("SERVICE_URL_WEB_3000", "SERVICE_URL_WEB", "SERVICE_FQDN_WEB_3000", "SERVICE_FQDN_WEB"):  # set by Coolify
-        for address in env.get(key, "").split(","):
-            origin = _origin(address)
-            # With HTTPS its proxy answers, and port 3000 only exists behind that.
-            origins.add(origin.removesuffix(":3000") if origin and origin.startswith("https:") else origin)
-    return {origin for origin in origins if origin}
-
-
-ALLOWED_ORIGINS = _allowed_origins()
 
 HISTORY = """
 SELECT time, coalesce(to_jsonb(text), to_jsonb(value)) AS value FROM sample
@@ -73,17 +73,20 @@ telemetry_router = APIRouter()
 
 
 @telemetry_router.websocket("/ws/ingest/{device_id}")
-async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> None:
+async def ingest(
+    socket: WebSocket, device_id: DeviceId, live_from: int = 0, session: Annotated[str, Query(max_length=64)] = ""
+) -> None:
     """Receives the frames of a device, and answers `{"ack": seq}` once everything up to `seq` is stored.
 
     Frames before `live_from` were measured while the device was offline: they are stored, but not shown as live.
+    `session` is different every time the program on the device starts. With it, missing frames are noticed, see `gaps.py`.
     A device that takes commands also sends `{"commands": {name: {"type": "bool"}}}` when it connects. It then gets
     `{"command": {"id", "name", "value", "priority", "start_within"}}`, and answers `{"result": {"id", "ok", "error"}}`.
     """
     if "origin" in socket.headers:  # a web page, not a device
         return await socket.close(1008)
     await socket.accept()
-    link = DeviceLink(device_id, socket)
+    link = DeviceLink(device_id, socket, session)
     acks = asyncio.create_task(_send_acks(socket, link))
     clock = ClockWatch(device_id)
     logger.info("Device %s connected", device_id)
@@ -94,8 +97,10 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
             async with asyncio.timeout(SILENCE_SECONDS):
                 message = await socket.receive_text()
                 if len(message) > MAX_FRAME_CHARS:
-                    reason = "sent a frame that is too big"
-                    break
+                    # Only refuses this frame. Without the connection, the device would send the same one again forever.
+                    logger.error("Device %s sent a frame of %d characters, which is too big", device_id, len(message))
+                    await socket.send_json({"error": f"A frame can have at most {MAX_FRAME_CHARS} characters"})
+                    continue
                 try:
                     frame = _parse(message)
                 except ValidationError as error:
@@ -104,10 +109,14 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
                     await socket.send_json({"error": problem})
                     continue
                 if not isinstance(frame, Frame):
-                    if refusal := _receive_command_message(link, frame):
+                    if refusal := _receive_command_message(link, frame, len(message)):
                         await socket.send_json({"error": refusal})
                     continue
-                if frame.seq < live_from:
+                is_live = frame.seq >= live_from
+                if refusal := hub.refuse(link, frame, is_live):
+                    logger.error("Device %s sent values that are not stored: %s", device_id, refusal)
+                    await socket.send_json({"error": refusal})
+                if not is_live:
                     while recorder.is_full:
                         await asyncio.sleep(LIVE_INTERVAL_SECONDS)
                 else:
@@ -120,7 +129,7 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
                         reason = "has to resend what could not be stored"
                         break
                 if not skips_storing:
-                    recorder.add(link, frame)
+                    recorder.add(link, frame, len(message))
     except WebSocketDisconnect:
         pass
     except KeyError:
@@ -146,7 +155,7 @@ def _parse(message: str) -> Frame | Announcement | ResultMessage:
             raise error from None
 
 
-def _receive_command_message(link: DeviceLink, message: Announcement | ResultMessage) -> str | None:
+def _receive_command_message(link: DeviceLink, message: Announcement | ResultMessage, characters: int) -> str | None:
     """Handles what a device sends about commands. Returns why it is refused, or None."""
     if isinstance(message, ResultMessage):
         if not link.finish(message.result.id, message.result):
@@ -157,7 +166,7 @@ def _receive_command_message(link: DeviceLink, message: Announcement | ResultMes
         return f"The device {link.device_id} is not in COMMAND_DEVICES, so it cannot take commands"
     link.commands = {name: definition.type for name, definition in message.commands.items()}
     hub.commandable[link.device_id] = link
-    recorder.register(link, message)
+    recorder.add(link, message, characters)
     return None
 
 
@@ -184,23 +193,22 @@ class Subscription(BaseModel):
 async def live(socket: WebSocket) -> None:
     """Sends current values to a viewer: `{"values": {key: value}, "times": {key: Unix ms}}` with only what changed, at a fixed rate.
 
+    A channel that changed more than once since the last message also has `"peaks": {key: [[Unix ms, value]]}`, with the lowest
+    and highest of the values in between.
+
     The viewer sends `{"channels": [key]}` to choose the channels, which replaces its previous choice.
     `"treeChanged": true` is added when a device added channels to the tree.
     """
-    origin = socket.headers.get("origin")
-    if origin not in ALLOWED_ORIGINS:
-        logger.warning("Rejected live WebSocket from origin %r", origin)
+    if not _is_own_page(socket.headers):
+        logger.warning("Rejected live WebSocket from origin %r", socket.headers.get("origin"))
         return await socket.close(1008)
     await socket.accept()
-    channels: list[str] = []
-    sent_version = 0
+    viewer = Viewer()
 
     async def receive_subscriptions() -> None:
-        nonlocal channels, sent_version
         try:
             while True:
-                channels = Subscription.model_validate_json(await socket.receive_text()).channels
-                sent_version = 0  # send the current value of all of them
+                hub.show(viewer, Subscription.model_validate_json(await socket.receive_text()).channels)
         except (WebSocketDisconnect, ValidationError, KeyError):
             return
 
@@ -209,17 +217,16 @@ async def live(socket: WebSocket) -> None:
     sent_at = 0.0
     try:
         while not receiving.done():
-            changed: dict[str, Reading] = {}
-            if hub.version > sent_version:
-                changed = {
-                    channel: reading
-                    for channel in channels
-                    if (reading := hub.latest.get(channel)) and reading.version > sent_version
-                }
-                sent_version = hub.version
-            message: dict[str, object] = {"values": {channel: reading.value for channel, reading in changed.items()}}
+            changed, viewer.changes = viewer.changes, {}
+            message: dict[str, object] = {"values": {channel: readings[-1].value for channel, readings in changed.items()}}
             if changed:
-                message["times"] = {channel: reading.time // 1_000_000 for channel, reading in changed.items()}
+                message["times"] = {channel: _milliseconds(readings[-1].time) for channel, readings in changed.items()}
+            if peaks := {
+                channel: [(_milliseconds(reading.time), reading.value) for reading in readings[:-1]]
+                for channel, readings in changed.items()
+                if len(readings) > 1
+            }:
+                message["peaks"] = peaks
             if hub.tree_version != tree_version:
                 tree_version = hub.tree_version
                 message["treeChanged"] = True
@@ -232,6 +239,11 @@ async def live(socket: WebSocket) -> None:
         pass
     finally:
         receiving.cancel()
+        hub.show(viewer, [])
+
+
+def _milliseconds(nanoseconds: int) -> float:
+    return nanoseconds // 1000 / 1000  # with microseconds, to keep the order of samples that are close together
 
 
 @telemetry_router.get("/channels", response_model=list[Channel], tags=["Channels"])
@@ -245,7 +257,12 @@ def list_channels(session: SessionDep):
     ).mappings().all()
 
 
-@telemetry_router.get("/channels/{key}/history", response_model=list[Sample], tags=["Channels"])
+async def wait_for_turn() -> AsyncIterator[None]:
+    async with HISTORY_TURNS:
+        yield
+
+
+@telemetry_router.get("/channels/{key}/history", response_model=list[Sample], tags=["Channels"], dependencies=[Depends(wait_for_turn)])
 def channel_history(
     key: ChannelKey,
     session: SessionDep,

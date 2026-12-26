@@ -7,7 +7,13 @@ const RETRY_MS = 1000;
 /** The API sends something every second. After a longer silence the connection is dead, even if the browser still calls it open. */
 const SILENCE_MS = 5000;
 
+/** A value and when it was measured, in Unix milliseconds by the clock of the device. */
+type Peak = readonly [time: number, value: TelemetryValue];
+const NO_PEAKS: readonly Peak[] = [];
+
 const isValue = (value: unknown): value is TelemetryValue => value === null || ["number", "string", "boolean"].includes(typeof value);
+
+const isPeak = (peak: unknown): peak is Peak => Array.isArray(peak) && isFiniteNumber(peak[0]) && isValue(peak[1]);
 
 /**
  * Live values from the API, over one WebSocket for the whole page. It opens when first needed and reconnects by itself.
@@ -18,10 +24,12 @@ export function createLiveSource(initialUrl = "") {
   const listeners = new Map<string, Set<() => void>>();
   const values = new Map<string, TelemetryValue>();
   const times = new Map<string, number>();
+  const peaks = new Map<string, readonly Peak[]>();
   const stateListeners = new Set<() => void>();
   const treeListeners = new Set<() => void>();
   const bytes = { received: 0, sent: 0 };
   let url = initialUrl;
+  let revision = 0;
   let state: ConnectionState = "connecting";
   let socket: WebSocket | null = null;
   let isStarted = false;
@@ -103,6 +111,8 @@ export function createLiveSource(initialUrl = "") {
     closed?.close();
     const lost = [...values.keys()];
     values.clear();
+    peaks.clear();
+    revision++;
     setState(next);
     for (const channel of lost) notify(channel);
   }
@@ -115,11 +125,16 @@ export function createLiveSource(initialUrl = "") {
     if (!isRecord(message)) return;
     if (isRecord(message.values)) {
       const measuredAt = isRecord(message.times) ? message.times : {};
+      const newPeaks = isRecord(message.peaks) ? message.peaks : {};
+      revision++;
       for (const [channel, value] of Object.entries(message.values)) {
         if (!listeners.has(channel) || !isValue(value)) continue;
         const time = measuredAt[channel];
         values.set(channel, value);
         times.set(channel, isFiniteNumber(time) ? time : Date.now());
+        const between = newPeaks[channel];
+        if (Array.isArray(between)) peaks.set(channel, between.filter(isPeak));
+        else peaks.delete(channel);
         notify(channel);
       }
     }
@@ -155,6 +170,10 @@ export function createLiveSource(initialUrl = "") {
     latest: (channel: string) => values.get(channel),
     /** When the latest value was measured, in Unix milliseconds by the clock of the device. */
     time: (channel: string) => times.get(channel),
+    /** The lowest and highest value between the latest value and the one before it, from old to new. For signals that change quickly. */
+    peaks: (channel: string) => peaks.get(channel) ?? NO_PEAKS,
+    /** Goes up whenever any value may have changed. */
+    revision: () => revision,
     /** Calls `listener` whenever the channel has a new value. Returns the function that stops it. */
     subscribe(channel: string, listener: () => void) {
       const channelListeners = listeners.get(channel) ?? new Set();
@@ -166,6 +185,8 @@ export function createLiveSource(initialUrl = "") {
         listeners.delete(channel);
         values.delete(channel);
         times.delete(channel);
+        peaks.delete(channel);
+        revision++;
         queueChoice();
       };
     },

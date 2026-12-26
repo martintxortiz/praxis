@@ -205,6 +205,25 @@ test("a newer version from the server replaces the content, but never unsaved ch
   assert.match(takeToasts().join(), /1 item could not be read.*changed elsewhere/);
 });
 
+test("a save tells which version it is based on", async () => {
+  const versions = [];
+  const editor = open({ ...CONTENT, saveId: "first" }, async (_, version) => (versions.push(version), { ok: true, value: "2" }));
+  const save = async () => {
+    select(editor, editor.getState().document.widgets[0].id);
+    editor.nudge({ x: 1, y: 0 });
+    editor.flush();
+    await pause();
+  };
+  await save();
+  editor.receive({ content: { ...CONTENT, saveId: "second" }, updatedAt: "3" });
+  await save();
+  assert.deepEqual(
+    versions.map(({ openedSaveId }) => openedSaveId),
+    ["first", "second"],
+  );
+  assert.equal(new Set(versions.map(({ editor }) => editor)).size, 1);
+});
+
 test("only the latest version is saved when several arrive during a save", async () => {
   const saved = [],
     reported = [];

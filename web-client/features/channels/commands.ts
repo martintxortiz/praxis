@@ -1,6 +1,7 @@
 import type { Message } from "@/components/ui/message";
 import type { ToastOptions } from "@/components/ui/toast";
-import { CONNECTION_LOST } from "../../lib/result.ts";
+import { CONNECTION_LOST, errorMessage } from "../../lib/result.ts";
+import { isFiniteNumber, isRecord, isText } from "../../lib/values.ts";
 import type { DataType } from "../nodes/node.ts";
 import { formatTelemetry } from "./telemetry.ts";
 
@@ -85,19 +86,45 @@ export function outcomeToasts(
   };
 }
 
-/** Longer than the server waits for the API. */
+const isProblem = (value: unknown): value is DeviceProblem => isRecord(value) && isText(value.device) && isText(value.text);
+
+/** Longer than the API waits for the devices. */
 const TIMEOUT_MS = 12_000;
 
-/** Sends a value to every device that registered the command, and waits for their answers. Never tries again by itself. */
+/**
+ * Sends a value to every device that registered the command, and waits for their answers. Never tries again by itself.
+ * Not a Server Action, because the browser sends those one at a time: an urgent command would wait for whatever is still being saved.
+ */
 export async function sendCommand(key: string, value: CommandValue): Promise<CommandOutcome> {
+  const unknown: CommandOutcome = { outcome: "unknown", devices: 0, confirmed: 0, problems: [], error: CONNECTION_LOST.error };
+  let response: Response;
+  let data: unknown;
   try {
-    const response = await fetch(`/api/commands/${key}`, {
+    response = await fetch(`/api/v1/commands/${encodeURIComponent(key)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ value }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (response.ok) return (await response.json()) as CommandOutcome;
-  } catch {} // The same as an answer that cannot be used: it may have been sent.
-  return { outcome: "unknown", devices: 0, confirmed: 0, problems: [], error: CONNECTION_LOST.error };
+    data = await response.json();
+  } catch {
+    return unknown; // Also when only the answer got lost: it may have been sent.
+  }
+  if (!response.ok) {
+    const error = errorMessage(data);
+    // Only a 4xx of the API promises that nothing was sent. After any other problem the device may have received it.
+    const isRejected = error !== null && response.status >= 400 && response.status < 500;
+    // "rejected" already says that nothing was sent.
+    return isRejected
+      ? { ...unknown, outcome: "rejected", error: error.replace(/ ?Nothing was sent\.$/, "") }
+      : { ...unknown, error: error ?? unknown.error };
+  }
+  const { outcome, devices, confirmed, problems } = isRecord(data) ? data : {};
+  return {
+    outcome: outcome === "succeeded" || outcome === "failed" ? outcome : "unknown",
+    devices: isFiniteNumber(devices) ? devices : 0,
+    confirmed: isFiniteNumber(confirmed) ? confirmed : 0,
+    problems: Array.isArray(problems) ? problems.filter(isProblem) : [],
+    error: "",
+  };
 }

@@ -131,6 +131,24 @@ test("a value is sized to fit the unit of its channel", (t) => {
   assert.ok(rectOf(widget).width > width);
 });
 
+test("a value that changes length keeps its width for a while, so that the pipes around it stay in place", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  let value = 9.9;
+  t.mock.method(telemetry, "latest", () => value);
+  const widget = createWidget("channel", { x: 0, y: 0 }, { channel: "flicker", precision: 9 });
+  const widthOf = (next) => {
+    value = next;
+    return rectOf(widget).width;
+  };
+  const narrow = widthOf(9.9);
+  const wide = widthOf(1234567.8);
+  assert.ok(wide > narrow);
+  t.mock.timers.tick(9000);
+  assert.equal(widthOf(9.9), wide);
+  t.mock.timers.tick(1000);
+  assert.equal(widthOf(9.9), narrow);
+});
+
 // Editing
 
 test("an edit changes only the items that have the property, and nothing when the value is the same", () => {

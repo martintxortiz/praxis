@@ -47,6 +47,19 @@ test("many samples in a short time are thinned out, but never the peaks", (t) =>
   ]);
   history.add(2000, 3);
   assert.equal(history.times.length, 4);
+  const clock = history.now();
+  history.addPeaks([
+    [4400, 99],
+    [4450, null],
+    [4460, -99],
+  ]);
+  assert.equal(history.now(), clock);
+  history.add(4500, 3);
+  assert.deepEqual(samplesOf(history).slice(-3), [
+    [4400, 99],
+    [4460, -99],
+    [4500, 3],
+  ]);
 });
 
 test("a lost value interrupts the line, unless the same value turns out to be still there", (t) => {

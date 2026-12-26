@@ -39,6 +39,12 @@ test("asks for the channels that are listened to, once for all of them", async (
 
   sockets[0].receive({ values: { a: 1, other: 5, b: [2] } });
   assert.deepEqual([source.latest("a"), source.latest("other"), source.latest("b"), calls], [1, undefined, undefined, 1]);
+  const revision = source.revision();
+  sockets[0].receive({ values: { a: 2 }, peaks: { a: [[5, 9], [6], "?"] } });
+  assert.notEqual(source.revision(), revision);
+  assert.deepEqual(source.peaks("a"), [[5, 9]]);
+  sockets[0].receive({ values: { a: 3 } });
+  assert.deepEqual(source.peaks("a"), []);
   sockets[0].onmessage({ data: "not json" });
   assert.ok(source.bytes("received") > 0 && source.bytes("sent") > 0);
 
@@ -91,7 +97,7 @@ test("tells when a device added channels to the tree", (t) => {
   assert.equal(changes, 2);
 });
 
-test("waits until a URL is configured at runtime and switches cleanly when updated", async (t) => {
+test("switches cleanly to another URL", async (t) => {
   const sockets = fakeSockets(t);
   const source = createLiveSource();
   const stateUpdates = [];

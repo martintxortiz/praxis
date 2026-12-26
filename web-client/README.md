@@ -32,7 +32,8 @@ npm run build   # also checks the types
 
 - **Reading:** `app/dashboard/layout.tsx` asks `nodes/api.ts` for the trees on the server. Any component reads them with `useNodes("Channels")`.
 - **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
-- **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. Without a connection, `latest` returns nothing.
+- **From the browser to the API:** live values, commands and history go to `/api/v1/…` at the address of the page. `rewrites` in `next.config.ts` passes them on. Everything else goes through a server action.
+- **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. Without a connection, `latest` returns nothing. `telemetry.peaks(channel)` returns the lowest and highest value since the previous message, for signals that are faster than the screen.
 - **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
 - **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: in a dialog with the `message` of `DialogFooter`, which has a fixed place so that nothing moves, or with `showToast`. Both show a `Message` (`components/ui/message.tsx`), with a "Details" button when it does not fit. Try every toast and error at `/dashboard/toasts`, in development only. Add new ones there too (`app/dashboard/toasts/gallery.tsx`).
 
@@ -58,7 +59,7 @@ While something is dragged the editor only shows a preview. The document changes
 Follow the steps in order. If you forget one, TypeScript almost always reports it.
 
 - **A kind of widget:** write its definition in `schematic/widgets/`, add it to `registry.ts`, and give it a picture in `panels/asset-preview.tsx`. Loading, saving, undo and resizing follow from the definition. A property that no other widget has also needs a row in `panels/properties-panel.tsx`.
-- **A type of node:** add it to `LEAF_TYPES` in `nodes/node.ts` and to `NODE_TYPES` in `nodes/node-trees.ts`. The API has to know it too.
+- **A type of node:** add it to `NodeType` and `ALLOWED_TYPES` in the API, run `api/scripts/write_rules.py`, which writes `lib/rules.ts`, and add it to `NODE_TYPES` in `nodes/node-trees.ts`.
 - **A type of workspace:** a type of node, and its page in `VIEWS` in `app/dashboard/workspace/[id]/workspace-view.tsx`.
 - **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard/layout.tsx`.
 - **A page for channels:** fill in `app/dashboard/channel/[id]/page.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.

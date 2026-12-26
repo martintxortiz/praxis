@@ -56,7 +56,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-praxis}
       POSTGRES_DB: ${POSTGRES_DB:-praxis}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
       interval: 15s
@@ -69,7 +68,7 @@ services:
       context: ./web-client
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_PRAXIS_WS_URL: ${NEXT_PUBLIC_PRAXIS_WS_URL:-}
+        PRAXIS_API_URL: ${PRAXIS_API_URL:-http://api:8000}
     restart: unless-stopped
     expose:
       - "3000"
@@ -79,8 +78,6 @@ services:
     environment:
       NODE_ENV: production
       PRAXIS_API_URL: ${PRAXIS_API_URL:-http://api:8000}
-      PRAXIS_WS_URL: ${PRAXIS_WS_URL:-}
-      NEXT_PUBLIC_PRAXIS_WS_URL: ${NEXT_PUBLIC_PRAXIS_WS_URL:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
       interval: 15s

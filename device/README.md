@@ -14,8 +14,9 @@ while True:
 
 - The number is the ID of the device. Create a device in the Devices tree of Praxis to get one.
 - A channel has the name you give it everywhere: in the database and on every screen. Its unit comes from here too.
-- `type` is `float`, `int`, `bool` or `str`. Pushing another type, or a channel that was not created, raises an error.
+- `type` is `float`, `int`, `bool` or `str`. Pushing another type, or a channel that was not created, raises an error. So does a text of more than 1024 characters, or an integer of 2^53 or more.
 - `push` never waits. Without a connection, values are kept in memory (up to 100,000 pushes) and sent later.
+  After that the oldest are lost. The API records which ones in the table `telemetry_gap`.
 
 ## Losing the connection
 

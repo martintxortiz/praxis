@@ -23,9 +23,11 @@ class DeviceTests(unittest.TestCase):
     def test_everything_arrives_in_order_after_a_lost_connection(self) -> None:
         stored: dict[int, dict] = {}
         live_from: list[str] = []
+        sessions: list[str] = []
 
         def api(socket: ServerConnection) -> None:
-            live_from.append(socket.request.path.split("=")[1])
+            live_from.append(socket.request.path.split("live_from=")[1])
+            sessions.append(socket.request.path.split("session=")[1].split("&")[0])
             with suppress(ConnectionClosed):
                 for message in socket:
                     frame = json.loads(message)
@@ -50,7 +52,16 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([stored[i]["values"] for i in range(10)], [{"a": float(i), "b": "OPEN"} for i in range(10)])
         self.assertEqual([stored[i]["channels"] for i in range(2)], [{"a": {"unit": "%", "type": "float"}, "b": {"unit": "", "type": "str"}}, {}])
         self.assertGreaterEqual(int(live_from[1]), 10)
+        self.assertEqual(len(set(sessions)), 1, "connecting again is not a new start")
         self.assertGreater(waiting_from(device), 9, "values that are stored should be forgotten")
+
+    def test_every_push_has_a_microsecond_of_its_own(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        with patch("time.time_ns", side_effect=[5_000_000_100, 5_000_000_900, 5_000_000_950, 1_000_000_000]):
+            for _ in range(4):
+                device.push({})
+        times = [json.loads(text)["time"] for _, text in device._frames]
+        self.assertEqual(times, [5_000_000_100, 5_000_001_100, 5_000_002_100, 1_000_000_000])
 
     def test_only_accepts_channels_that_exist_with_the_right_type(self) -> None:
         device = Device(2000000001, NOWHERE)
@@ -65,12 +76,33 @@ class DeviceTests(unittest.TestCase):
         for values in ({"unknown": 1.0},):
             with self.assertRaises(ValueError):
                 device.push(values)
+        for invalid in ("x" * 1025, "\x00"):
+            with self.assertRaises(ValueError):
+                device.push({"s": invalid})
+            with self.assertRaises(ValueError):
+                device.create_channel("u", unit=invalid)
         for wrong in ({"f": "1"}, {"f": True}, {"i": 1.5}, {"i": True}, {"b": 1}, {"s": 1}):
             with self.assertRaises(TypeError, msg=wrong):
                 device.push(wrong)
+        for invalid in ({"i": 2**53}, {"s": "\ud800"}):
+            with self.assertRaises(ValueError, msg=invalid):
+                device.push(invalid)
         device.push({"f": 1, "i": 2, "b": True, "s": "x"})
         device.push({"f": float("nan"), "i": None})
         self.assertEqual([json.loads(text)["values"] for _, text in device._frames], [{"f": 1, "i": 2, "b": True, "s": "x"}, {"f": None, "i": None}])
+
+    def test_a_push_that_is_too_big_for_the_api_is_split(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        values = {f"text_{i}": "x" * 1000 for i in range(2500)}
+        for name in values:
+            device.create_channel(name, type=str)
+        device.push(values)
+        frames = [json.loads(text) for _, text in device._frames]
+        self.assertTrue(all(len(text) <= 1_000_000 for _, text in device._frames))
+        self.assertEqual([frame["seq"] for frame in frames], list(range(len(frames))))
+        self.assertEqual(len({frame["time"] for frame in frames}), 1)
+        self.assertEqual({name: value for frame in frames for name, value in frame["values"].items()}, values)
+        self.assertEqual({name for frame in frames for name in frame["channels"]}, set(values))
 
     def test_a_full_buffer_loses_the_oldest(self) -> None:
         device = Device(2000000001, NOWHERE)

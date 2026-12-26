@@ -1,11 +1,11 @@
 import "server-only";
 import { connection } from "next/server";
 import { cache } from "react";
-import { failure, success, type Result } from "@/lib/result";
+import { errorMessage, failure, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
 import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
 
-/** Requests to the Praxis API. Only the server talks to it, never the browser. */
+/** Requests for the trees. The browser never makes these itself: it calls the server actions, which check the input. */
 
 const TIMEOUT_MS = 10_000;
 
@@ -26,13 +26,6 @@ export async function request(path: string, method: "GET" | "POST" | "PATCH" = "
   return response.ok ? success(data) : failure(errorMessage(data) ?? `Request failed (${response.status})`, response.status);
 }
 
-/** The API explains errors as `{ detail: "…" }`, or as `{ detail: [{ msg: "…" }] }` when the input was invalid. */
-function errorMessage(data: unknown): string | null {
-  const detail = isRecord(data) ? data.detail : null;
-  const message = Array.isArray(detail) && isRecord(detail[0]) ? detail[0].msg : detail;
-  return isText(message) ? message : null;
-}
-
 function readStoredNode(result: Result<unknown>): Result<StoredNode> {
   if (!result.ok) return result;
   const node = result.value;
@@ -51,11 +44,15 @@ export interface NodeChanges {
   readonly parent_id?: string;
   readonly content?: object;
   readonly archived?: boolean;
+  /** The `updatedAt` of the version that the changes are based on. The API refuses them when it is not the newest anymore. */
+  readonly expected_updated_at?: string;
 }
 
 export const fetchNode = async (id: string) => readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`));
 export const patchNode = async (id: string, changes: NodeChanges) =>
   readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`, "PATCH", changes));
+/** Changes several nodes in this order. The API makes all of the changes, or none. */
+export const patchNodes = (changes: readonly (NodeChanges & { readonly id: string })[]) => request("/nodes", "PATCH", changes);
 export const postNode = async (node: NodeChanges & { readonly type: string }) => readStoredNode(await request("/nodes", "POST", node));
 
 export async function fetchNodes<T extends TreeName>(tree: T): Promise<Result<Node<T>[]>> {

@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import re
+import secrets
 import threading
 import time
 from collections import deque
@@ -10,6 +11,8 @@ from typing import NamedTuple
 
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import ClientConnection, connect
+
+from device.rules import CHANNEL_KEY, DEVICE_ID, MAX_FRAME_CHARS, MAX_TEXT_LENGTH, MAX_UNIT_LENGTH, PRIORITIES
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +23,6 @@ MAX_FRAMES = 100_000
 HEARTBEAT_SECONDS = 1  # the API disconnects a device that is silent for 5 seconds
 TIMEOUT_SECONDS = 5
 RETRY_SECONDS = 1
-PRIORITIES = ("critical", "high", "normal")
 
 
 class Command(NamedTuple):
@@ -49,7 +51,7 @@ class Device:
         `on_connection_lost` is called when nobody can send commands anymore, to put the hardware in a safe state. The device
         only connects again once it has returned, so that no new command can arrive in the meantime.
         """
-        if not re.fullmatch(r"[1-9][0-9]{9}", str(device_id)):
+        if not re.fullmatch(DEVICE_ID, str(device_id)):
             raise ValueError(f"{device_id!r} is not a device ID, which has 10 digits")
         self._on_connection_lost = on_connection_lost
         self._types: dict[str, type] = {}
@@ -57,15 +59,19 @@ class Device:
         self._frames: deque[tuple[int, str]] = deque()  # not stored by the API yet
         self._sent = 0  # how many of those were sent over the current connection
         self._next_seq = 0
+        self._last_time = 0  # Unix nanoseconds of the last push
         self._commands: dict[str, tuple[type, Callable]] = {}
         self._outbox: deque[str] = deque()  # messages about commands, only for the current connection
         self._waiting: list[Command] = []  # received over the current connection, but not started yet
         self._changed = threading.Condition()  # guards everything above
-        threading.Thread(target=self._run, args=(f"{url}/{device_id}",), daemon=True).start()
+        # Different every time the program starts, so that the API can tell frames that got lost from a new start.
+        url = f"{url}/{device_id}?session={secrets.token_hex(8)}"
+        threading.Thread(target=self._run, args=(url,), daemon=True).start()
 
     def create_channel(self, name: str, unit: str = "", type: type[float | int | bool | str] = float) -> None:
         """Defines a channel. It has this name everywhere: in the database and on every screen."""
         _check_definition(name, type)
+        _check_text(unit, MAX_UNIT_LENGTH)
         with self._changed:
             if name in self._commands:
                 raise ValueError(f"{name!r} is already a command")
@@ -95,16 +101,28 @@ class Device:
         now = time.time_ns()
         checked = {name: self._check(name, value) for name, value in values.items()}
         with self._changed:
-            frame = {"seq": self._next_seq, "time": now, "values": checked, "channels": self._new_channels}
-            self._frames.append((self._next_seq, json.dumps(frame)))
+            # Praxis stores whole microseconds, and one value of a channel for each. After a real clock change the new time counts.
+            if self._last_time - 1_000_000 < now < self._last_time + 1000:
+                now = self._last_time + 1000
+            self._last_time = now
+            self._add_frame(now, checked, self._new_channels)
             self._new_channels = {}
-            self._next_seq += 1
-            if len(self._frames) > MAX_FRAMES:
-                self._frames.popleft()
-                self._sent = max(0, self._sent - 1)
-                if self._next_seq % 1000 == 0:
-                    logger.error("The API has been unavailable for too long: losing the oldest values")
             self._changed.notify_all()
+
+    def _add_frame(self, time_ns: int, values: dict[str, Value], channels: dict[str, dict[str, str]]) -> None:
+        """Keeps a frame until the API has stored it. One that is too big for the API becomes two frames with the same time."""
+        message = json.dumps({"seq": self._next_seq, "time": time_ns, "values": values, "channels": channels})
+        if len(message) > MAX_FRAME_CHARS:
+            for half in (0, 1):
+                self._add_frame(time_ns, dict(list(values.items())[half::2]), dict(list(channels.items())[half::2]))
+            return
+        self._frames.append((self._next_seq, message))
+        self._next_seq += 1
+        if len(self._frames) > MAX_FRAMES:
+            self._frames.popleft()
+            self._sent = max(0, self._sent - 1)
+            if self._next_seq % 1000 == 0:
+                logger.error("The API has been unavailable for too long: losing the oldest values")
 
     def _check(self, name: str, value: Value) -> Value:
         if name not in self._types:
@@ -114,6 +132,10 @@ class Device:
             return None
         if not _has_type(value, expected):
             raise TypeError(f"{name} is a {expected.__name__} channel, but got {value!r}")
+        if isinstance(value, str):
+            _check_text(value, MAX_TEXT_LENGTH)
+        if expected is int and abs(value) >= 2**53:
+            raise ValueError(f"{name}: {value} is too big to be stored exactly")
         return value
 
     def _announcement(self) -> str:
@@ -170,7 +192,7 @@ class Device:
             try:
                 # Values from before this connection are stored, but not shown as live.
                 with connect(
-                    f"{url}?live_from={self._next_seq}",
+                    f"{url}&live_from={self._next_seq}",
                     open_timeout=TIMEOUT_SECONDS,
                     ping_interval=TIMEOUT_SECONDS,
                     ping_timeout=TIMEOUT_SECONDS,
@@ -248,10 +270,16 @@ def _result(command: Command, error: str | None) -> str:
 
 
 def _check_definition(name: str, type: type) -> None:
-    if not re.fullmatch(r"[A-Za-z0-9_]{1,128}", name):
-        raise ValueError(f"{name!r} can only contain letters, numbers and underscores")
+    if not re.fullmatch(CHANNEL_KEY, name):
+        raise ValueError(f"{name!r} can only contain letters, numbers and underscores, and at most 128 of them")
     if type not in (float, int, bool, str):
         raise ValueError(f"{name}: type has to be float, int, bool or str")
+
+
+def _check_text(text: str, max_length: int) -> None:
+    """The API refuses a whole frame when one text in it is not valid."""
+    if len(text) > max_length or re.search("[\x00\ud800-\udfff]", text):
+        raise ValueError(f"{text[:50]!r} is not valid: a text here has at most {max_length} characters, and no NUL or broken Unicode characters")
 
 
 def _has_type(value: Value, expected: type) -> bool:

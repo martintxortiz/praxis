@@ -1,4 +1,5 @@
 import type { ToastOptions } from "../../../components/ui/toast.tsx";
+import { telemetry } from "../../channels/telemetry.ts";
 import { hangsFrom, type Connection, type ConnectionEnd } from "../model/connection.ts";
 import {
   cloneDocument,
@@ -58,6 +59,14 @@ interface StoredVersion {
   readonly updatedAt: string;
 }
 
+/** Tells the server which version a save is based on, so that it never replaces the work of someone else. */
+export interface SaveVersion {
+  /** Identifies this editor, whose own saves are never a conflict. */
+  readonly editor: string;
+  /** The `saveId` in the content that this editor shows. Every save writes another one. */
+  readonly openedSaveId: unknown;
+}
+
 const NOTHING: ReadonlySet<string> = new Set();
 /** Waits for a pause in typing or nudging before saving. */
 const SAVE_DELAY_MS = 250;
@@ -80,23 +89,27 @@ export class SchematicEditor {
   private updatedAt: string;
   /** The result of a retry replaces the error it followed. */
   private readonly saveToastId = crypto.randomUUID();
+  private readonly id = crypto.randomUUID();
+  private openedSaveId: unknown;
   private readonly listeners = new Set<() => void>();
   /** The document as it would be if the user let go now, while something is being dragged. */
   private preview: { readonly document: SchematicDocument; readonly anchors?: JunctionAnchors } | null = null;
-  private cachedLayout: { readonly source: object; readonly layout: Layout; readonly autoSized: readonly PlacedWidget[] } | null = null;
+  private cachedLayout: { readonly source: object; readonly layout: Layout; readonly autoSized: readonly PlacedWidget[]; revision: number } | null =
+    null;
 
   /** `save` stores the content and returns the time it was stored. `notify` tells the user something. */
   constructor(
     { content, updatedAt }: StoredVersion,
-    save: (content: SavedSchematic) => Promise<Result<string>>,
+    save: (content: SavedSchematic, version: SaveVersion) => Promise<Result<string>>,
     notify: (toast: ToastOptions) => void,
   ) {
     this.notify = notify;
     const { document, skipped } = readDocument(content);
     this.updatedAt = updatedAt;
+    this.openedSaveId = content.saveId;
     this.history = createHistory(document);
     this.saver = new Saver(
-      (version) => save(saveDocument(version)).catch(() => CONNECTION_LOST),
+      (version) => save(saveDocument(version), { editor: this.id, openedSaveId: this.openedSaveId }).catch(() => CONNECTION_LOST),
       (result) => {
         if (result.ok) this.updatedAt = result.value;
         if (!result.ok) {
@@ -168,15 +181,20 @@ export class SchematicEditor {
   get layout(): Layout {
     const source = this.preview ?? this.current.document;
     const cached = this.cachedLayout;
-    // Widgets without a size of their own grow and shrink with the live values they show.
-    const isCurrent = cached?.source === source && cached.autoSized.every(({ widget, rect }) => rectOf(widget).width === rect.width);
-    if (isCurrent) return cached.layout;
+    const revision = telemetry.revision();
+    if (cached?.source === source) {
+      // Widgets without a size of their own grow and shrink with the live values they show. Drawing asks for the layout once
+      // per item, so they are only measured again when there are new values.
+      const isCurrent = cached.revision === revision || cached.autoSized.every(({ widget, rect }) => rectOf(widget).width === rect.width);
+      cached.revision = revision;
+      if (isCurrent) return cached.layout;
+    }
 
     const { widgets, connections } = this.shownDocument;
     const placed = placeWidgets(widgets);
     const layout = { placed, routes: resolveRoutes(connections, placed, this.preview?.anchors) };
     const autoSized = [...placed.values()].filter(({ widget }) => widget.width === undefined);
-    this.cachedLayout = { source, layout, autoSized };
+    this.cachedLayout = { source, layout, autoSized, revision };
     return layout;
   }
 
@@ -195,6 +213,7 @@ export class SchematicEditor {
   receive({ content, updatedAt }: StoredVersion) {
     if (updatedAt <= this.updatedAt || this.saver.isBusy || this.current.saveError) return;
     this.updatedAt = updatedAt;
+    this.openedSaveId = content.saveId;
     const { document, skipped } = readDocument(content);
     this.warnAboutSkipped(skipped);
     const isSame = JSON.stringify(saveDocument(document)) === JSON.stringify(saveDocument(this.current.document));

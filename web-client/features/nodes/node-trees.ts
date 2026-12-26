@@ -16,9 +16,10 @@ import {
 import { createElement } from "react";
 import type { Icon, Option } from "@/components/ui/form-controls";
 import type { SidebarTab } from "@/lib/routes";
-import { DATA_TYPES, LEAF_TYPES, type DataType, type NodeType, type Priority, type TreeName } from "./node";
+import { DATA_TYPES, LEAF_TYPES } from "@/lib/rules";
+import type { DataType, NodeType, Priority, TreeName } from "./node";
 
-/** How each type of node and each tree is shown. A new type also has to be added to `LEAF_TYPES` in `node.ts`. */
+/** How each type of node and each tree is shown. A new type has to be added to the API first, see `lib/rules.ts`. */
 
 export const NODE_TYPES: Record<NodeType, { readonly label: string; readonly icon: CarbonIconType }> = {
   SCHEMATIC: { label: "Schematic", icon: ChartVennDiagram },

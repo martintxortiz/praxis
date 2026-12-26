@@ -287,6 +287,28 @@ class NodesApiTests(unittest.TestCase):
         self.assertEqual(moved.status_code, 200)
         self.assertEqual(moved.json()["parent_id"], g2["id"])
 
+    def test_several_changes_are_all_made_or_none(self) -> None:
+        def create(name: str, parent_id: str) -> str:
+            body = {"name": name, "type": "GROUP", "parent_id": parent_id}
+            return self.client.post("/api/v1/nodes", json=body).json()["id"]
+
+        def read(id: str) -> tuple:
+            node = self.client.get(f"/api/v1/nodes/{id}").json()
+            return node["parent_id"], node["archived"]
+
+        root = self.channels_root["id"]
+        outer = create("Outer", root)
+        inner = create("Inner", outer)
+        changes = [{"id": inner, "parent_id": root}, {"id": outer, "archived": True}]
+        for wrong, status in [({"id": str(uuid4()), "archived": True}, 404), ({"id": root, "archived": True}, 422), ({"id": root, "name": None}, 422)]:
+            self.assertEqual(self.client.patch("/api/v1/nodes", json=[*changes, wrong]).status_code, status)
+        self.assertEqual((read(inner), read(outer)), ((outer, False), (root, False)))
+        self.assertEqual(self.client.patch("/api/v1/nodes", json=changes).status_code, 204)
+        self.assertEqual((read(inner), read(outer)), ((root, False), (root, True)))
+        # Each change sees the ones before it.
+        circle = [{"id": outer, "parent_id": inner}, {"id": inner, "parent_id": outer}]
+        self.assertEqual(self.client.patch("/api/v1/nodes", json=circle).status_code, 422)
+
     def test_channels_have_a_data_type_that_stays(self) -> None:
         def create(**content) -> dict:
             body = {"name": "c", "type": "COMMAND", "parent_id": self.channels_root["id"], "content": content}
@@ -299,6 +321,23 @@ class NodesApiTests(unittest.TestCase):
             self.assertEqual(self.client.patch(url, json={"content": wrong}).status_code, 422, wrong)
         changed = self.client.patch(url, json={"content": {"type": "bool", "priority": "critical"}})
         self.assertEqual(changed.json()["content"], {"type": "bool", "priority": "critical"})
+
+    def test_content_that_would_break_the_recorder_is_refused(self) -> None:
+        def create(**content) -> dict:
+            body = {"name": "c", "type": "COMMAND", "parent_id": self.channels_root["id"], "content": {"type": "bool", **content}}
+            return self.client.post("/api/v1/nodes", json=body)
+
+        for key in (["c"], {}, 1, "", "a b", "a\n", "x" * 129):
+            self.assertEqual(create(key=key).status_code, 422, key)
+        node = create(key="c", devices=None).json()
+        self.assertEqual(node["content"], {"type": "bool", "key": "c"})
+        url = f"/api/v1/nodes/{node['id']}"
+        self.assertEqual(self.client.patch(url, json={"content": {"type": "bool", "key": ["c"]}}).status_code, 422)
+        self.assertEqual(self.client.patch(url, json={"content": {"type": "bool", "key": "c"}}).status_code, 200)
+
+    def test_requests_that_are_too_big_are_refused(self) -> None:
+        body = {"name": "s", "type": "SCHEMATIC", "parent_id": self.workspaces_root["id"], "content": {"text": "x" * 10_000_000}}
+        self.assertEqual(self.client.post("/api/v1/nodes", json=body).status_code, 413)
 
     def test_devices_get_an_id_that_stays(self) -> None:
         def create() -> dict:

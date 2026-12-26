@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue } from "./commands.ts";
+import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue, sendCommand } from "./commands.ts";
 import { channelDrag } from "./drag.ts";
 import { formatTelemetry } from "./telemetry.ts";
 
@@ -86,4 +86,33 @@ test("only values of the right type can be sent", () => {
   ]);
   assert.deepEqual(values("str", "ARM", ""), ["ARM", undefined]);
   assert.deepEqual([12.345, true, "ARM"].map(formatCommandValue), ["12.345", "TRUE", "ARM"]);
+});
+
+test("only an answer of the API can promise that a command was not sent", async (t) => {
+  const send = async (answer) => {
+    t.mock.method(globalThis, "fetch", async (url) => {
+      assert.equal(url, "/api/v1/commands/lamp_cmd");
+      return answer();
+    });
+    return sendCommand("lamp_cmd", true);
+  };
+  const json = (status, body) => () => Response.json(body, { status });
+  const problems = [{ device: "Pump", text: "stuck" }];
+  assert.deepEqual(await send(json(200, { outcome: "failed", devices: 2, confirmed: 1, problems: [...problems, "?"] })), {
+    outcome: "failed",
+    devices: 2,
+    confirmed: 1,
+    problems,
+    error: "",
+  });
+  const refused = await send(json(409, { detail: "Pump: not connected. Nothing was sent." }));
+  assert.deepEqual([refused.outcome, refused.error], ["rejected", "Pump: not connected."]);
+  const unclear = [
+    json(500, { detail: "Broken" }),
+    json(200, "?"),
+    json(404, {}),
+    () => new Response("Internal Server Error", { status: 500 }),
+    () => Promise.reject(new TypeError("Failed to fetch")),
+  ];
+  for (const answer of unclear) assert.equal((await send(answer)).outcome, "unknown");
 });

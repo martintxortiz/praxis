@@ -1,24 +1,30 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr
 
 from praxis_api.nodes.models import DataType
 
-# Same rule as channel keys in the web client.
-ChannelKey = Annotated[str, Field(pattern=r"^[A-Za-z0-9_]{1,128}$")]
-DeviceId = Annotated[str, Field(pattern=r"^[1-9][0-9]{9}$")]
+# The web client and the device use these too. Run scripts/write_rules.py after changing one.
+CHANNEL_KEY = r"^[A-Za-z0-9_]{1,128}$"
+DEVICE_ID = r"^[1-9][0-9]{9}$"
+MAX_TEXT_LENGTH = 1024
+MAX_UNIT_LENGTH = 32
+MAX_FRAME_CHARS = 1_000_000
+
+ChannelKey = Annotated[str, Field(pattern=CHANNEL_KEY)]
+DeviceId = Annotated[str, Field(pattern=DEVICE_ID)]
 # None means "no valid reading". NaN is rejected because JSON cannot carry it, and NUL because PostgreSQL cannot store it.
 Value = (
     StrictBool
     | Annotated[float, Field(strict=True, allow_inf_nan=False)]
-    | Annotated[StrictStr, Field(max_length=1024, pattern=r"^[^\x00]*$")]
+    | Annotated[StrictStr, Field(max_length=MAX_TEXT_LENGTH, pattern=r"^[^\x00]*$")]
     | None
 )
 
 
 class ChannelDefinition(BaseModel):
-    unit: str = Field(default="", max_length=32, pattern=r"^[^\x00]*$")
+    unit: str = Field(default="", max_length=MAX_UNIT_LENGTH, pattern=r"^[^\x00]*$")
     type: DataType | None = None  # older devices do not send it
 
 
@@ -31,11 +37,19 @@ class Frame(BaseModel):
     channels: dict[ChannelKey, ChannelDefinition] = {}  # what the device defined since its last frame
 
 
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def sample_time(nanoseconds: int) -> datetime:
+    """The time of a frame as it is stored, which is in whole microseconds."""
+    return EPOCH + timedelta(microseconds=nanoseconds // 1000)
+
+
 CommandValue = (
     StrictBool
     | StrictInt
     | Annotated[float, Field(strict=True, allow_inf_nan=False)]
-    | Annotated[StrictStr, Field(max_length=1024, pattern=r"^[^\x00]*$")]
+    | Annotated[StrictStr, Field(max_length=MAX_TEXT_LENGTH, pattern=r"^[^\x00]*$")]
 )
 
 

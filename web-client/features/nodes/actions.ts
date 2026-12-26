@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { failure, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
-import { fetchNode, fetchNodes, patchNode, postNode, type NodeChanges } from "./api";
+import { fetchNode, fetchNodes, patchNodes, postNode } from "./api";
 import {
   hasUnit,
   isChannelKey,
@@ -93,13 +93,14 @@ export async function updateNode(id: string, input: NodeForm): Promise<Result> {
     name: isChannelType(type) && isText(content.key) ? content.key : name,
     parent_id: parentId,
     content: hasNewContent ? newContent : undefined,
+    expected_updated_at: node.value.updatedAt || undefined,
   };
-  return patchNodes([[id, changes]]);
+  return changeNodes([{ id, ...changes }]);
 }
 
 export async function moveNodes(ids: readonly string[], parentId: string): Promise<Result> {
   if (!areIds(ids) || !isText(parentId)) return INVALID;
-  return patchNodes(ids.map((id) => [id, { parent_id: parentId }]));
+  return changeNodes(ids.map((id) => ({ id, parent_id: parentId })));
 }
 
 /** Archives nodes with everything inside them, or moves what is inside up a level first. Returns the archived ids. */
@@ -108,28 +109,19 @@ export async function archiveNodes(tree: TreeName, ids: readonly string[], inclu
   const nodes = await fetchNodes(tree);
   if (!nodes.ok) return nodes;
   const { moves, archivedIds } = planArchive(nodes.value, ids, includesContents === true);
-  const result = await patchNodes([
-    ...moves.map(({ id, parentId }): Patch => [id, { parent_id: parentId }]),
-    ...archivedIds.map((id): Patch => [id, { archived: true }]),
+  const result = await changeNodes([
+    ...moves.map(({ id, parentId }) => ({ id, parent_id: parentId })),
+    ...archivedIds.map((id) => ({ id, archived: true })),
   ]);
   return result.ok ? success(archivedIds) : result;
 }
 
 const areIds = (ids: unknown): ids is readonly string[] => Array.isArray(ids) && ids.length > 0 && ids.every(isText);
 
-type Patch = readonly [id: string, changes: NodeChanges];
-
-/** Applies changes one by one and stops at the first that fails. The API cannot change several nodes at once. */
-async function patchNodes(patches: readonly Patch[]): Promise<Result> {
-  try {
-    for (const [id, changes] of patches) {
-      const result = await patchNode(id, changes);
-      if (!result.ok) return result;
-    }
-    return success(undefined);
-  } finally {
-    refreshTrees(); // Also after a failure, because some changes may have been made.
-  }
+async function changeNodes(changes: Parameters<typeof patchNodes>[0]): Promise<Result> {
+  const result = await patchNodes(changes);
+  refreshTrees(); // Also after a failure, because that may come from a tree that is out of date.
+  return result.ok ? success(undefined) : result;
 }
 
 const refreshTrees = () => revalidatePath("/dashboard", "layout");

@@ -15,9 +15,9 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Optional build-time fallback; runtime PRAXIS_WS_URL / NEXT_PUBLIC_PRAXIS_WS_URL take precedence.
-ARG NEXT_PUBLIC_PRAXIS_WS_URL=
-ENV NEXT_PUBLIC_PRAXIS_WS_URL=${NEXT_PUBLIC_PRAXIS_WS_URL} \
+# Where the browser's requests for the API are passed on to. Next.js stores it in the build.
+ARG PRAXIS_API_URL=http://api:8000
+ENV PRAXIS_API_URL=${PRAXIS_API_URL} \
     NEXT_TELEMETRY_DISABLED=1
 
 RUN npm run build

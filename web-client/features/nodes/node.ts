@@ -1,20 +1,9 @@
+import { CHANNEL_KEY, DATA_TYPES, LEAF_TYPES, PRIORITIES } from "../../lib/rules.ts";
 import { isRecord, isText } from "../../lib/values.ts";
 
 /** Everything the user organises in a tree is a node: workspaces, channels, devices, and the folders they are in. */
 
-/** The types a node can have in each tree of the API, besides ROOT and GROUP. */
-export const LEAF_TYPES = {
-  Workspaces: ["SCHEMATIC", "GRID", "TABLE"],
-  Channels: ["DATA", "COMMAND", "VIRTUAL"],
-  Devices: ["DEVICE"],
-} as const;
-
-/** What the values of a channel can be, by the names that devices use. */
-export const DATA_TYPES = ["float", "int", "bool", "str"] as const;
 export type DataType = (typeof DATA_TYPES)[number];
-
-/** Which command goes first when several wait for the same device. Critical ones do not wait at all. */
-const PRIORITIES = ["normal", "high", "critical"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 export type TreeName = keyof typeof LEAF_TYPES;
@@ -84,7 +73,7 @@ export const readbackKey = (nodes: readonly Node[], command: Pick<Node, "key">) 
 
 /** Turns any text into a valid channel key. */
 export const toChannelKey = (text: string) => text.replace(/\s+/g, "_").replace(/[^A-Za-z0-9_]/g, "");
-export const isChannelKey = (key: unknown): key is string => typeof key === "string" && /^[A-Za-z0-9_]+$/.test(key);
+export const isChannelKey = (key: unknown): key is string => typeof key === "string" && CHANNEL_KEY.test(key);
 
 /** Reads the nodes of one tree as sent by the API. Null when anything about them is not as expected. */
 export function readNodes<T extends TreeName>(raw: unknown, tree: T): Node<T>[] | null {

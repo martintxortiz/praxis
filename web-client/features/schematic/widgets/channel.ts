@@ -26,7 +26,7 @@ export const channelWidget = defineWidget({
     const min = titledMinSize(w);
     const titleWidth = w.showLabel ? textWidth(titleOf(w), m.titleSize) : 0;
     const unit = channelUnits.get(w.channel);
-    const valueWidth = textWidth(valueOf(w), m.textSize) + (unit ? m.gap + textWidth(unit, m.unitSize) : 0);
+    const valueWidth = textWidth(roomFor(w), m.textSize) + (unit ? m.gap + textWidth(unit, m.unitSize) : 0);
     const width = Math.ceil(Math.max(titleWidth, valueWidth)) + 2 + m.padX * 2;
     return { width: Math.max(min.width, width), height: min.height };
   },
@@ -61,6 +61,23 @@ interface Reading {
   readonly label: string;
   readonly channel: string;
   readonly precision: number;
+}
+
+const KEEP_WIDTH_MS = 10_000;
+const widest = new Map<string, { readonly text: string; readonly shownAt: number }>();
+
+/**
+ * The longest value that was shown lately. Without it, a value between 9.9 and 10.0 would resize its widget all the time,
+ * and every pipe has to find a new way around a widget that changes size.
+ */
+function roomFor(w: Reading): string {
+  const key = `${w.channel} ${w.precision}`;
+  const text = valueOf(w);
+  const now = Date.now();
+  const kept = widest.get(key);
+  if (kept && kept.text.length > text.length && now - kept.shownAt < KEEP_WIDTH_MS) return kept.text;
+  widest.set(key, { text, shownAt: now });
+  return text;
 }
 
 const titleOf = (w: Reading) => w.label || w.channel || "Value";
