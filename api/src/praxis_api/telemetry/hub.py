@@ -42,6 +42,7 @@ class Reading(NamedTuple):
     value: Value
     time: int  # Unix nanoseconds, by the clock of the device
     link: DeviceLink
+    received_at: float  # by our monotonic clock, because the clock of the device can be wrong
 
 
 class Viewer:
@@ -115,19 +116,17 @@ class Hub:
 
     def publish(self, link: DeviceLink, values: dict[str, Value], measured_at: int) -> None:
         for channel, value in values.items():
-            reading = self.latest[channel] = Reading(value, measured_at, link)
+            reading = self.latest[channel] = Reading(value, measured_at, link, time.monotonic())
             for viewer in self._viewers.get(channel, ()):
                 viewer.add(channel, reading)
 
     def drop(self, link: DeviceLink) -> None:
-        """Clears what this connection reported last. Otherwise a lost device would look like a steady one."""
+        """Ends a connection. Its last values stay, and viewers see by their age that they are stale."""
         link.is_open = False
         if self.commandable.get(link.device_id) is link:
             del self.commandable[link.device_id]
         for id in link.pending:
             link.finish(id, None)
-        lost = {channel: None for channel, reading in self.latest.items() if reading.link is link}
-        self.publish(link, lost, time.time_ns())
 
 
 hub = Hub()

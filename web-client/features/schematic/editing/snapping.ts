@@ -39,10 +39,10 @@ export function mergeGuides(guides: readonly Guide[]): Guide[] {
   });
 }
 
-/** Distance to the closest stop within reach, or 0. */
-function snapOffset(positions: readonly number[], stops: readonly Stop[], reach: number): number {
+/** Distance to the closest stop, if there is one within reach. */
+function snapOffset(positions: readonly number[], stops: readonly Stop[], reach: number): number | undefined {
   const offsets = positions.flatMap((position) => stops.map((stop) => stop.position - position));
-  return lowestBy(offsets, Math.abs, reach) ?? 0;
+  return lowestBy(offsets, Math.abs, reach);
 }
 
 /** The start, flow line and end of a rectangle. */
@@ -67,35 +67,59 @@ const matchingGuides = (axis: Axis, moving: readonly Stop[], targets: readonly S
       .map((t) => ({ axis, position: t.position, anchors: [...m.anchors, ...t.anchors] })),
   );
 
-/** Corrects a dragged rectangle so it lines up with others. `points` are connection ends its flow line can meet. */
+/** A connection that runs straight once its moving `end` is level with `stop` on `axis`. */
+export interface Pipe {
+  readonly axis: Axis;
+  readonly end: Point;
+  readonly stop: Stop;
+}
+
+/**
+ * Corrects a dragged rectangle so it lines up with others: edges with edges, and flow lines with flow lines and `points`.
+ * Straight pipes go first, because a pipe with a tiny bend is never what someone wants.
+ */
 export function snapMove(
   moving: SnapRect,
   others: readonly SnapRect[],
   points: readonly Point[],
-  reach: number,
-  lockedAxis?: Axis,
+  reach: Readonly<Record<Axis, number>>,
+  { lockedAxis, pipes = [] }: { readonly lockedAxis?: Axis; readonly pipes?: readonly Pipe[] } = {},
 ): { offset: Point; guides: Guide[] } {
   const offset = { x: 0, y: 0 };
-  const targets = { x: [] as Stop[], y: [] as Stop[] };
-  const pointStops = { x: [] as Stop[], y: [] as Stop[] };
-  for (const axis of AXES) {
-    if (axis === lockedAxis) continue;
-    targets[axis] = others.flatMap((other) => rectStops(other, axis));
-    pointStops[axis] = points.map((p) => ({ position: p[axis], anchors: [p[otherAxis(axis)]] }));
-    const stops = rectStops(moving, axis);
-    const toRects = snapOffset(
-      stops.map((s) => s.position),
-      targets[axis],
-      reach,
+  const targets = AXES.filter((axis) => axis !== lockedAxis).map((axis) => {
+    const stops = others.map((other) => rectStops(other, axis));
+    return {
+      axis,
+      edges: stops.flatMap(([start, , end]) => [start, end]),
+      flows: [...stops.map(([, flow]) => flow), ...points.map((p) => ({ position: p[axis], anchors: [p[otherAxis(axis)]] }))],
+      pipes: pipes.filter((pipe) => pipe.axis === axis),
+    };
+  });
+  for (const { axis, edges, flows, pipes: bent } of targets) {
+    const [start, flow, end] = rectStops(moving, axis);
+    const toStraight = lowestBy(
+      bent.map((pipe) => pipe.stop.position - pipe.end[axis]),
+      Math.abs,
+      reach[axis],
     );
-    const toPoints = snapOffset([stops[1].position], pointStops[axis], reach);
-    offset[axis] = toPoints !== 0 && (toRects === 0 || Math.abs(toPoints) < Math.abs(toRects)) ? toPoints : toRects;
+    const toOthers = [snapOffset([start.position, end.position], edges, reach[axis]), snapOffset([flow.position], flows, reach[axis])];
+    offset[axis] =
+      toStraight ??
+      lowestBy(
+        toOthers.filter((found) => found !== undefined),
+        Math.abs,
+      ) ??
+      0;
   }
 
   const snapped = { ...moving, rect: { ...moving.rect, ...translate(moving.rect, offset) } };
-  const guides = AXES.flatMap((axis) => {
-    const stops = rectStops(snapped, axis);
-    return [...matchingGuides(axis, stops, targets[axis]), ...matchingGuides(axis, [stops[1]], pointStops[axis])];
+  const guides = targets.flatMap(({ axis, edges, flows, pipes: bent }) => {
+    const [start, flow, end] = rectStops(snapped, axis);
+    const straight = bent.flatMap((pipe) => {
+      const point = translate(pipe.end, offset);
+      return matchingGuides(axis, [{ position: point[axis], anchors: [point[otherAxis(axis)]] }], [pipe.stop]);
+    });
+    return [...matchingGuides(axis, [start, end], edges), ...matchingGuides(axis, [flow], flows), ...straight];
   });
   return { offset, guides: mergeGuides(guides) };
 }
@@ -159,7 +183,7 @@ export function resizeRect(origin: Rect, handle: ResizeHandle, by: Point, option
     unsnappedSize = size;
   for (const axis of AXES) {
     if (handle[axis] === 0) continue;
-    const offset = snapOffset([draggedEdge(unsnapped, axis)], targets[axis], reach);
+    const offset = snapOffset([draggedEdge(unsnapped, axis)], targets[axis], reach) ?? 0;
     const length = unsnappedSize[LENGTH[axis]] + growth * handle[axis] * offset;
     if (offset === 0) continue;
     if (!keepAspect) {

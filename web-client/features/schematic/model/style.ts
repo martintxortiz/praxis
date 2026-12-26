@@ -7,6 +7,7 @@ export const COLORS = {
   title: "#a3a3a3",
   text: "#f5f5f5",
   muted: "#858585",
+  stale: "#f84d4d",
 } as const;
 
 export const FONT_FAMILY = '"IBM Plex Mono", monospace';
@@ -21,6 +22,8 @@ export const LIMITS = {
   lineWidth: [0.5, 16],
   borderRadius: [0, 500],
   channelValue: [-1e9, 1e9],
+  /** In seconds. At least one, because devices and the API can be silent for that long while everything works. */
+  staleAfter: [1, 86_400],
 } as const;
 
 /** Distances in screen pixels: divide by the zoom to get canvas units. */
@@ -31,6 +34,8 @@ export const SCREEN = {
   tapSnap: 14,
   centerSnap: 12,
   alignSnap: 4,
+  /** What is lined up lets go a little later than it snaps, so that it stays put while the mouse button is released. */
+  alignHold: 7,
   resizeHandle: 7,
   resizeCornerHit: 17,
   resizeEdgeHit: 8,

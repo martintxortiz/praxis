@@ -1,6 +1,6 @@
 import { lowestBy } from "../../../lib/values.ts";
 import type { Connection, TapEnd, WidgetEnd } from "../model/connection.ts";
-import { centerOf, distance, growRect, pointInRect, someSegment, distanceToSegment, type Point, type Rect } from "../model/geometry.ts";
+import { centerOf, closestOnLine, distance, growRect, pointInRect, type Point, type Rect } from "../model/geometry.ts";
 import { junctions, widgetPorts, type PlacedWidget } from "../model/ports.ts";
 import { SCREEN } from "../model/style.ts";
 import { segmentAt, type Segment } from "../editing/segments.ts";
@@ -50,14 +50,13 @@ function widgetAt(editor: SchematicEditor, point: Point, scale: number): PlacedW
   return hollow;
 }
 
-function connectionAt(editor: SchematicEditor, point: Point, scale: number): Connection | null {
-  const { routes } = editor.layout;
-  return (
-    editor.shownDocument.connections.findLast(({ id, strokeWidth }) =>
-      someSegment(routes.get(id) ?? [], (a, b) => distanceToSegment(point, a, b) <= SCREEN.hitTolerance / scale + strokeWidth / 2),
-    ) ?? null
-  );
-}
+/** How far the point is from the stroke of a connection, and 0 on the stroke itself. */
+const distanceToConnection = (editor: SchematicEditor, { id, strokeWidth }: Connection, point: Point) =>
+  Math.max(0, (closestOnLine(editor.layout.routes.get(id) ?? [], point)?.distance ?? Infinity) - strokeWidth / 2);
+
+/** The closest connection within reach. The one in front wins when several run over each other. */
+const connectionAt = (editor: SchematicEditor, point: Point, scale: number): Connection | null =>
+  lowestBy(editor.shownDocument.connections.toReversed(), (c) => distanceToConnection(editor, c, point), SCREEN.hitTolerance / scale) ?? null;
 
 /** The widget or connection at this point. Connections win over the empty inside of a box. */
 export function bodyAt(editor: SchematicEditor, point: Point, scale: number): Body {
@@ -87,10 +86,14 @@ export function reshapableConnection(editor: SchematicEditor): { connection: Con
   return route.length >= 2 ? { connection, route } : null;
 }
 
+/** The segment of the selected connection at this point, unless another connection is closer. */
 export function segmentTargetAt(editor: SchematicEditor, point: Point, scale: number): Extract<Target, { kind: "segment" }> | null {
   const single = reshapableConnection(editor);
   const segment = single && segmentAt(single.route, point, scale, single.connection.strokeWidth);
-  return segment ? { kind: "segment", ...single, segment } : null;
+  if (!segment) return null;
+  const closest = connectionAt(editor, point, scale);
+  const isCloser = closest && distanceToConnection(editor, closest, point) < distanceToConnection(editor, single.connection, point) - 0.5 / scale;
+  return isCloser ? null : { kind: "segment", ...single, segment };
 }
 
 function connectionEndAt(editor: SchematicEditor, point: Point, scale: number): Target | null {

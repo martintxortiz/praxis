@@ -1,6 +1,6 @@
 import type { ToastOptions } from "../../../components/ui/toast.tsx";
 import { telemetry } from "../../channels/telemetry.ts";
-import { hangsFrom, type Connection, type ConnectionEnd } from "../model/connection.ts";
+import { hangsFrom, reconnected, type Connection, type ConnectionEnd } from "../model/connection.ts";
 import {
   cloneDocument,
   copySelection,
@@ -302,7 +302,7 @@ export class SchematicEditor {
     const { document } = this.current;
     const anchors = new Map(this.anchorJunctions());
     anchors.delete(id);
-    const connections = mapChanged(document.connections, (c) => (c.id === id ? { ...c, [end]: to, waypoints: undefined } : c));
+    const connections = mapChanged(document.connections, (c) => (c.id === id ? reconnected(c, end, to) : c));
     this.commit({ ...document, connections }, { anchors });
     this.select(new Set([id]), { openProperties: true });
   }

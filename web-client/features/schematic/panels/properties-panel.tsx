@@ -109,6 +109,7 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
   /** The corners of arrow-shaped labels cannot be rounded. */
   const radii = items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []));
   const sizes = items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null));
+  const staleRow = valuesOf("channel").some(Boolean) && <NumberRow label="Stale after" unit="s" fastStep={10} {...bind("staleAfter")} />;
   const levelUnit = channelUnits.get(commonValue(valuesOf("channel")) ?? "");
 
   /** A label that is typed for the first time also becomes visible. */
@@ -196,6 +197,7 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
           <Suspense>
             <CommandRows editor={editor} widgets={items.filter((item) => "command" in item)} />
           </Suspense>
+          {staleRow}
           {allHave("actuation") && <ChoiceRow label="Sends" options={ACTUATIONS} {...bind("actuation")} />}
         </>
       )}
@@ -205,6 +207,7 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
           <Suspense>
             <ChannelRow editor={editor} widgets={items.filter((item) => "channel" in item)} />
           </Suspense>
+          {staleRow}
           {allAre("box") && valuesOf("channel").some(Boolean) && (
             <>
               <ColorRow label="Level color" fallback={COLORS.accent} {...bind("levelColor")} />

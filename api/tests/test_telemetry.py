@@ -26,12 +26,13 @@ START = 1_798_000_000_123_456_000
 
 def receive_until(viewer, is_done, seconds: float = 4) -> dict:
     """Collects live messages until the merged result is as expected."""
-    seen: dict = {"values": {}, "times": {}, "treeChanged": False}
+    seen: dict = {"values": {}, "times": {}, "ages": {}, "treeChanged": False}
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         message = json.loads(viewer.recv(timeout=seconds))
         seen["values"] |= message["values"]
         seen["times"] |= message.get("times", {})
+        seen["ages"] |= message.get("ages", {})
         seen["treeChanged"] |= message.get("treeChanged", False)
         if is_done(seen):
             return seen
@@ -222,7 +223,7 @@ class TelemetryTests(unittest.TestCase):
             define(device, 2, d_fill={})
             self.assertEqual(node()["content"]["unit"], "%")
 
-    def test_viewers_get_their_channels_until_the_device_is_gone(self) -> None:
+    def test_viewers_get_their_channels_and_the_age_of_old_values(self) -> None:
         with self.viewer("l_a", "l_none") as viewer:
             with self.device("2000000005", live_from=5) as device:
                 self.send(device, 4, {"l_a": -1})  # measured while offline
@@ -233,7 +234,12 @@ class TelemetryTests(unittest.TestCase):
                 self.send(device, 6, {"l_b": 2})
                 viewer.send(json.dumps({"channels": ["l_a", "l_b"]}))
                 receive_until(viewer, lambda seen: seen["values"] == {"l_a": 1, "l_b": 2})
-            receive_until(viewer, lambda seen: seen["values"] == {"l_a": None, "l_b": None})
+                self.assertEqual(seen["ages"], {})
+            time.sleep(1.1)
+            viewer.send(json.dumps({"channels": ["l_a"]}))  # the device is gone, but its last value is not
+            seen = receive_until(viewer, lambda seen: seen["values"])
+            self.assertEqual(seen["values"], {"l_a": 1})
+            self.assertTrue(1000 <= seen["ages"]["l_a"] < 5000, seen["ages"])
 
     def test_other_sites_cannot_send_commands(self) -> None:
         """Browsers only let another site send JSON after asking for permission, which the API never gives."""
@@ -625,12 +631,11 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(types(), guessed | {"y_num": "int", "y_wrong": "float", "y_late": "bool"})
 
     def test_a_silent_device_is_disconnected(self) -> None:
-        with self.viewer("q_a") as viewer, self.device("2000000010") as device:
+        with self.device("2000000010") as device:
             self.send(device, 0, {"q_a": 1})
-            receive_until(viewer, lambda seen: seen["values"] == {"q_a": None}, seconds=7)
             with self.assertRaises(ConnectionClosed):
                 while True:
-                    device.recv(timeout=2)
+                    device.recv(timeout=7)
 
 
 if __name__ == "__main__":

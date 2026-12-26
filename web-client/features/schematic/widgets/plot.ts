@@ -12,6 +12,8 @@ interface PlotStyle {
   readonly lineColor: string;
   readonly lineWidth: number;
   readonly curve: (typeof CURVES)[number];
+  /** The line is interrupted where samples are more milliseconds apart than this. */
+  readonly maxGap: number;
   readonly fontSize: number;
   /** Empty space at the left and right. */
   readonly padX: number;
@@ -113,7 +115,8 @@ function createPlot(history: ChannelHistory, shown: Shown, size: { width: number
         stroke: style.lineColor,
         width: Math.max(1 / window.devicePixelRatio, style.lineWidth * scale),
         paths: pathsOf(style.curve),
-        points: { show: false },
+        gaps: (plot, _series, first, last, gaps) => addTimeGaps(plot, history, style.maxGap, first, last, gaps),
+        points: { show: false, filter: () => isolatedSamples(history, style.maxGap), fill: style.lineColor },
         pxAlign: 0, // Rounding the samples to whole pixels makes a slow curve look jagged.
       },
     ],
@@ -123,6 +126,26 @@ function createPlot(history: ChannelHistory, shown: Shown, size: { width: number
   // Only removes its listeners on the window, which would keep it in memory forever. It can still draw.
   plot.destroy();
   return plot;
+}
+
+type Samples = Pick<ChannelHistory, "times" | "values">;
+
+/** Whether no line goes from the sample before `index` to the one at `index`. */
+const isBroken = ({ times, values }: Samples, index: number, maxGap: number) =>
+  index <= 0 || index >= times.length || values[index] === null || values[index - 1] === null || times[index] - times[index - 1] > maxGap;
+
+/** Samples without a line on either side. They are drawn as dots, or they would not be visible at all. */
+export const isolatedSamples = (samples: Samples, maxGap: number): number[] =>
+  samples.values.flatMap((value, i) => (value !== null && isBroken(samples, i, maxGap) && isBroken(samples, i + 1, maxGap) ? [i] : []));
+
+/** Adds the times without samples to the gaps that uPlot found, which are only those of the nulls. */
+function addTimeGaps(plot: uPlot, { times, values }: Samples, maxGap: number, first: number, last: number, gaps: uPlot.Series.Gaps) {
+  const count = gaps.length;
+  for (let i = first + 1; i <= last; i++) {
+    if (values[i] === null || values[i - 1] === null || times[i] - times[i - 1] <= maxGap) continue;
+    gaps.push([plot.valToPos(times[i - 1], "x", true), plot.valToPos(times[i], "x", true)]);
+  }
+  return gaps.length > count ? gaps.sort(([a], [b]) => a - b) : gaps;
 }
 
 function pathsOf(curve: PlotStyle["curve"]): uPlot.Series.PathBuilder {

@@ -1,13 +1,15 @@
 import { alphaOf } from "../../../lib/color.ts";
 import { draggableSegments } from "../editing/segments.ts";
 import { visibleArea } from "../editing/viewport.ts";
-import { canConnect, isTap, sameEnd, type Connection, type ConnectionEnd } from "../model/connection.ts";
+import { canConnect, isTap, reconnected, sameEnd, type Connection, type ConnectionEnd } from "../model/connection.ts";
 import { boundsOf, distance, growRect, pointAlongLine, pointInRect, pointOn, type Point, type Rect } from "../model/geometry.ts";
 import { attachEnd, junctions, widgetPorts } from "../model/ports.ts";
 import { COLORS, SCREEN } from "../model/style.ts";
-import { routeBetween, routeToPoint } from "../routing/router.ts";
+import { routeToPoint } from "../routing/router.ts";
+import { routeConnection } from "../routing/routes.ts";
 import { Painter, layoutBadge } from "../widgets/painter.ts";
 import { definitionOf } from "../widgets/registry.ts";
+import { isStale } from "../widgets/source.ts";
 import type { CanvasView } from "./canvas-view.ts";
 import { drawingOrder, reshapableConnection } from "./pick.ts";
 
@@ -21,8 +23,10 @@ const PORT_DISPLAY_REACH = 140;
 const ACCENT_TRANSPARENT = { guide: "rgba(50, 93, 205, 0.9)", segment: "rgba(50, 93, 205, 0.45)", marquee: "rgba(50, 93, 205, 0.12)" };
 const WHITE = "#ffffff";
 /** Outline of what has the keyboard focus. */
-const FOCUS_DISTANCE = 3;
+const FOCUS_DISTANCE = 7;
 const FOCUS_WIDTH = 1.5;
+/** Dotted ring around a widget whose channel is stale. The gap keeps it apart from a border of the same colour. */
+const STALE_RING = { gap: 3, width: 2, dotSpacing: 4 };
 
 /** Draws the visible part of the schematic: connections, then widgets, then whatever the user is doing. */
 export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
@@ -46,7 +50,10 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     const rect = editor.layout.placed.get(widget.id)?.rect;
     if (!rect) continue;
     const definition = definitionOf(widget.kind);
-    if (painter.isVisible(rect)) definition.draw(painter, widget, rect);
+    if (painter.isVisible(rect)) {
+      definition.draw(painter, widget, rect);
+      if ("channel" in widget && isStale(widget)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
+    }
     const label = definition.outsideLabel?.(widget, rect);
     if (label) painter.badge(label);
   }
@@ -62,6 +69,22 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   }
   if (view.draft) drawDraft(painter, view);
   else if (view.showsHandles) drawHandles(painter, view);
+}
+
+function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number) {
+  const { ctx, scale } = painter;
+  const distance = (STALE_RING.gap + STALE_RING.width / 2) / scale;
+  const ring = growRect(rect, distance);
+  ctx.save();
+  ctx.strokeStyle = COLORS.stale;
+  ctx.lineWidth = STALE_RING.width / scale;
+  // Dashes without a length and with round ends are dots.
+  ctx.lineCap = "round";
+  ctx.setLineDash([0, STALE_RING.dotSpacing / scale]);
+  ctx.beginPath();
+  ctx.roundRect(ring.x, ring.y, ring.width, ring.height, borderRadius > 0 ? borderRadius + distance : 0);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // Connections
@@ -220,15 +243,18 @@ function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
   const { connections } = shownDocument;
   const { anchor, anchorPoint, edited, pointer, target } = draft;
 
-  const from = attachEnd(anchor, layout)?.facing(target?.point ?? pointer);
-  const to = target && attachEnd(target.end, layout)?.facing(anchorPoint);
-  if (from) {
+  const start = attachEnd(anchor, layout);
+  const end = target && attachEnd(target.end, layout);
+  if (start) {
     const widgetRects = Array.from(layout.placed.values(), ({ rect }) => rect);
-    const route = to ? routeBetween(from, to, widgetRects) : routeToPoint(from, pointer, widgetRects);
+    const connection = edited && connections.find(({ id }) => id === edited.id);
+    // Routed in the same direction and through the same corners as after the drop, so that the line does not change then.
+    const waypoints = connection && target ? reconnected(connection, edited.end, target.end).waypoints : undefined;
+    const [from, to] = edited?.end === "from" ? [end, start] : [start, end];
     drawLine(
       painter,
-      route,
-      to
+      from && to ? routeConnection(from, to, waypoints, widgetRects) : routeToPoint(start.facing(pointer), pointer, widgetRects),
+      end
         ? { color: COLORS.accent, width: Math.max(LINE_WIDTH, 1 / scale) + 1 / scale }
         : { color: "rgba(255, 255, 255, 0.45)", width: Math.max(LINE_WIDTH, 1 / scale), isDashed: true },
     );

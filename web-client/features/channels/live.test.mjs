@@ -21,8 +21,18 @@ function fakeSockets(t) {
       this.onmessage({ data: JSON.stringify(message) });
     }
   };
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   return sockets;
+}
+
+/** Returns a function that moves the timers and the clock that measures the age of values. */
+function fakeClock(t) {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  return (ms) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
 }
 
 test("asks for the channels that are listened to, once for all of them", async (t) => {
@@ -54,7 +64,7 @@ test("asks for the channels that are listened to, once for all of them", async (
   assert.equal(source.latest("a"), undefined);
 });
 
-test("a silent connection is replaced, and its values are not shown anymore", (t) => {
+test("a silent connection is replaced, and its last values stay", (t) => {
   const sockets = fakeSockets(t);
   const source = createLiveSource("ws://api");
   const seen = [];
@@ -69,16 +79,65 @@ test("a silent connection is replaced, and its values are not shown anymore", (t
   assert.equal(source.state(), "connected");
   t.mock.timers.tick(1000);
   assert.ok(sockets[0].isClosed);
-  assert.deepEqual(seen, [1, undefined]);
+  assert.deepEqual(seen, [1]);
 
   sockets[0].receive({ values: { a: 2 } }); // too late
   sockets[0].onclose();
-  assert.equal(source.latest("a"), undefined);
+  assert.equal(source.latest("a"), 1);
   t.mock.timers.tick(1000);
   assert.equal(sockets.length, 2);
   sockets[1].onopen();
   assert.deepEqual(sockets[1].sent, [{ channels: ["a"] }]);
   assert.deepEqual(states, ["connected", "disconnected", "connecting", "connected"]);
+});
+
+test("a value that is not updated becomes stale, with or without a connection, and stays available", (t) => {
+  const sockets = fakeSockets(t);
+  const wait = fakeClock(t);
+  const source = createLiveSource("ws://api");
+  const seen = [];
+  source.subscribe("a", () => seen.push([source.latest("a"), source.isStale("a")]));
+  source.subscribe("b", () => {});
+  assert.equal(source.isStale("a"), false); // empty, not stale
+  sockets[0].onopen();
+  sockets[0].receive({ values: { a: 1, b: 1 } });
+  for (let second = 0; second < 6; second++) {
+    wait(1000);
+    sockets[0].receive({ values: { b: 1 } }); // the same value again is an update too
+  }
+  assert.equal(source.state(), "connected");
+  assert.deepEqual([source.isStale("a"), source.isStale("b")], [true, false]);
+  sockets[0].receive({ values: { a: 2 } });
+  assert.deepEqual(seen, [[1, false], [1, true], [2, false]]);
+
+  sockets[0].onclose();
+  assert.equal(source.isStale("a"), false); // only its age counts
+  wait(5000);
+  assert.deepEqual(seen.slice(3), [[2, true]]);
+
+  // A new connection starts with the last values that the API has, which can be old.
+  sockets.at(-1).onopen();
+  sockets.at(-1).receive({ values: { a: 2, b: 3 }, ages: { a: 60_000, b: 4000 } });
+  assert.deepEqual([source.isStale("a"), source.isStale("b")], [true, false]);
+  wait(1000);
+  assert.equal(source.isStale("b"), true);
+});
+
+test("every listener hears once about its own time without new values", (t) => {
+  const sockets = fakeSockets(t);
+  const wait = fakeClock(t);
+  const source = createLiveSource("ws://api");
+  const calls = { fast: 0, slow: 0, never: 0 };
+  source.subscribe("a", () => calls.fast++, 1000);
+  source.subscribe("a", () => calls.slow++, 30_000);
+  source.subscribe("a", () => calls.never++, Infinity);
+  sockets[0].onopen();
+  sockets[0].receive({ values: { a: 1 } });
+  for (let i = 0; i < 10; i++) wait(500);
+  assert.deepEqual(calls, { fast: 2, slow: 1, never: 1 });
+  assert.deepEqual([source.isStale("a", 1000), source.isStale("a", 30_000)], [true, false]);
+  for (let i = 0; i < 100; i++) wait(500);
+  assert.deepEqual(calls, { fast: 2, slow: 2, never: 1 });
 });
 
 test("tells when a device added channels to the tree", (t) => {

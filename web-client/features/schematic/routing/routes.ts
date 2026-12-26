@@ -12,9 +12,12 @@ import {
   type Point,
   type Rect,
 } from "../model/geometry.ts";
-import { attachEnd, type Placement, type RouteEnd, type Routes } from "../model/ports.ts";
+import { attachEnd, type AttachedEnd, type Placement, type RouteEnd, type Routes } from "../model/ports.ts";
 import { anchoredT, type JunctionAnchors } from "./junctions.ts";
-import { TOUCH, routeBetween, simplify } from "./router.ts";
+import { MIN_STUB, TOUCH, along, routeBetween, simplify } from "./router.ts";
+
+/** When a widget moves past the first corner of its line, the corner is kept this far in front of it. */
+const PUSHED_STUB = 6;
 
 /** Works out the line of every connection. `anchors` keeps junctions in place while other things move. */
 export function resolveRoutes(connections: readonly Connection[], placed: Placement, anchors?: JunctionAnchors): Routes {
@@ -33,14 +36,18 @@ export function resolveRoutes(connections: readonly Connection[], placed: Placem
     const start = attachEnd(from, { placed, routes }),
       end = attachEnd(to, { placed, routes });
     if (!start || !end) return;
-    const { waypoints = [] } = connection;
-    const startEnd = start.facing(waypoints[0] ?? end.point);
-    const endEnd = end.facing(waypoints[waypoints.length - 1] ?? start.point);
-    routes.set(connection.id, routeThrough(startEnd, endEnd, waypoints, widgetRects) ?? routeBetween(startEnd, endEnd, widgetRects));
+    routes.set(connection.id, routeConnection(start, end, connection.waypoints, widgetRects));
   };
 
   connections.forEach(resolve);
   return routes;
+}
+
+/** The line between two ends: through the corners placed by hand if it can, otherwise the automatic route. */
+export function routeConnection(start: AttachedEnd, end: AttachedEnd, waypoints: readonly Point[] = [], widgetRects: readonly Rect[]): Point[] {
+  const from = start.facing(waypoints[0] ?? end.point),
+    to = end.facing(waypoints[waypoints.length - 1] ?? start.point);
+  return routeThrough(from, to, waypoints, widgetRects) ?? routeBetween(from, to, widgetRects);
 }
 
 /** The ends of a connection, with its junctions put back where their anchors say. */
@@ -75,11 +82,23 @@ function routeThrough(from: RouteEnd, to: RouteEnd, waypoints: readonly Point[],
   const corners = [...waypoints];
   const last = corners.length - 1;
   corners[0] = pointOn(startAxis, (last === 0 ? to.point : corners[0])[startAxis], from.point[otherAxis(startAxis)]);
-  if (last > 0) corners[last] = pointOn(endAxis, corners[last][endAxis], to.point[otherAxis(endAxis)]);
+  if (last > 0) {
+    corners[last] = pointOn(endAxis, corners[last][endAxis], to.point[otherAxis(endAxis)]);
+    pushOut(corners, 0, 1, from);
+    pushOut(corners, last, last - 1, to);
+  }
   const points = [from.point, ...corners, to.point];
   const isDiagonal = someSegment(points, (a, b) => Math.abs(a.x - b.x) > 0.75 && Math.abs(a.y - b.y) > 0.75);
   const route = simplify(points);
   return isDiagonal || isBlocked(route, from, to, widgetRects) ? null : route;
+}
+
+/** Moves the corner next to an end, and the one after it, back in front of the end when the end has moved past them. */
+function pushOut(corners: Point[], corner: number, next: number, { edge, out }: RouteEnd) {
+  if (along(edge, corners[corner], out) >= MIN_STUB) return;
+  const axis = axisOfDirection(out);
+  const position = edge[axis] + out[axis] * PUSHED_STUB;
+  for (const i of [corner, next]) corners[i] = { ...corners[i], [axis]: position };
 }
 
 function isBlocked(route: readonly Point[], from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]): boolean {

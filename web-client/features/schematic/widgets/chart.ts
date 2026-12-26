@@ -1,12 +1,13 @@
 import { channelHistory } from "../../channels/history.ts";
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
 import { channelUnits } from "../../channels/units.ts";
-import { choice, color, number, text } from "../model/fields.ts";
+import { choice, color, number } from "../model/fields.ts";
 import { COLORS, LIMITS, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
 import { cardMetrics, drawCard, scaled, titledCardFields } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 import { CURVES, drawPlot } from "./plot.ts";
+import { sourceFields, staleMs } from "./source.ts";
 
 /** Brighter than the accent colour, which is too dark for a thin line on a card. */
 const LINE_COLOR = "#6b9bff";
@@ -32,7 +33,7 @@ export const chartWidget = defineWidget({
     ...titledCardFields,
     width: number(360, LIMITS.widgetSize),
     height: number(200, LIMITS.widgetSize),
-    channel: text(),
+    ...sourceFields,
     timeRange: choice(Object.keys(TIME_RANGES) as TimeRange[], "1m"),
     lineColor: color(LINE_COLOR),
     lineWidth: number(2, LIMITS.lineWidth, 2),
@@ -64,7 +65,9 @@ export const chartWidget = defineWidget({
     const history = w.channel ? channelHistory.get(w.channel, TIME_RANGES[w.timeRange]) : undefined;
     if (history?.values.some((value) => value !== null)) {
       const { lineColor, lineWidth, curve } = w;
-      drawPlot(painter, history, area, { lineColor, lineWidth, curve, padX, fontSize: scaled(10, w.size) });
+      // Samples of a long time range are further apart than they were measured, by almost two steps at most.
+      const maxGap = Math.max(staleMs(w), history.step * 2);
+      drawPlot(painter, history, area, { lineColor, lineWidth, curve, maxGap, padX, fontSize: scaled(10, w.size) });
     } else {
       const y = area.y + (area.height - titleSize) / 2;
       painter.text(w.channel ? "No data" : "No channel", { ...area, y, size: titleSize, color: COLORS.muted, align: "center" });

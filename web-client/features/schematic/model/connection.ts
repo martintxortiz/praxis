@@ -54,6 +54,13 @@ export function sameEnd(a: ConnectionEnd, b: ConnectionEnd): boolean {
 export const sameEnds = (a: Pick<Connection, "from" | "to">, b: Pick<Connection, "from" | "to">) =>
   (sameEnd(a.from, b.from) && sameEnd(a.to, b.to)) || (sameEnd(a.from, b.to) && sameEnd(a.to, b.from));
 
+/** The connection with one end attached somewhere else. Corners placed by hand stay when the end only slides along the same side or line. */
+export function reconnected(connection: Connection, end: "from" | "to", to: ConnectionEnd): Connection {
+  const before = connection[end];
+  const isSliding = isTap(before) || isTap(to) ? onSameConnection(before, to) : before.widgetId === to.widgetId && before.side === to.side;
+  return { ...connection, [end]: to, waypoints: isSliding ? connection.waypoints : undefined };
+}
+
 const onSameConnection = (a: ConnectionEnd, b: ConnectionEnd) => isTap(a) && isTap(b) && a.connectionId === b.connectionId;
 
 /** A connection needs two different ends, and they cannot sit on the same line. */

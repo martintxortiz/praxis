@@ -8,6 +8,8 @@ import { nameOf, type SchematicDocument, type SchematicItem } from "../model/doc
 import { boundsOf, type Rect } from "../model/geometry";
 import { useEditorState } from "../use-editor-state";
 import type { CanvasView } from "./canvas-view";
+import { channelReading } from "../widgets/channel";
+import { isStale } from "../widgets/source";
 import { controlsOf } from "./pick";
 
 // ponytail: only the first items, because more are not useful one by one and slow down the page. Limit it to what is on screen if that is not enough.
@@ -74,7 +76,9 @@ function Readings({ document }: { document: SchematicDocument }) {
         (widget) =>
           "channel" in widget && (
             <li key={widget.id}>
-              {widget.label || widget.channel}: {formatTelemetry(telemetry.latest(widget.channel))} {channelUnits.get(widget.channel)}
+              {widget.label || widget.channel}: {widget.kind === "channel" ? channelReading(widget) : formatTelemetry(telemetry.latest(widget.channel))}{" "}
+              {channelUnits.get(widget.channel)}
+              {isStale(widget) && " (stale)"}
             </li>
           ),
       )}

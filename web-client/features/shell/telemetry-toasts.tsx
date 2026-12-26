@@ -7,7 +7,7 @@ import { telemetry } from "@/features/channels/telemetry";
 
 const CONNECTION_ID = "live-connection";
 
-/** Tells the user when live or recorded values are missing because of a problem. Renders nothing. */
+/** Tells the user when live values stop or recorded values are missing because of a problem. Renders nothing. */
 export function TelemetryToasts() {
   useEffect(() => {
     // It tries to reconnect every second, which must not bring back a toast that the user closed.
@@ -16,7 +16,7 @@ export function TelemetryToasts() {
       const state = telemetry.state();
       if (state === "disconnected" && !isLost) {
         isLost = true;
-        const text = "No live connection to the Praxis API. Live values are hidden until it is back.";
+        const text = "No live connection to the Praxis API. Values are not updated until it is back.";
         showToast({ id: CONNECTION_ID, type: "error", text, stays: true });
       } else if (state === "connected" && isLost) {
         isLost = false;

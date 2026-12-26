@@ -24,14 +24,15 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
 - **Channels:** devices define them, with their name and unit. New ones are added to the Channels tree in a folder named after the device. Users can move, describe and archive them, but not rename them.
 - **Data types:** every channel is `float`, `int`, `bool` or `str`. Users choose it when they create a channel and cannot change it after. The type that a device defines wins. For devices that do not send one it is guessed from the first value.
 - **Clocks:** samples have the time of the device, and commands have the time of the API. The API measures how far the clock of each device is ahead, and stores it in the table `clock_offset` on every connection and when it changes by 100 ms or more. Subtract `offset_ms` from the time of a sample to compare it with a command. The API logs a warning when a clock is off by a second or more. The offset includes the delay of the network.
-- **`--` on screen** means there is no live value. Values are cleared when the device or the API is gone for more than 5 seconds.
+- **`--` on screen** means there is no value: none was received yet, or the device reported an invalid reading.
+- **A red ring** means that the value is stale: there was no new one for 5 seconds, or for the time in "Stale after" in the properties of the widget. The last value stays visible, and the line of a chart is interrupted. The cause does not matter, it can be the sensor, the device, the API or the network. Sending the same value again counts as a new one. Choose a longer time for a channel that is slow on purpose.
 - **HTTP:** `PATCH /nodes` changes several nodes of a tree, all or none. `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. At most 8 history requests run at once, and every request to the database stops after 10 seconds. `GET /health` tells whether telemetry is being stored: `status` is `degraded` when the database refuses it or does not answer. A request has at most 10 MB. A `PATCH` with `expected_updated_at` is refused with 409 when someone else changed the node since.
 
 Run the API as one process, because the live values are kept in memory. Devices are not authenticated yet, so only expose the API to a network you trust.
 
 ## Commands
 
-Only the simulator, which has the reserved device ID `1000000001`, can take commands for now. Set `COMMAND_DEVICES` in `api/.env` to a list of IDs to try more devices.
+By default, the API accepts commands for the original simulator (`1000000001`) and KEG (`1000000002`). An explicit `COMMAND_DEVICES` list in `api/.env` replaces these defaults.
 
 A command is sent by its name. Users never choose a device: every device that registered the command gets it, all at the same time. Hardware can be replaced without changing schematics. Archive the old device, or its commands report that it is not connected.
 
@@ -100,6 +101,51 @@ uv run python scripts/write_rules.py
 cd device
 uv run main.py    # simulated device, its channels are defined in main.py
 uv run python -m unittest discover -s tests
+```
+
+### KEG simulator
+
+Edit [the KEG settings](simulators/keg/config.py) to change the device number, connection address, sample interval, tank capacity, fill target, flow rates or pressures. Restart KEG after you save the file.
+
+Run KEG at the repository root with the local API running.
+
+```bash
+uv run --project device -m simulators.keg
+```
+
+Praxis lists KEG as `Device 1000000002` on its first connection with the default settings.
+
+Each tank holds 30 liters and starts empty with its supply valve closed. In the Channels tree, right-click a valve command and choose "Send command". Send `true` to open the valve or `false` to close it. A schematic toggle uses the matching state channel to choose the next value.
+
+| Supply | Boolean command | Boolean state |
+| --- | --- | --- |
+| Liquid oxygen | `lox_supply_valve_cmd` | `lox_supply_valve_state` |
+| Ethanol | `etoh_supply_valve_cmd` | `etoh_supply_valve_state` |
+
+Each valve controls one tank. Closing the valve pauses the fill. At the default rates, each valve closes after 60 seconds of total open time when its tank reaches 10 liters. KEG refuses to reopen a valve at the target. Restart KEG to empty both tanks. KEG closes both valves if it loses the connection to Praxis.
+
+| Measurement | Liquid oxygen channel | Ethanol channel | Unit |
+| --- | --- | --- | --- |
+| Tank fill | `tank_lox_fill_pct` | `tank_etoh_fill_pct` | % |
+| Absolute tank pressure | `tank_lox_pressure` | `tank_etoh_pressure` | bar(a) |
+| Tank temperature | `tank_lox_temperature` | `tank_etoh_temperature` | °C |
+| Supply rate | `lox_supply_rate` | `etoh_supply_rate` | g/s |
+| Supply pressure | `lox_supply_pressure` | `etoh_supply_pressure` | bar |
+
+The [sensors](simulators/keg/sensors.py) add independent fluctuations to the numeric readings. The default limits are 0.08 bar for pressure, 0.2 °C for temperature, 1% of the current flow rate and 0.08 percentage points for tank fill. Sensor noise does not change the amount of liquid in a tank.
+
+Edit [the KEG settings](simulators/keg/config.py) to change the limits. Set a limit to zero to disable that noise. Increase `NOISE_TIME_SECONDS` for slower fluctuations.
+
+KEG assumes vented tanks at 1.013 bar absolute. The model uses -182.96 °C for liquid oxygen and 20 °C for ethanol, even when the tanks are empty.
+
+KEG uses kilograms per second in the settings and publishes grams per second. Each supply pressure sensor measures gauge pressure downstream of the valve. An open valve gives a reading near 2 bar by default. A closed valve always reports 0 bar and 0 grams per second. Pressure does not affect the flow rate in this model.
+
+The [simulation](simulators/keg/simulation.py) holds temperature and density constant. It uses [liquid oxygen at its boiling point](https://encyclopedia.airliquide.com/oxygen) and [pure ethanol at 20 degrees Celsius](https://pubchem.ncbi.nlm.nih.gov/compound/Ethanol). The [device loop](simulators/keg/__main__.py) measures elapsed time between samples.
+
+Run the simulator tests without the API.
+
+```bash
+uv run --project device -m unittest discover -s simulators/tests
 ```
 
 ### Web Client (`web-client/`)

@@ -1,11 +1,12 @@
 import { alphaOf } from "../../../lib/color.ts";
 import { clamp, isFiniteNumber } from "../../../lib/values.ts";
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
-import { color, flag, number, text } from "../model/fields.ts";
+import { color, flag, number } from "../model/fields.ts";
 import { growRect, pointInRect, type Point, type Rect } from "../model/geometry.ts";
 import { COLORS, CORNER_RADIUS, LIMITS } from "../model/style.ts";
 import { labelFields, outsideLabel } from "./outside-label.ts";
 import { defineWidget } from "./definition.ts";
+import { sourceFields } from "./source.ts";
 
 const MIN_SIDE = LIMITS.widgetSize[0];
 const NO_VALUE_SIZE = 14;
@@ -24,7 +25,7 @@ export const boxWidget = defineWidget({
     strokeColor: color(COLORS.line),
     strokeWidth: number(2, LIMITS.strokeWidth, 2),
     borderRadius: number(CORNER_RADIUS, LIMITS.borderRadius, 2),
-    channel: text(),
+    ...sourceFields,
     levelColor: color(COLORS.accent),
     /** Channel values at which the box is empty and full. */
     minValue: number(0, LIMITS.channelValue, 6),

@@ -4,45 +4,48 @@ import { dragSegment } from "../editing/segments.ts";
 import { resizeRect } from "../editing/snapping.ts";
 import { sameEnd, type ConnectionEnd } from "../model/connection.ts";
 import { mapChanged, moveWidgets, type SchematicDocument } from "../model/document.ts";
-import { boundsOf, growRect, lineCrossesRect, otherAxis, rectsIntersect, translate, type Axis, type Point, type Rect } from "../model/geometry.ts";
+import { boundsOf, growRect, lineCrossesRect, otherAxis, rectsIntersect, type Axis, type Point, type Rect } from "../model/geometry.ts";
 import { endPoint } from "../model/ports.ts";
 import { SCREEN } from "../model/style.ts";
 import { moveAnchors } from "../routing/junctions.ts";
 import { definitionOf, type Widget } from "../widgets/registry.ts";
-import { toggled } from "../../../lib/values.ts";
+import { roundTo, toggled } from "../../../lib/values.ts";
 import type { CanvasView } from "./canvas-view.ts";
-import type { PointerInput } from "./drag.ts";
+import { screenDistance, type PointerInput } from "./drag.ts";
 import { bodyAt, cursorFor, drawingOrder, segmentTargetAt, type Target } from "./pick.ts";
 
 /** What pressing the mouse button does on each kind of target. */
 
 type TargetOf<K extends Target["kind"]> = Extract<Target, { kind: K }>;
 
-/** Movement in screen pixels before a press counts as a drag, where a simple click means something else. */
-const CLICK_TOLERANCE = 3;
+/** Measures how far the pointer moved on the canvas, also when the view is zoomed or moved in the meantime. */
+function offsetFrom(view: CanvasView, start: PointerInput): (pointer: PointerInput) => Point {
+  const from = view.toCanvas(start);
+  return (pointer) => {
+    const to = view.toCanvas(pointer);
+    return { x: to.x - from.x, y: to.y - from.y };
+  };
+}
 
-const screenOffset = (from: PointerInput, to: PointerInput): Point => ({ x: to.clientX - from.clientX, y: to.clientY - from.clientY });
-const canvasOffset = (view: CanvasView, from: PointerInput, to: PointerInput): Point => {
-  const { x, y } = screenOffset(from, to);
-  return { x: x / view.viewport.scale, y: y / view.viewport.scale };
-};
+/** How close things must be to line up, in canvas units. Give an axis when both are handled on their own. */
+function snapReach({ guides, viewport }: CanvasView, axis?: Axis): number {
+  const isLinedUp = guides.some((guide) => axis === undefined || guide.axis === axis);
+  return (isLinedUp ? SCREEN.alignHold : SCREEN.alignSnap) / viewport.scale;
+}
 
 /** Moves the view. Without movement it is a click, which runs `click`. */
-function startPan(view: CanvasView, start: PointerInput, click: (() => void) | null = null) {
-  const { x, y } = view.viewport;
-  let hasMoved = !click;
+function startPan(view: CanvasView, start: PointerInput, click?: () => void) {
+  let last = start;
   view.startDrag(start, {
     cursor: click ? "pointer" : "grabbing",
     move(pointer) {
-      const by = screenOffset(start, pointer);
-      if (!hasMoved && Math.hypot(by.x, by.y) <= CLICK_TOLERANCE) return;
-      hasMoved = true;
+      const { x, y } = view.viewport;
       view.setCursor("grabbing");
-      view.setViewport({ ...view.viewport, x: x + by.x, y: y + by.y });
+      view.setViewport({ ...view.viewport, x: x + pointer.clientX - last.clientX, y: y + pointer.clientY - last.clientY });
+      last = pointer;
     },
-    drop() {
-      if (!hasMoved) click?.();
-    },
+    drop() {},
+    click,
   });
 }
 
@@ -51,7 +54,7 @@ export function press(view: CanvasView, start: PointerInput & { readonly button:
   view.movePointer(start);
   if (start.button === 1) startPan(view, start);
   else if (start.button !== 0) return;
-  else if (view.isPanning) startPan(view, start, view.clickActionAt(start));
+  else if (view.isPanning) startPan(view, start, view.clickActionAt(start) ?? undefined);
   else if (view.hover) pressTarget(view, start, view.hover.target);
 }
 
@@ -93,7 +96,6 @@ function pressWidget(view: CanvasView, start: PointerInput, widget: Widget) {
 
   if (start.shiftKey) {
     startMove(view, start, {
-      tolerance: CLICK_TOLERANCE,
       begin: () => editor.select(new Set([...before, widget.id]), openProperties),
       click: () => editor.select(toggled(before, widget.id), openProperties),
       cancel: () => editor.select(before),
@@ -111,7 +113,7 @@ function pressWidget(view: CanvasView, start: PointerInput, widget: Widget) {
 function startMove(
   view: CanvasView,
   start: PointerInput,
-  { tolerance = 1, begin, click, cancel }: { tolerance?: number; begin?: () => void; click?: () => void; cancel?: () => void } = {},
+  { begin, click, cancel }: { begin?: () => void; click?: () => void; cancel?: () => void } = {},
 ) {
   const { editor } = view;
   const { document } = editor.getState();
@@ -119,15 +121,13 @@ function startMove(
   let anchors = editor.anchorJunctions();
   let by: Point = { x: 0, y: 0 };
   let lockedTo: Axis | null = null;
+  const offsetTo = offsetFrom(view, start);
 
   view.startDrag(start, {
     cursor: "grabbing",
     hidesPorts: true,
     move(pointer) {
-      const pixels = screenOffset(start, pointer);
-      const distance = Math.hypot(pixels.x, pixels.y);
       if (!plan) {
-        if (distance < tolerance) return;
         begin?.();
         const { selectedIds } = editor.getState();
         anchors = editor.anchorJunctions(selectedIds);
@@ -135,27 +135,23 @@ function startMove(
         if (!plan) return;
       }
       // Shift keeps the movement on one axis: the main direction, fixed once that is clear.
-      const mainAxis: Axis = Math.abs(pixels.x) >= Math.abs(pixels.y) ? "x" : "y";
+      const moved = offsetTo(pointer);
+      const mainAxis: Axis = Math.abs(moved.x) >= Math.abs(moved.y) ? "x" : "y";
       if (!pointer.shiftKey) lockedTo = null;
-      else if (distance >= 6) lockedTo ??= mainAxis;
+      else if (screenDistance(start, pointer) >= 6) lockedTo ??= mainAxis;
       const still = pointer.shiftKey ? otherAxis(lockedTo ?? mainAxis) : undefined;
 
-      by = canvasOffset(view, start, pointer);
+      // Whole units, except where something else has to be met exactly. What is shown now is what the drop keeps.
+      by = { x: Math.round(moved.x), y: Math.round(moved.y) };
       if (still) by = { ...by, [still]: 0 };
-      view.guides = [];
-      if (!pointer.altKey) {
-        const { offset, guides } = snapPlan(plan, by, SCREEN.alignSnap / view.viewport.scale, still);
-        by = translate(by, offset);
-        view.guides = guides;
-      }
+      const snapped = pointer.altKey ? null : snapPlan(plan, by, { x: snapReach(view, "x"), y: snapReach(view, "y") }, still);
+      if (snapped) by = { x: roundTo(by.x + snapped.offset.x, 2), y: roundTo(by.y + snapped.offset.y, 2) };
+      view.guides = snapped?.guides ?? [];
       editor.showPreview(moveWidgets(document, editor.getState().selectedIds, by), moveAnchors(anchors, by));
     },
-    drop() {
-      if (!plan) return click?.();
-      const rounded = { x: Math.round(by.x), y: Math.round(by.y) };
-      editor.commit(moveWidgets(document, editor.getState().selectedIds, rounded), { anchors: moveAnchors(anchors, rounded) });
-    },
-    cancel: () => plan && cancel?.(),
+    drop: () => editor.commit(moveWidgets(document, editor.getState().selectedIds, by), { anchors: moveAnchors(anchors, by) }),
+    click,
+    cancel,
   });
 }
 
@@ -168,17 +164,18 @@ function startResize(view: CanvasView, start: PointerInput, target: TargetOf<"re
   const anchors = editor.anchorJunctions(new Set([widget.id]));
   const others = snapRects(editor.layout, view.visible, new Set([widget.id])).map(({ rect }) => ({ rect, flow: { x: 0.5, y: 0.5 } }));
   let resized: SchematicDocument = document;
+  const offsetTo = offsetFrom(view, start);
 
   view.startDrag(start, {
     cursor: cursorFor(target),
     hidesPorts: true,
     move(pointer) {
-      const { rect, guides } = resizeRect(origin, handle, canvasOffset(view, start, pointer), {
+      const { rect, guides } = resizeRect(origin, handle, offsetTo(pointer), {
         min: definition.minSize(widget),
         fromCenter: pointer.altKey,
         keepAspect: pointer.shiftKey || definition.locksAspect === true,
         others: pointer.ctrlKey || pointer.metaKey ? [] : others,
-        reach: SCREEN.alignSnap / view.viewport.scale,
+        reach: snapReach(view),
       });
       const isUnchanged = rect.x === origin.x && rect.y === origin.y && rect.width === origin.width && rect.height === origin.height;
       resized = isUnchanged ? document : { ...document, widgets: mapChanged(document.widgets, (w) => (w.id === widget.id ? { ...w, ...rect } : w)) };
@@ -198,8 +195,6 @@ function startMarquee(view: CanvasView, start: PointerInput, { clicked }: Target
     cursor: "crosshair",
     hidesPorts: true,
     move(pointer) {
-      const by = screenOffset(start, pointer);
-      if (!view.marquee && Math.hypot(by.x, by.y) < CLICK_TOLERANCE) return;
       const box = boundsOf([corner, view.toCanvas(pointer)])!;
       const { placed, routes } = editor.layout;
       const inBox = [
@@ -209,10 +204,9 @@ function startMarquee(view: CanvasView, start: PointerInput, { clicked }: Target
       view.marquee = box;
       editor.select(new Set([...before, ...inBox]));
     },
-    drop() {
-      const { selectedIds } = editor.getState();
-      if (selectedIds !== before) editor.select(selectedIds, { openProperties: true });
-      else if (clicked?.kind === "widget") editor.select(toggled(before, clicked.widget.id), { openProperties: true });
+    drop: () => editor.select(editor.getState().selectedIds, { openProperties: true }),
+    click() {
+      if (clicked?.kind === "widget") editor.select(toggled(before, clicked.widget.id), { openProperties: true });
       else if (clicked?.kind === "connection") editor.select(toggled(before, clicked.connection.id), { openProperties: true });
     },
     cancel: () => editor.select(before),
@@ -265,12 +259,15 @@ function startSegmentDrag(view: CanvasView, start: PointerInput, target: TargetO
     otherRoutes: visibleRoutes(view, connection.id),
   };
   let reshaped = document;
+  const across = otherAxis(segment.axis);
+  const offsetTo = offsetFrom(view, start);
 
   view.startDrag(start, {
     cursor: cursorFor(target),
     move(pointer) {
-      const reach = pointer.altKey ? 0 : SCREEN.alignSnap / view.viewport.scale;
-      const { waypoints, guides } = dragSegment(route, segment.index, view.toCanvas(pointer), reach, surroundings);
+      const reach = pointer.altKey ? 0 : snapReach(view);
+      const position = route[segment.index][across] + offsetTo(pointer)[across];
+      const { waypoints, guides } = dragSegment(route, segment.index, position, reach, surroundings);
       const change = { waypoints: waypoints.length > 0 ? waypoints : undefined };
       reshaped = { ...document, connections: mapChanged(document.connections, (c) => (c.id === connection.id ? { ...c, ...change } : c)) };
       view.guides = guides;

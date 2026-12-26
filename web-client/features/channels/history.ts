@@ -12,11 +12,16 @@ const DELAY_MS = 200;
 const CLOCK_SMOOTHING = 0.05;
 const CLOCK_JUMP_MS = 1000;
 
+/** The API gives the age of a value from here on. Such a value was there before, so its time says nothing about the clock of the device. */
+const OLD_MS = 1000;
+
 type Sample = readonly [time: number, value: number | null];
 
 /** The last `range` milliseconds of a channel. Times are Unix milliseconds by the clock of the device, in ascending order. */
 export class ChannelHistory {
   readonly range: number;
+  /** At most three samples are kept in this many milliseconds. */
+  readonly step: number;
   times: number[] = [];
   /** Null where there is no value, which interrupts the line. */
   values: (number | null)[] = [];
@@ -27,6 +32,7 @@ export class ChannelHistory {
 
   constructor(range: number) {
     this.range = range;
+    this.step = range / STEPS;
   }
 
   /** The time at the end of the chart, by the clock of the device. */
@@ -84,7 +90,7 @@ export class ChannelHistory {
   /** With four samples in the newest step, drops the one that is not the lowest, highest or newest. */
   private thinOut() {
     const first = this.times.length - 4;
-    const stepOf = (index: number) => Math.floor(this.times[index] / (this.range / STEPS));
+    const stepOf = (index: number) => Math.floor(this.times[index] / this.step);
     if (first < 0 || stepOf(first) !== stepOf(first + 3)) return;
     const older = [first, first + 1, first + 2].filter((index) => this.values[index] !== null);
     if (older.length < 3) return;
@@ -144,9 +150,13 @@ function start(channel: string, range: number): Shared {
     const value = numberOf(telemetry.latest(channel));
     history.addPeaks(telemetry.peaks(channel).map(([time, peak]) => [time, numberOf(peak)]));
     if (value === null) history.interrupt();
-    else history.add(telemetry.time(channel) ?? Date.now(), value);
+    else {
+      const time = telemetry.time(channel) ?? Date.now();
+      if (telemetry.isStale(channel, OLD_MS)) history.addPeaks([[time, value]]);
+      else history.add(time, value);
+    }
     notify();
-  });
+  }, Infinity); // Never told about staleness, which only depends on who shows the samples.
   // Also after a lost connection, to fill in what was missed.
   const stopState = telemetry.onStateChange(load);
   void load();

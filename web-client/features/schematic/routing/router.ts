@@ -32,7 +32,7 @@ export const STUB = 24;
 /** A line this far inside a widget only touches its edge. */
 export const TOUCH = 0.5;
 const MARGIN = 18;
-const MIN_STUB = 2;
+export const MIN_STUB = 2;
 const ALIGNED = 0.5;
 const SAME_POINT = 0.25;
 const MAX_GRID_OBSTACLES = 32;
@@ -51,7 +51,8 @@ export function simplify(points: readonly Point[]): Point[] {
   return corners;
 }
 
-const along = (from: Point, to: Point, direction: Point) => (to.x - from.x) * direction.x + (to.y - from.y) * direction.y;
+/** How far `to` is from `from` in this direction. Negative when it is behind. */
+export const along = (from: Point, to: Point, direction: Point) => (to.x - from.x) * direction.x + (to.y - from.y) * direction.y;
 const step = (p: Point, direction: Point, by: number): Point => ({ x: p.x + direction.x * by, y: p.y + direction.y * by });
 const isRectOf = (r: Rect, ...ends: readonly RouteEnd[]) => ends.some((end) => sameRect(r, end.rect));
 
@@ -68,7 +69,10 @@ export function routeBetween(from: RouteEnd, to: RouteEnd, widgetRects: readonly
     return !area.obstacles.some((r) => lineCrossesRect(line, growRect(r, isRectOf(r, from, to) ? -TOUCH : 1.5)));
   });
   if (!corners) return routeOnGrid(from, to, area);
-  return corners.length === 0 ? [from.point, to.point] : simplify([from.point, ...corners, to.point]);
+  if (corners.length > 0) return simplify([from.point, ...corners, to.point]);
+  // Ports that are a fraction apart still get a level line, not a slanted one.
+  const axis = axisOfDirection(from.out);
+  return [from.point, pointOn(axis, to.point[axis], from.point[otherAxis(axis)])];
 }
 
 /** The corners of each simple shape that can join these ends, best first. */

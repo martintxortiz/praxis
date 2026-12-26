@@ -33,9 +33,8 @@ from praxis_api.telemetry.recorder import recorder
 
 logger = logging.getLogger("uvicorn.error")
 
-# The IDs of the devices that may take commands: the simulator, unless set otherwise. Devices and users are not authenticated yet,
-# so real hardware has to wait.
-COMMAND_DEVICES = {id.strip() for id in os.environ.get("COMMAND_DEVICES", "1000000001").split(",")}
+# Only the two simulators can accept commands by default. Praxis does not authenticate devices or users yet.
+COMMAND_DEVICES = {id.strip() for id in os.environ.get("COMMAND_DEVICES", "1000000001,1000000002").split(",")}
 CommandMessage: TypeAdapter[Announcement | ResultMessage] = TypeAdapter(Announcement | ResultMessage)
 # Both sides send something every second. Longer silence means the connection is dead, even if it still looks open.
 SILENCE_SECONDS = 5
@@ -194,7 +193,8 @@ async def live(socket: WebSocket) -> None:
     """Sends current values to a viewer: `{"values": {key: value}, "times": {key: Unix ms}}` with only what changed, at a fixed rate.
 
     A channel that changed more than once since the last message also has `"peaks": {key: [[Unix ms, value]]}`, with the lowest
-    and highest of the values in between.
+    and highest of the values in between. A channel whose value did not just arrive also has `"ages": {key: ms}`: how long ago the
+    API received it. That happens when a viewer chooses a channel that is not being updated.
 
     The viewer sends `{"channels": [key]}` to choose the channels, which replaces its previous choice.
     `"treeChanged": true` is added when a device added channels to the tree.
@@ -221,6 +221,13 @@ async def live(socket: WebSocket) -> None:
             message: dict[str, object] = {"values": {channel: readings[-1].value for channel, readings in changed.items()}}
             if changed:
                 message["times"] = {channel: _milliseconds(readings[-1].time) for channel, readings in changed.items()}
+            now = time.monotonic()
+            if ages := {
+                channel: round((now - readings[-1].received_at) * 1000)
+                for channel, readings in changed.items()
+                if now - readings[-1].received_at >= HEARTBEAT_SECONDS
+            }:
+                message["ages"] = ages
             if peaks := {
                 channel: [(_milliseconds(reading.time), reading.value) for reading in readings[:-1]]
                 for channel, readings in changed.items()

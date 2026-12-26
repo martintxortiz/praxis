@@ -128,15 +128,20 @@ function ValueControl({ id, dataType, text, onChange }: { id: string; dataType: 
 
 function LiveValue({ channel }: { channel: string }) {
   const subscribe = useCallback((listener: () => void) => telemetry.subscribe(channel, listener), [channel]);
+  const value = useSyncExternalStore(
+    subscribe,
+    () => telemetry.latest(channel),
+    () => undefined,
+  );
+  const isStale = useSyncExternalStore(
+    subscribe,
+    () => telemetry.isStale(channel),
+    () => false,
+  );
   return (
-    <span className="truncate">
-      {formatTelemetry(
-        useSyncExternalStore(
-          subscribe,
-          () => telemetry.latest(channel),
-          () => undefined,
-        ),
-      )}
+    <span className={cn("truncate", isStale && "outline-2 outline-offset-3 outline-danger outline-dotted")}>
+      {formatTelemetry(value)}
+      {isStale && <span className="sr-only"> (stale)</span>}
     </span>
   );
 }

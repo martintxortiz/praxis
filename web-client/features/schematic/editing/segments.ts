@@ -71,9 +71,11 @@ function moveSegment(route: readonly Point[], index: number, axis: Axis, positio
 
   const moved = (p: Point): Point => ({ ...p, [axis]: position });
   const stubLength = Math.min(STUB, length * (isFirst && isLast ? 1 / 4 : 1 / 3));
+  const direction = otherAxis(axis);
+  /** Rounded along the line only, because the line would be slanted otherwise. */
   const stub = (from: Point, to: Point): Point => ({
-    x: Math.round(from.x + ((to.x - from.x) / length) * stubLength),
-    y: Math.round(from.y + ((to.y - from.y) / length) * stubLength),
+    ...from,
+    [direction]: Math.round(from[direction] + Math.sign(to[direction] - from[direction]) * stubLength),
   });
   const before = isFirst ? [a, stub(a, b), moved(stub(a, b))] : [...route.slice(0, index), moved(a)];
   const after = isLast ? [moved(stub(b, a)), stub(b, a), b] : [moved(b), ...route.slice(index + 2)];
@@ -87,11 +89,11 @@ interface SegmentSurroundings {
   readonly otherRoutes: readonly (readonly Point[])[];
 }
 
-/** Drags one segment of `route` to the pointer. `reach` is how close it must be to line up with something. */
+/** Drags one segment of `route` sideways to `target`. `reach` is how close it must be to line up with something. */
 export function dragSegment(
   route: readonly Point[],
   index: number,
-  pointer: Point,
+  target: number,
   reach: number,
   { widgetRects, visibleRects, otherRoutes }: SegmentSurroundings,
 ): { waypoints: Point[]; guides: Guide[] } {
@@ -114,22 +116,29 @@ export function dragSegment(
     ...routeStops(otherRoutes, axis),
   ];
 
-  const target = pointer[axis];
-  const stop = reach > 0 ? lowestBy(stops, ({ position }) => Math.abs(position - target), reach) : undefined;
-  const position = stop ? roundTo(stop.position, 2) : Math.round(target);
+  const closestStop = (among: readonly Stop[], to: number) =>
+    reach > 0 ? lowestBy(among, ({ position }) => Math.abs(position - to), reach)?.position : undefined;
+  // Where the segment forms one straight line with what comes before or after it. These go first, to not leave a tiny bend.
+  const isEnd = index === 0 || index === route.length - 2;
+  const straight = [route[index - 1], route[index + 2], ...(isEnd ? [route[index]] : [])]
+    .filter((p) => p !== undefined)
+    .map((p): Stop => ({ position: p[axis], anchors: [] }));
+  const straighten = (position: number) => closestStop(straight, position) ?? position;
+  const isLinedUp = (position: number) => reach > 0 && stops.some((stop) => Math.abs(stop.position - position) <= 0.25);
+
+  const position = roundTo(straighten(closestStop(stops, target) ?? Math.round(target)), 2);
   const waypoints = moveSegment(route, index, axis, position);
   if (!crossesWidgets([start, ...waypoints, end], route, widgetRects)) {
-    return { waypoints, guides: stop ? alignmentGuide([start, ...waypoints, end], axis, position, stops) : [] };
+    return { waypoints, guides: isLinedUp(position) ? alignmentGuide([start, ...waypoints, end], axis, position, stops) : [] };
   }
 
   // Blocked: use the closest position that clears the widgets, preferably with some space.
   const edges = (gap: number) => widgetRects.flatMap((r) => [Math.round(r[axis] - gap), Math.round(r[axis] + r[LENGTH[axis]] + gap)]);
   for (const candidates of [[route[index][axis], ...edges(CLEARANCE)], edges(1)]) {
-    for (const candidate of candidates.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))) {
+    for (const candidate of candidates.map(straighten).sort((a, b) => Math.abs(a - target) - Math.abs(b - target))) {
       const detour = moveSegment(route, index, axis, candidate);
       if (crossesWidgets([start, ...detour, end], route, widgetRects)) continue;
-      const isStillAligned = stop !== undefined && Math.abs(candidate - position) <= 0.25;
-      return { waypoints: detour, guides: isStillAligned ? alignmentGuide([start, ...detour, end], axis, candidate, stops) : [] };
+      return { waypoints: detour, guides: isLinedUp(candidate) ? alignmentGuide([start, ...detour, end], axis, candidate, stops) : [] };
     }
   }
   return { waypoints: route.slice(1, -1), guides: [] };

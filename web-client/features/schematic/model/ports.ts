@@ -79,7 +79,7 @@ export interface RouteEnd {
 export const freeEnd = (point: Point, side: Side): RouteEnd => ({ point, out: OUTWARD[side], edge: point, rect: { ...point, width: 0, height: 0 } });
 
 /** Where a connection end is. A junction leaves its line on the side that faces where the route goes next. */
-interface AttachedEnd {
+export interface AttachedEnd {
   readonly point: Point;
   readonly facing: (next: Point) => RouteEnd;
 }

@@ -7,10 +7,13 @@ import { cloneDocument, createSymbolWidget, createWidget, patchDocument, readDoc
 import { growRect, lineCrossesRect } from "./model/geometry.ts";
 import { placeWidgets } from "./model/ports.ts";
 import { resolveRoutes } from "./routing/routes.ts";
+import catalog from "./symbols/catalog.json" with { type: "json" };
 import { symbolLibrary } from "./symbols/library.ts";
 import { parseSvg } from "./symbols/svg.ts";
 import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
 import { levelOf } from "./widgets/box.ts";
+import { channelReading } from "./widgets/channel.ts";
+import { isolatedSamples } from "./widgets/plot.ts";
 import { decimalsOf, stableRange } from "./widgets/plot-scale.ts";
 import { CanvasView } from "./canvas/canvas-view.ts";
 import { controlsOf } from "./canvas/pick.ts";
@@ -110,6 +113,40 @@ test("a box keeps its source, and fills in proportion to the channel's range", (
   assert.equal(levelOf(5, 5, 5), null);
 });
 
+test("the time after which a widget is stale is 5 seconds unless chosen, and is saved with it", () => {
+  const [usual, slow, tooFast] = read([
+    { id: "a", channel: "p", x: 0, y: 0 },
+    { id: "b", channel: "p", x: 0, y: 0, staleAfter: 60 },
+    { kind: "toggle", id: "c", channel: "p", x: 0, y: 0, staleAfter: 0 },
+  ]).widgets;
+  assert.deepEqual([usual.staleAfter, slow.staleAfter, tooFast.staleAfter], [5, 60, 1]);
+  const { components } = saveDocument({ widgets: [usual, slow], connections: [] });
+  assert.deepEqual(components.map(({ staleAfter }) => staleAfter), [undefined, 60]);
+});
+
+test("choosing another time never leaves a channel without a listener, which would forget its value", (t) => {
+  let listening = 0;
+  const times = [];
+  t.mock.method(telemetry, "subscribe", (_channel, _notify, staleMs) => {
+    listening++;
+    times.push(staleMs);
+    return () => assert.ok(--listening > 0);
+  });
+  let document = read([{ id: "a", channel: "p", x: 0, y: 0 }]);
+  const view = new CanvasView({ getState: () => ({ document }) }, () => {});
+  view.watchChannels();
+  document = patchDocument(document, new Set(["a"]), { staleAfter: 30 });
+  view.watchChannels();
+  view.watchChannels();
+  assert.deepEqual([times, listening], [[5000, 30_000], 1]);
+});
+
+test("a sample far away from the others is drawn as a dot, because no line reaches it", () => {
+  const samples = { times: [0, 10, 100, 200, 210, 220, 300], values: [1, 2, 3, 4, null, 6, 7] };
+  assert.deepEqual(isolatedSamples(samples, 50), [2, 3, 5, 6]);
+  assert.deepEqual(isolatedSamples(samples, 100), []);
+});
+
 test("the scale of a chart has round limits and only changes when it has to", () => {
   const range = stableRange(null, 40.2, 59.9);
   assert.deepEqual(range, [38, 62]);
@@ -121,6 +158,24 @@ test("the scale of a chart has round limits and only changes when it has to", ()
     assert.ok(min < value && value < max);
   }
   assert.deepEqual([5, 0.5, 0.02, 200].map(decimalsOf), [0, 1, 2, 0]);
+});
+
+test("a value shows flow at the selected precision with one decimal place by default", (t) => {
+  let value = 190.2;
+  t.mock.method(telemetry, "latest", () => value);
+  const widget = createWidget("channel", { x: 0, y: 0 }, { channel: "flow" });
+  assert.equal(channelReading(widget), "190.2");
+  value = 131.55;
+  assert.equal(channelReading(widget), "131.6");
+  assert.equal(channelReading({ ...widget, precision: 2 }), "131.55");
+  value = 0.02631;
+  assert.equal(channelReading(widget), "0.0");
+  value = 0;
+  assert.equal(channelReading(widget), "0.0");
+  value = 2;
+  assert.equal(channelReading(widget), "2.0");
+  value = null;
+  assert.equal(channelReading(widget), "--");
 });
 
 test("a value is sized to fit the unit of its channel", (t) => {
@@ -217,6 +272,12 @@ test("a control that sends a command only shows the state that is reported, and 
   assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [true], sent: { command, value: false } });
   assert.deepEqual(press("button", { actuation: "on" }), { shown: [true], sent: { command, value: true } });
   assert.deepEqual(press("button", { actuation: "off" }), { shown: [true], sent: { command, value: false } });
+
+  // A stale state is still shown, but what it was is no reason to send the opposite.
+  t.mock.method(telemetry, "isStale", () => true);
+  assert.deepEqual(press("button", {}), { shown: [true], sent: { command, value: null } });
+  assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [true], sent: { command, value: null } });
+  assert.deepEqual(press("button", { actuation: "off" }), { shown: [true], sent: { command, value: false } });
   assert.equal(edit.mock.callCount(), 0);
 });
 
@@ -258,10 +319,10 @@ test("copies get new ids that still point at each other", () => {
 const snapRect = (x, y, width, height) => ({ rect: { x, y, width, height }, flow: { x: 0.5, y: 0.5 } });
 
 test("a dragged widget snaps to the closest edge or middle within reach", () => {
-  const { offset, guides } = snapMove(snapRect(3, 200, 44, 50), [snapRect(0, 0, 100, 100)], [], 4);
+  const { offset, guides } = snapMove(snapRect(3, 200, 44, 50), [snapRect(0, 0, 100, 100)], [], { x: 4, y: 4 });
   assert.deepEqual(offset, { x: -3, y: 0 });
   assert.deepEqual(guides, [{ axis: "x", position: 0, anchors: [0, 100, 200, 250] }]);
-  assert.deepEqual(snapMove(snapRect(3, 200, 44, 50), [snapRect(0, 0, 100, 100)], [], 4, "x").offset, { x: 0, y: 0 });
+  assert.deepEqual(snapMove(snapRect(3, 200, 44, 50), [snapRect(0, 0, 100, 100)], [], { x: 4, y: 4 }, { lockedAxis: "x" }).offset, { x: 0, y: 0 });
 });
 
 test("resizing keeps the opposite edge, or the centre and proportions when asked", () => {
@@ -365,6 +426,13 @@ test("symbols survive exporting and importing, and get ids that are not taken", 
   assert.equal(symbol.id, "my-pump-2");
   assert.deepEqual(readSymbolFile(JSON.parse(saveSymbolFile([symbol]))), [symbol]);
   assert.deepEqual(readSymbolFile({ symbols: [{ id: "../x", name: "x", folder: "x", svg: symbol.svg }] }), []);
+});
+
+test("every symbol in the built-in catalog can be read, since unreadable ones are left out without an error", () => {
+  assert.deepEqual(
+    symbolLibrary.listBuiltIn().map(({ id }) => id),
+    catalog.symbols.map(({ id }) => id),
+  );
 });
 
 test("a user's own symbol is stored in the schematic, so it loads in other browsers", () => {

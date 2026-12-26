@@ -10,9 +10,10 @@ import { channelHistory } from "../../channels/history.ts";
 import { telemetry } from "../../channels/telemetry.ts";
 import { TIME_RANGES } from "../widgets/chart.ts";
 import type { CommandRequest } from "../widgets/command.ts";
+import { staleMs } from "../widgets/source.ts";
 import { createAsset, type DraggedAsset } from "../assets.ts";
 import { drawCanvas } from "./draw.ts";
-import { pointerWithKeys, trackDrag, type Drag, type PointerInput } from "./drag.ts";
+import { CLICK_TOLERANCE, pointerWithKeys, screenDistance, trackDrag, type Drag, type PointerInput } from "./drag.ts";
 import { controlAt, cursorFor, pick, type Control, type Hover } from "./pick.ts";
 import { acceptsPaste, shortcutFor } from "./shortcuts.ts";
 
@@ -38,7 +39,7 @@ export class CanvasView {
   private canvas: HTMLCanvasElement | null = null;
   private screenPosition: Point | null = null;
   private pointer: PointerInput | null = null;
-  private drag: { hidesPorts: boolean; readonly stop: () => void } | null = null;
+  private drag: { hidesPorts: boolean; readonly move: (pointer: PointerInput) => void; readonly stop: () => void } | null = null;
   private isSpaceHeld = false;
   private wasEditing = false;
   private frame: number | null = null;
@@ -108,26 +109,27 @@ export class CanvasView {
     this.redraw();
   }
 
-  /** Redraws whenever a channel shown on the schematic has a new value. */
+  /** Redraws whenever a channel shown on the schematic has a new value or becomes stale. */
   private watchChannels() {
     const shown = new Map<string, () => () => void>();
     for (const w of this.editor.getState().document.widgets) {
       if (!("channel" in w) || !w.channel) continue;
       const { channel } = w;
       if (w.kind === "chart") {
-        const range = TIME_RANGES[w.timeRange];
+        const range = TIME_RANGES[w.timeRange]; // Charts redraw all the time, so they do not have to hear about staleness.
         shown.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
       } else {
-        shown.set(channel, () => telemetry.subscribe(channel, this.redraw));
+        shown.set(`${channel} stale ${w.staleAfter}`, () => telemetry.subscribe(channel, this.redraw, staleMs(w)));
       }
+    }
+    // The new ones first, because the value of a channel is forgotten as soon as nobody listens to it.
+    for (const [key, subscribe] of shown) {
+      if (!this.channelSubscriptions.has(key)) this.channelSubscriptions.set(key, subscribe());
     }
     for (const [key, unsubscribe] of this.channelSubscriptions) {
       if (shown.has(key)) continue;
       unsubscribe();
       this.channelSubscriptions.delete(key);
-    }
-    for (const [key, subscribe] of shown) {
-      if (!this.channelSubscriptions.has(key)) this.channelSubscriptions.set(key, subscribe());
     }
   }
 
@@ -178,6 +180,7 @@ export class CanvasView {
     e.preventDefault();
     this.guides = [];
     this.setViewport(applyWheel(this.viewport, e, this.toScreen(e)));
+    if (this.pointer) this.drag?.move(this.pointer); // What is dragged stays under the pointer.
   }
 
   zoom(direction: "in" | "out") {
@@ -221,7 +224,7 @@ export class CanvasView {
     const { document, selectedIds } = this.editor.getState();
     const plan = planMove(this.editor.layout, document.connections, selectedIds, this.visible);
     this.editor.nudge(by);
-    this.guides = plan ? snapPlan(plan, by, 0).guides : [];
+    this.guides = plan ? snapPlan(plan, by, { x: 0, y: 0 }).guides : [];
     clearTimeout(this.guideTimer);
     this.guideTimer = setTimeout(() => {
       if (this.drag) return;
@@ -282,25 +285,29 @@ export class CanvasView {
 
   startDrag(start: PointerInput, drag: Drag) {
     this.endDrag();
+    let hasMoved = false;
+    const move = (pointer: PointerInput) => {
+      this.pointer = pointer;
+      hasMoved ||= screenDistance(start, pointer) > CLICK_TOLERANCE;
+      if (!hasMoved) return;
+      // Not before the first move, so that ports do not flicker on a click.
+      if (this.drag) this.drag.hidesPorts = drag.hidesPorts ?? false;
+      drag.move(pointer);
+      this.redraw();
+    };
     const finish = (after?: () => void) => {
       this.endDrag();
       after?.();
       this.updateHover();
     };
     const stop = trackDrag(start, {
-      move: (pointer) => {
-        this.pointer = pointer;
-        // Not before the first move, so that ports do not flicker on a click.
-        if (this.drag) this.drag.hidesPorts = drag.hidesPorts ?? false;
-        drag.move(pointer);
-        this.redraw();
-      },
-      drop: () => finish(drag.drop),
-      cancel: () => finish(drag.cancel),
+      move,
+      drop: () => finish(hasMoved ? drag.drop : drag.click),
+      cancel: () => finish(hasMoved ? drag.cancel : undefined),
     });
     clearTimeout(this.guideTimer);
     this.guides = [];
-    this.drag = { hidesPorts: false, stop };
+    this.drag = { hidesPorts: false, move, stop };
     this.setCursor(drag.cursor);
     this.redraw();
   }

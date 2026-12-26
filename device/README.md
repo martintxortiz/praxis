@@ -46,4 +46,4 @@ device.register_command("lamp_on_cmd", type=bool, handler=set_lamp)  # calls set
 - A command that cannot start within 3 seconds is refused, and never runs.
 - A command that did not start before the connection was lost is dropped, and results are not sent over a later connection.
 - Several devices can register the same command, such as an abort. All of them get it. Give each its own state channel.
-- The API only accepts commands for the devices in its `COMMAND_DEVICES` setting, which is the simulator (`1000000001`) unless set.
+- The API accepts commands for the original simulator (`1000000001`) and KEG (`1000000002`) by default. The `COMMAND_DEVICES` setting replaces this list.

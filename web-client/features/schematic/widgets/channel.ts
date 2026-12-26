@@ -1,10 +1,11 @@
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
 import { channelUnits } from "../../channels/units.ts";
-import { choice, number, text } from "../model/fields.ts";
+import { choice, number } from "../model/fields.ts";
 import { COLORS } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
 import { cardMetrics, drawCard, keepAboveMinimum, titledCardFields, titledMinSize } from "./card.ts";
 import { defineWidget } from "./definition.ts";
+import { sourceFields } from "./source.ts";
 
 export const TEXT_ALIGNMENTS = ["left", "center", "right"] as const;
 
@@ -15,7 +16,7 @@ export const channelWidget = defineWidget({
   folder: "Telemetry",
   fields: {
     ...titledCardFields,
-    channel: text(),
+    ...sourceFields,
     align: choice(TEXT_ALIGNMENTS, "left"),
     precision: number(1, [0, 20]),
   },
@@ -47,7 +48,7 @@ export const channelWidget = defineWidget({
     const y = w.showLabel ? rect.y + m.padY + m.titleHeight + m.gap : rect.y + (rect.height - m.textHeight) / 2;
     const unit = channelUnits.get(w.channel);
     const unitWidth = Math.ceil(textWidth(unit, m.unitSize));
-    const value = truncate(valueOf(w), unit ? width - unitWidth - 2 - m.gap : width, m.textSize);
+    const value = truncate(channelReading(w), unit ? width - unitWidth - 2 - m.gap : width, m.textSize);
     const valueWidth = Math.ceil(textWidth(value, m.textSize));
     const room = Math.max(0, width - valueWidth - (unit ? m.gap + unitWidth : 0));
     const rowX = x + (w.align === "center" ? room / 2 : w.align === "right" ? room : 0);
@@ -72,7 +73,7 @@ const widest = new Map<string, { readonly text: string; readonly shownAt: number
  */
 function roomFor(w: Reading): string {
   const key = `${w.channel} ${w.precision}`;
-  const text = valueOf(w);
+  const text = channelReading(w);
   const now = Date.now();
   const kept = widest.get(key);
   if (kept && kept.text.length > text.length && now - kept.shownAt < KEEP_WIDTH_MS) return kept.text;
@@ -81,4 +82,7 @@ function roomFor(w: Reading): string {
 }
 
 const titleOf = (w: Reading) => w.label || w.channel || "Value";
-const valueOf = (w: Reading) => formatTelemetry(w.channel ? telemetry.latest(w.channel) : undefined, w.precision);
+
+export function channelReading(w: Reading): string {
+  return formatTelemetry(w.channel ? telemetry.latest(w.channel) : undefined, w.precision);
+}
