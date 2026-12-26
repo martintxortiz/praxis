@@ -28,6 +28,10 @@ export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefi
   return zoomShortcut(view, e) ?? (view.editor.getState().isEditing ? editShortcut(view, e) : undefined);
 }
 
+/** Pasting has an event of its own, which gives access to the clipboard without asking the user for permission. */
+export const acceptsPaste = (view: CanvasView) =>
+  view.editor.getState().isEditing && !view.isDragging && !document.activeElement?.closest(IGNORED_BY_EDITING);
+
 /** Ctrl on Windows and Linux, Command on a Mac. */
 const hasCommandKey = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey;
 
@@ -49,7 +53,6 @@ function editShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
   if (hasCommandKey(e) && key === "a") return () => editor.selectAll();
   if (hasCommandKey(e) && key === "z") return () => (e.shiftKey ? editor.redo() : editor.undo());
   if (hasCommandKey(e) && key === "y" && !e.shiftKey) return () => editor.redo();
-  if (hasCommandKey(e) && key === "v") return editor.canPaste ? () => editor.paste() : undefined;
   if (editor.getState().selectedIds.size === 0) return undefined;
   if (e.key === "Delete" || e.key === "Backspace") return () => editor.deleteSelected();
 

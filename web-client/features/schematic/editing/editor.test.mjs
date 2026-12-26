@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { endPoint } from "../model/ports.ts";
+import { saveDocument } from "../model/document.ts";
+import { encodeBlueprint } from "./blueprint.ts";
 import { SchematicEditor } from "./editor.ts";
 import { Saver } from "./saver.ts";
 
@@ -85,6 +87,31 @@ test("copied parts can be pasted into another schematic, and cut parts return to
     target.selectedWidgets.map((w) => w.x),
     [20, 420],
   );
+});
+
+test("parts copied in another window are pasted in the middle of the view, and damaged ones are refused", async () => {
+  const { document } = open().getState();
+  const text = await encodeBlueprint(saveDocument({ ...document, widgets: document.widgets.map((w) => ({ ...w, label: "Düse 🚀" })) }));
+  const target = open({});
+  await target.pasteText(`${text}\n`, { x: 1000, y: 1000 });
+  assert.deepEqual(
+    target.selectedWidgets.map(({ x, y, label }) => [x, y, label]),
+    [
+      [750, 820, "Düse 🚀"],
+      [1150, 820, "Düse 🚀"],
+      [950, 1120, "Düse 🚀"],
+    ],
+  );
+  assert.equal(target.selectedConnections.length, 2);
+  await target.pasteText(text, { x: 0, y: 0 });
+  assert.equal(target.selectedWidgets[0].x, 770);
+
+  const other = open({});
+  for (const damaged of [text.slice(0, -20), "praxis0:", "praxis0:%%%"]) {
+    await other.pasteText(damaged, { x: 0, y: 0 });
+    assert.deepEqual(idsIn(other), []);
+    assert.match(other.getState().notice.text, /damaged/);
+  }
 });
 
 test("changes are saved, and a failed save is reported until a retry works", async () => {

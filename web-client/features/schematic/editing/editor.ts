@@ -26,6 +26,7 @@ import { anchorJunctions, moveAnchors, type JunctionAnchors } from "../routing/j
 import { applyAnchors, resolveRoutes } from "../routing/routes.ts";
 import { failure, type Result } from "../../../lib/result.ts";
 import { rectOf, type Widget } from "../widgets/registry.ts";
+import { decodeBlueprint, encodeBlueprint, isBlueprint, writeClipboard } from "./blueprint.ts";
 import { createHistory, record, redo, undo, type History } from "./history.ts";
 import { removeItems } from "./remove.ts";
 import { Saver } from "./saver.ts";
@@ -68,8 +69,8 @@ const NOTHING: ReadonlySet<string> = new Set();
 const SAVE_DELAY_MS = 250;
 const PASTE_STEP = 20;
 
-/** Shared by all schematics, so that parts can be copied from one to another. */
-let clipboard: { readonly copied: SchematicDocument; pasteCount: number } | null = null;
+/** Shared by all schematics, so that parts can be copied from one to another. `text` is the same on the system clipboard. */
+let clipboard: { readonly copied: SchematicDocument; pasteCount: number; text?: string } | null = null;
 
 /** One open schematic: its content, selection and undo history, and every command that changes them. */
 export class SchematicEditor {
@@ -138,9 +139,6 @@ export class SchematicEditor {
   }
   get canRedo() {
     return this.history.future.length > 0;
-  }
-  get canPaste() {
-    return clipboard !== null;
   }
   get stacking() {
     return stackingOptions(this.current.document.widgets, this.current.selectedIds);
@@ -320,7 +318,12 @@ export class SchematicEditor {
     const copied = copySelection(this.current.document, this.current.selectedIds);
     if (!copied) return false;
     // What was cut goes back to the same place first. A copy is always shown next to the original.
-    clipboard = { copied, pasteCount: isCut ? 0 : 1 };
+    const entry: NonNullable<typeof clipboard> = { copied, pasteCount: isCut ? 0 : 1 };
+    clipboard = entry;
+    const text = encodeBlueprint(saveDocument(copied)).then((encoded) => (entry.text = encoded));
+    writeClipboard(text).catch(() =>
+      this.update({ notice: { text: "Copied for this window only, because the browser blocked access to the clipboard." } }),
+    );
     return true;
   }
 
@@ -341,6 +344,32 @@ export class SchematicEditor {
     const offset = offsetToCenter(copied, at);
     const isOnOriginals = offset.x === 0 && offset.y === 0 && copied.widgets.every((w) => this.current.document.widgets.includes(w));
     this.add(cloneDocument(copied, isOnOriginals ? step : offset));
+  }
+
+  /**
+   * Pastes what is on the system clipboard, which may come from another window or installation.
+   * Such parts go to `center` when there is no `at`, because their old place may be out of view here.
+   * Text that is not a blueprint is ignored in favour of the last copy made in this window.
+   */
+  async pasteText(clipboardText: string, center: Point, at?: Point) {
+    const text = clipboardText.trim();
+    let skipped = 0;
+    if (isBlueprint(text) && text !== clipboard?.text) {
+      const read = readDocument((await decodeBlueprint(text)) ?? {});
+      const copied = read.document;
+      if (copied.widgets.length === 0) {
+        this.update({ notice: { text: "Couldn’t paste, because the copied schematic parts are damaged or incomplete." } });
+        return;
+      }
+      skipped = read.skipped;
+      clipboard = { copied: cloneDocument(copied, offsetToCenter(copied, center)), pasteCount: 0, text };
+    }
+    if (!clipboard) {
+      this.update({ notice: { text: "There are no copied schematic parts to paste." } });
+      return;
+    }
+    this.paste(at);
+    if (skipped > 0) this.update({ notice: { text: `${skipped} ${skipped === 1 ? "item" : "items"} could not be read and will be missing.` } });
   }
 
   duplicateSelected() {

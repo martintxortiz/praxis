@@ -16,9 +16,9 @@ import {
   Undo,
 } from "@carbon/icons-react";
 import { MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";
-import type { SchematicEditor } from "../editing/editor";
 import type { Point } from "../model/geometry";
 import { useEditorState } from "../use-editor-state";
+import type { CanvasView } from "./canvas-view";
 
 const STACKING = [
   { move: "front", icon: BringToFront, label: "Bring to Front", windows: "Ctrl+Shift+]", mac: "⇧⌘]" },
@@ -28,7 +28,8 @@ const STACKING = [
 ] as const;
 
 /** Context menu of the canvas. The shortcuts themselves are in `shortcuts.ts`. */
-export function CanvasMenu({ editor, point }: { editor: SchematicEditor; point: Point }) {
+export function CanvasMenu({ view, point }: { view: CanvasView; point: Point }) {
+  const { editor } = view;
   const { isEditing, selectedIds } = useEditorState(editor);
   if (!isEditing) {
     return (
@@ -46,7 +47,7 @@ export function CanvasMenu({ editor, point }: { editor: SchematicEditor; point: 
     <MenuPopup className="min-w-50">
       <MenuItem icon={Cut} label="Cut" shortcut={keys("Ctrl+X", "⌘X")} disabled={!hasWidgets} onClick={() => editor.cutSelected()} />
       <MenuItem icon={Copy} label="Copy" shortcut={keys("Ctrl+C", "⌘C")} disabled={!hasWidgets} onClick={() => editor.copySelected()} />
-      <MenuItem icon={Paste} label="Paste" shortcut={keys("Ctrl+V", "⌘V")} disabled={!editor.canPaste} onClick={() => editor.paste(point)} />
+      <MenuItem icon={Paste} label="Paste" shortcut={keys("Ctrl+V", "⌘V")} onClick={() => void view.pasteAt(point)} />
       <MenuItem icon={Copy} label="Duplicate" shortcut={keys("Ctrl+D", "⌘D")} disabled={!hasWidgets} onClick={() => editor.duplicateSelected()} />
       <MenuItem
         icon={TrashCan}

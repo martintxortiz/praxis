@@ -1,6 +1,6 @@
 import type { Draft } from "../editing/connect.ts";
 import { forgetFontMetrics, fontOf } from "../model/text.ts";
-import type { Point, Rect, Size } from "../model/geometry.ts";
+import { centerOf, type Point, type Rect, type Size } from "../model/geometry.ts";
 import type { Guide } from "../editing/snapping.ts";
 import type { SchematicEditor } from "../editing/editor.ts";
 import { applyWheel, fitTo, resetZoom, toCanvas, visibleArea, zoomBy, type Viewport } from "../editing/viewport.ts";
@@ -12,7 +12,7 @@ import { TIME_RANGES } from "../widgets/chart.ts";
 import { drawCanvas } from "./draw.ts";
 import { pointerWithKeys, trackDrag, type Drag, type PointerInput } from "./drag.ts";
 import { clickActionAt, cursorFor, pick, type Hover } from "./pick.ts";
-import { shortcutFor } from "./shortcuts.ts";
+import { acceptsPaste, shortcutFor } from "./shortcuts.ts";
 
 const GUIDE_DISPLAY_MS = 900;
 const ZOOM_STEP = 1.25;
@@ -54,6 +54,7 @@ export class CanvasView {
     canvas.addEventListener("wheel", (e) => this.handleWheel(e), { passive: false, signal });
     window.addEventListener("keydown", (e) => this.handleKey(e), { signal });
     window.addEventListener("keyup", (e) => this.handleKey(e), { signal });
+    window.addEventListener("paste", (e) => this.handlePaste(e), { signal });
     window.addEventListener("blur", () => this.setSpaceHeld(false), { signal });
     const stopWatchingEditor = this.editor.subscribe(() => this.handleEditorChange());
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
@@ -284,6 +285,18 @@ export class CanvasView {
     if (isHeld === this.isSpaceHeld) return;
     this.isSpaceHeld = isHeld;
     this.updateHover();
+  }
+
+  private handlePaste(e: ClipboardEvent) {
+    if (e.defaultPrevented || !acceptsPaste(this)) return;
+    e.preventDefault();
+    void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? "", centerOf(this.visible));
+  }
+
+  /** Pastes from the menu. Without access to the clipboard, only what was copied in this window can be pasted. */
+  async pasteAt(point: Point) {
+    const text = await navigator.clipboard?.readText().catch(() => "");
+    await this.editor.pasteText(text ?? "", point, point);
   }
 
   private handleKey(e: KeyboardEvent) {

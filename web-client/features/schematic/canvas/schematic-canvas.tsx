@@ -90,7 +90,7 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
         {isEditing && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />}
         <Messages view={view} />
       </ContextMenu.Trigger>
-      {menuPoint && <CanvasMenu editor={editor} point={menuPoint} />}
+      {menuPoint && <CanvasMenu view={view} point={menuPoint} />}
       {dropped && (
         <DropDialog
           isOpen={dropped.isOpen}
