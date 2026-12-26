@@ -1,5 +1,6 @@
 import type { FieldSet, ValuesOf } from "../model/fields.ts";
-import type { Point, Rect, Side, Size } from "../model/geometry.ts";
+import type { Rect, Side, Size } from "../model/geometry.ts";
+import type { CommandRequest } from "./command.ts";
 import type { Badge, Painter } from "./painter.ts";
 
 export type WidgetBase = {
@@ -13,6 +14,17 @@ export type WidgetBase = {
 
 type WidgetFrom<K extends string, F extends FieldSet> = WidgetBase & { readonly kind: K } & ValuesOf<F>;
 type FieldPatch<F extends FieldSet> = Partial<ValuesOf<F>>;
+
+/** A part of a widget that can be pressed while the workspace is not being edited, with the mouse or the keyboard. */
+export type WidgetControl<Patch> = {
+  readonly label: string;
+  /** Undefined when it is not known. */
+  readonly isOn: boolean | undefined;
+  readonly rect: Rect;
+} & (
+  | { /** What pressing it changes in the widget. */ readonly change: Patch }
+  | { /** The command that pressing it sends. This never changes the widget. */ readonly send: CommandRequest }
+);
 
 /**
  * Everything the schematic needs to know about one kind of widget.
@@ -35,8 +47,7 @@ export interface WidgetDefinition<K extends string, F extends FieldSet> {
   draw(painter: Painter, widget: WidgetFrom<K, F>, rect: Rect): void;
   /** Label next to the widget. It can be on screen while the widget itself is not. */
   outsideLabel?(widget: WidgetFrom<K, F>, rect: Rect): Badge | null;
-  /** What a click at `point` changes while the workspace is not being edited. */
-  click?(widget: WidgetFrom<K, F>, rect: Rect, point: Point): FieldPatch<F> | null;
+  controls?(widget: WidgetFrom<K, F>, rect: Rect): readonly WidgetControl<FieldPatch<F>>[];
   /** Adjusts position and size after a property edit, for kinds whose size depends on their properties. */
   afterEdit?(before: WidgetFrom<K, F>, after: WidgetFrom<K, F>, patch: Readonly<Record<string, unknown>>): Partial<WidgetBase>;
   /** False when the saved widget cannot be shown, for example because its symbol is unknown. */

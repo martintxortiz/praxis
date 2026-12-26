@@ -1,14 +1,14 @@
 import { isFiniteNumber, roundTo } from "../../../lib/values.ts";
-import { choice, color, flag, number, text, type Field } from "../model/fields.ts";
+import { color, flag, number, text, type Field } from "../model/fields.ts";
 import { OUTWARD, centerOf, type Rect, type Size } from "../model/geometry.ts";
 import { COLORS, LIMITS, SIZES, type SizePreset } from "../model/style.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { readSymbol, type SchematicSymbol } from "../symbols/symbol.ts";
 import type { Matrix, SvgDrawing, SvgShape } from "../symbols/svg.ts";
+import { commandFields, reportedState, toggleRequest } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 import { labelFields, outsideLabel } from "./outside-label.ts";
 
-export const VALVE_STATES = ["open", "closed"] as const;
 const VALVE_COLORS = { open: "#4caf50", closed: "#f84d4d" };
 const MIN_SIDE = LIMITS.widgetSize[0];
 
@@ -39,7 +39,8 @@ export const symbolWidget = defineWidget({
     height: number(40, LIMITS.widgetSize),
     rotation: rotationField,
     mirror: flag(false),
-    valveState: choice(VALVE_STATES, "open"),
+    /** Only used by valves, where TRUE means open. */
+    ...commandFields,
     fillColor: color(null),
     strokeColor: color(COLORS.line),
     strokeWidth: optionalStrokeWidth,
@@ -81,19 +82,22 @@ export const symbolWidget = defineWidget({
     return OUTWARD[side].x !== 0 ? y : x;
   },
 
-  click: (w) => (isValve(w) ? { valveState: w.valveState === "open" ? "closed" : "open" } : null),
+  controls(w, rect) {
+    return isValve(w) ? [{ label: "Open", isOn: reportedState(w), rect, send: toggleRequest(w) }] : [];
+  },
 
   draw(painter, w, rect) {
     const symbol = symbolOf(w);
     if (!symbol) return;
-    const isTurned = isValve(w) && w.valveState === "closed";
+    // A valve has no colour while its state is unknown.
+    const isOpen = isValve(w) ? reportedState(w) : undefined;
     drawSymbol(painter.ctx, symbol, rect, {
-      rotation: w.rotation + (isTurned ? 90 : 0),
+      rotation: w.rotation + (isOpen === false ? 90 : 0),
       mirror: w.mirror,
       fillColor: w.fillColor,
       strokeColor: w.strokeColor,
       strokeWidth: symbolStrokeWidth(w),
-      stateColor: isValve(w) ? VALVE_COLORS[w.valveState] : null,
+      stateColor: isOpen === undefined ? null : isOpen ? VALVE_COLORS.open : VALVE_COLORS.closed,
     });
   },
   outsideLabel,

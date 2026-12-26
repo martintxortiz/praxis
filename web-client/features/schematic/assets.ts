@@ -23,7 +23,7 @@ export function findAssets(symbols: readonly SchematicSymbol[], query = ""): Rea
   return Map.groupBy([...kinds, ...fromLibrary].filter(matches), ({ folder }) => folder);
 }
 
-interface DraggedAsset {
+export interface DraggedAsset {
   readonly kind: WidgetKind;
   readonly symbolId?: string;
 }

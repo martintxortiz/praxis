@@ -1,21 +1,24 @@
 import type { Draft } from "../editing/connect.ts";
 import { forgetFontMetrics, fontOf } from "../model/text.ts";
-import { centerOf, type Point, type Rect, type Size } from "../model/geometry.ts";
+import { centerOf, rectsIntersect, type Point, type Rect, type Size } from "../model/geometry.ts";
 import type { Guide } from "../editing/snapping.ts";
-import type { SchematicEditor } from "../editing/editor.ts";
-import { applyWheel, fitTo, resetZoom, toCanvas, visibleArea, zoomBy, type Viewport } from "../editing/viewport.ts";
+import type { ConfirmPaste, SchematicEditor } from "../editing/editor.ts";
+import { applyWheel, centerOn, fitTo, resetZoom, toCanvas, visibleArea, zoomBy, type Viewport } from "../editing/viewport.ts";
 import { planMove, snapPlan } from "../editing/moving.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { channelHistory } from "../../channels/history.ts";
 import { telemetry } from "../../channels/telemetry.ts";
 import { TIME_RANGES } from "../widgets/chart.ts";
+import type { CommandRequest } from "../widgets/command.ts";
+import { createAsset, type DraggedAsset } from "../assets.ts";
 import { drawCanvas } from "./draw.ts";
 import { pointerWithKeys, trackDrag, type Drag, type PointerInput } from "./drag.ts";
-import { clickActionAt, cursorFor, pick, type Hover } from "./pick.ts";
+import { controlAt, cursorFor, pick, type Control, type Hover } from "./pick.ts";
 import { acceptsPaste, shortcutFor } from "./shortcuts.ts";
 
 const GUIDE_DISPLAY_MS = 900;
 const ZOOM_STEP = 1.25;
+const ADD_STEP = 20;
 
 /** Shows a schematic on a canvas element: the visible part, what the pointer is over, and the drag in progress. */
 export class CanvasView {
@@ -29,6 +32,8 @@ export class CanvasView {
   marquee: Rect | null = null;
   draft: Draft | null = null;
   draggedSegment: number | null = null;
+  /** Where the control that has the keyboard focus is. */
+  focused: (() => Rect | null) | null = null;
 
   private canvas: HTMLCanvasElement | null = null;
   private screenPosition: Point | null = null;
@@ -40,12 +45,15 @@ export class CanvasView {
   private guideTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly channelSubscriptions = new Map<string, () => void>();
 
-  constructor(editor: SchematicEditor) {
+  private readonly send: (request: CommandRequest) => void;
+
+  constructor(editor: SchematicEditor, send: (request: CommandRequest) => void) {
     this.editor = editor;
+    this.send = send;
   }
 
   /** Starts drawing and listening. Returns the function that stops it. */
-  mount(canvas: HTMLCanvasElement): () => void {
+  mount(canvas: HTMLCanvasElement, confirmPaste: ConfirmPaste): () => void {
     this.canvas = canvas;
     const listening = new AbortController();
     const { signal } = listening;
@@ -54,7 +62,7 @@ export class CanvasView {
     canvas.addEventListener("wheel", (e) => this.handleWheel(e), { passive: false, signal });
     window.addEventListener("keydown", (e) => this.handleKey(e), { signal });
     window.addEventListener("keyup", (e) => this.handleKey(e), { signal });
-    window.addEventListener("paste", (e) => this.handlePaste(e), { signal });
+    window.addEventListener("paste", (e) => this.handlePaste(e, confirmPaste), { signal });
     window.addEventListener("blur", () => this.setSpaceHeld(false), { signal });
     const stopWatchingEditor = this.editor.subscribe(() => this.handleEditorChange());
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
@@ -186,6 +194,28 @@ export class CanvasView {
     if (bounds) this.setViewport(fitTo(bounds, this.size, scope === "all" ? { padding: 48, maxScale: 1.5 } : { padding: 64, maxScale: 2 }));
   }
 
+  /** Outlines what has the keyboard focus, and brings it into view. */
+  showFocus(rectOf: (() => Rect | null) | null) {
+    this.focused = rectOf;
+    const rect = rectOf?.();
+    if (rect && !rectsIntersect(rect, this.visible)) this.viewport = centerOn(this.viewport, this.size, centerOf(rect));
+    this.redraw();
+  }
+
+  focusCanvas() {
+    this.canvas?.focus();
+  }
+
+  /** Adds an asset in the middle of the screen, or a little further when there already is one. */
+  addAsset(asset: DraggedAsset) {
+    const { widgets } = this.editor.getState().document;
+    const widget = createAsset(asset, centerOf(this.visible));
+    if (!widget) return;
+    let { x, y } = widget;
+    while (widgets.some((other) => other.x === x && other.y === y)) [x, y] = [x + ADD_STEP, y + ADD_STEP];
+    this.editor.add({ widgets: [{ ...widget, x, y }], connections: [] });
+  }
+
   /** Moves the selection and briefly shows what it lines up with. */
   nudge(by: Point) {
     const { document, selectedIds } = this.editor.getState();
@@ -214,7 +244,14 @@ export class CanvasView {
   /** What a click does while the schematic is not being edited, such as opening a valve. */
   clickActionAt(pointer: PointerInput): (() => void) | null {
     const isViewing = !this.editor.getState().isEditing && !this.isSpaceHeld;
-    return isViewing ? clickActionAt(this.editor, this.toCanvas(pointer), this.viewport.scale) : null;
+    const found = isViewing && controlAt(this.editor, this.toCanvas(pointer), this.viewport.scale);
+    return found ? () => this.pressControl(found.widgetId, found.control) : null;
+  }
+
+  /** Commands leave the schematic as it is, so what it shows only changes when the device reports it. */
+  pressControl(widgetId: string, control: Control) {
+    if ("send" in control) this.send(control.send);
+    else this.editor.edit(control.change, new Set([widgetId]));
   }
 
   get showsHandles() {
@@ -287,16 +324,16 @@ export class CanvasView {
     this.updateHover();
   }
 
-  private handlePaste(e: ClipboardEvent) {
+  private handlePaste(e: ClipboardEvent, confirmPaste: ConfirmPaste) {
     if (e.defaultPrevented || !acceptsPaste(this)) return;
     e.preventDefault();
-    void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? null, centerOf(this.visible));
+    void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? null, centerOf(this.visible), { confirmPaste });
   }
 
   /** Pastes from the menu. Without access to the clipboard, only what was copied in this window can be pasted. */
   async pasteAt(point: Point) {
     const text = await navigator.clipboard?.readText().catch(() => null);
-    await this.editor.pasteText(text ?? null, point, point);
+    await this.editor.pasteText(text ?? null, point, { at: point });
   }
 
   private handleKey(e: KeyboardEvent) {

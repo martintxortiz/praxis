@@ -2,11 +2,13 @@
 
 import { Toast } from "@base-ui/react/toast";
 import { CheckmarkFilled, Close, ErrorFilled, InformationFilled, WarningAltFilled, type CarbonIconType } from "@carbon/icons-react";
+import { CircularDots } from "loading-dev";
 import { cn } from "@/lib/cn";
 import { IconButton } from "./icon-button";
-import { FADE, FOCUS_RING } from "./styles";
+import { BUTTON, FADE, FOCUS_RING } from "./styles";
 
-type ToastType = "info" | "success" | "warning" | "error";
+/** "loading" stays until it is replaced or closed. */
+type ToastType = "info" | "success" | "warning" | "error" | "loading";
 
 export interface ToastOptions {
   readonly type: ToastType;
@@ -19,7 +21,7 @@ export interface ToastOptions {
   readonly id?: string;
 }
 
-const STYLES: Record<ToastType, { readonly icon: CarbonIconType; readonly className: string }> = {
+const STYLES: Record<Exclude<ToastType, "loading">, { readonly icon: CarbonIconType; readonly className: string }> = {
   info: { icon: InformationFilled, className: "text-neutral-400" },
   success: { icon: CheckmarkFilled, className: "text-connected" },
   warning: { icon: WarningAltFilled, className: "text-connecting" },
@@ -36,7 +38,7 @@ export function showToast({ type, text, action, stays, id: givenId }: ToastOptio
     id: givenId ?? text,
     type,
     title: text,
-    timeout: stays ? 0 : DISPLAY_MS,
+    timeout: stays || type === "loading" ? 0 : DISPLAY_MS,
     priority: type === "error" ? "high" : "low",
     actionProps: action && {
       children: action.label,
@@ -47,6 +49,9 @@ export function showToast({ type, text, action, stays, id: givenId }: ToastOptio
     },
   });
 }
+
+/** Closes a toast that stays, once what it says is no longer true. */
+export const closeToast = (id: string) => manager.close(id);
 
 /** The corner where toasts appear, left of the rail. Needed once, in the layout. */
 export function Toaster() {
@@ -64,7 +69,7 @@ export function Toaster() {
 function ToastList() {
   const { toasts } = Toast.useToastManager();
   return toasts.map((toast) => {
-    const { icon: Icon, className } = STYLES[toast.type as ToastType];
+    const type = toast.type as ToastType;
     return (
       <Toast.Root
         key={toast.id}
@@ -77,14 +82,25 @@ function ToastList() {
         )}
       >
         <Toast.Content className="flex items-start gap-1 p-1 pl-2.5">
-          <Icon size={16} aria-hidden="true" className={cn("mt-1.5 mr-1 shrink-0", className)} />
+          <ToastIcon type={type} />
           <Toast.Title render={<p />} className="min-w-0 flex-1 py-1 leading-5 font-normal break-words" />
-          <Toast.Action
-            className={cn("h-7 shrink-0 cursor-pointer rounded-[2px] bg-surface-raised px-2.5 whitespace-nowrap text-neutral-200 hover:bg-surface-raised-hover", FOCUS_RING)}
-          />
+          <Toast.Action className={BUTTON} />
           <Toast.Close render={<IconButton icon={Close} label="Dismiss" className="hover:bg-surface-control" />} />
         </Toast.Content>
       </Toast.Root>
     );
   });
+}
+
+function ToastIcon({ type }: { type: ToastType }) {
+  const position = "mt-1.5 mr-1 shrink-0";
+  if (type === "loading") {
+    return (
+      <span aria-hidden="true" className={cn(position, "text-neutral-400")}>
+        <CircularDots size={16} />
+      </span>
+    );
+  }
+  const { icon: Icon, className } = STYLES[type];
+  return <Icon size={16} aria-hidden="true" className={cn(position, className)} />;
 }

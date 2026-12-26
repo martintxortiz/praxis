@@ -13,10 +13,10 @@ export function PageFrame({ children, sidePanel, railButtons }: { children?: Rea
       <aside aria-label="Secondary rail" className="flex w-9 shrink-0 flex-col items-center justify-between border-l border-line py-1">
         <div className="flex flex-col items-center gap-0.5">
           {/* TODO: these two buttons do nothing yet. */}
-          <IconButton icon={OverflowMenuHorizontal} label="More options" />
+          <IconButton icon={OverflowMenuHorizontal} label="More options" disabled />
           {railButtons}
         </div>
-        <IconButton icon={ContainerImage} label="Events" />
+        <IconButton icon={ContainerImage} label="Events" disabled />
       </aside>
     </>
   );

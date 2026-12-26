@@ -11,8 +11,14 @@ export interface TreeItem {
   readonly key?: string;
   readonly isGroup: boolean;
   readonly icon?: CarbonIconType;
+  /** Second icon, with what it means. */
+  readonly detail?: { readonly icon: CarbonIconType; readonly label: string };
   /** Shows the name in the monospaced font. */
   readonly isMono?: boolean;
+  /** The key is its ID: it is shown after the name, and copied. */
+  readonly showsKey?: boolean;
+  /** Offers to send it as a command. */
+  readonly canSend?: boolean;
 }
 
 export interface TreeNode extends TreeItem {
@@ -56,6 +62,10 @@ export function ancestorsOf(tree: Tree, id: string): TreeNode[] {
 /** True when the node is one of `ids`, or inside one of them. */
 const isWithin = (tree: Tree, id: string, ids: ReadonlySet<string>) => ids.has(id) || ancestorsOf(tree, id).some((ancestor) => ids.has(ancestor.id));
 
+/** The nodes with these ids from top to bottom, without those inside another one of them: they come along with it. */
+export const topmost = (tree: Tree, ids: ReadonlySet<string>): TreeNode[] =>
+  flatten(tree.roots).filter((node) => ids.has(node.id) && !isWithin(tree, node.parentId, ids));
+
 /** Every node from top to bottom, skipping what is inside closed folders. */
 export const flatten = (nodes: readonly TreeNode[], isOpen: (id: string) => boolean = () => true): TreeNode[] =>
   nodes.flatMap((node) => [node, ...(isOpen(node.id) ? flatten(node.children, isOpen) : [])]);
@@ -73,6 +83,33 @@ export function searchTree(nodes: readonly TreeNode[], query: string, rootLabel 
       return children.length > 0 ? [{ ...node, children }] : [];
     });
   return search(nodes, rootLabel && `/${rootLabel}`);
+}
+
+/**
+ * The row that the arrow keys, Home and End go to from the row with this id. Right goes into an open folder, left out of it.
+ * Without a row to start from, down begins at the top and up at the bottom.
+ */
+export function rowAfterKey<T extends { readonly id: string; readonly children?: readonly { readonly id: string }[] }>(
+  visible: readonly T[],
+  id: string | undefined,
+  key: string,
+): T | undefined {
+  const index = visible.findIndex((row) => row.id === id);
+  const hasChild = (row: T | undefined, childId?: string) => row?.children?.some((child) => child.id === childId) ?? false;
+  switch (key) {
+    case "ArrowDown":
+      return visible[Math.min(index + 1, visible.length - 1)];
+    case "ArrowUp":
+      return index === -1 ? visible.at(-1) : visible[Math.max(index - 1, 0)];
+    case "Home":
+      return visible[0];
+    case "End":
+      return visible.at(-1);
+    case "ArrowRight":
+      return hasChild(visible[index], visible[index + 1]?.id) ? visible[index + 1] : undefined;
+    case "ArrowLeft":
+      return visible.find((row) => hasChild(row, id));
+  }
 }
 
 // Dragging
@@ -103,8 +140,7 @@ export function dropPosition(node: TreeNode, isOpen: boolean, ratio: number): Dr
 export function resolveDrop(tree: Tree, draggedIds: ReadonlySet<string>, { id, position }: DropTarget): Drop | null {
   const target = tree.byId.get(id);
   if ((!target && id !== ROOT) || isWithin(tree, id, draggedIds)) return null;
-  // Items inside a dragged folder come along with it.
-  const dragged = flatten(tree.roots).filter((node) => draggedIds.has(node.id) && !isWithin(tree, node.parentId, draggedIds));
+  const dragged = topmost(tree, draggedIds);
   if (dragged.length === 0) return null;
 
   const parentId = position === "inside" ? id : (target?.parentId ?? ROOT);

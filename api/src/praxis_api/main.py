@@ -8,7 +8,8 @@ from sqlmodel import Session
 
 from praxis_api.db.engine import create_db_and_tables, engine
 from praxis_api.nodes.models import create_roots
-from praxis_api.nodes.router import nodes_router
+from praxis_api.nodes.router import devices_router, nodes_router
+from praxis_api.telemetry.commands import commands_router
 from praxis_api.telemetry.recorder import recorder
 from praxis_api.telemetry.router import telemetry_router
 
@@ -40,7 +41,9 @@ async def health_check() -> Health:
 
 
 api.include_router(nodes_router)
+api.include_router(devices_router)
 api.include_router(telemetry_router)
+api.include_router(commands_router)
 
 # Include last: include_router copies the routes registered at call time.
 app = FastAPI(title="Praxis API", lifespan=lifespan)

@@ -7,11 +7,12 @@ import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "r
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
+import { showToast } from "@/components/ui/toast";
 import { TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
-import { clamp, toggled } from "@/lib/values";
+import { toggled } from "@/lib/values";
 import { RowContent, rowClass, type RowLook } from "./row";
-import { ROOT, ancestorsOf, flatten, searchTree, type Drop, type Tree, type TreeNode } from "./tree";
+import { ROOT, ancestorsOf, flatten, rowAfterKey, searchTree, type Drop, type Tree, type TreeNode } from "./tree";
 import { TreeMenu, type CopiedField, type TreeActions } from "./tree-menu";
 import { withDrop, withOpened, type TreePrefs } from "./tree-prefs";
 import { useTreeDrag } from "./use-tree-drag";
@@ -32,7 +33,9 @@ export function TreeView({
   onMove,
   onDragOut,
   onCreate,
+  onSend,
   onEdit,
+  onGroup,
   onArchive,
 }: TreeActions & {
   label: string;
@@ -53,6 +56,7 @@ export function TreeView({
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<{ readonly rowId?: string; readonly nodes: readonly TreeNode[] } | null>(null);
   const [isMenuOpen, setMenuOpen] = useState(false);
+  const [focusedId, setFocusedId] = useState<string>();
   const containerRef = useRef<HTMLDivElement>(null);
 
   const isSearching = query.trim() !== "";
@@ -66,6 +70,10 @@ export function TreeView({
   const activeFolders = useMemo(() => new Set(activeId ? ancestorsOf(tree, activeId).map((node) => node.id) : []), [tree, activeId]);
   const folders = flatten(tree.roots).filter((node) => node.isGroup);
   const hasOpenFolder = folders.some((node) => node.children.length > 0 && !prefs.collapsed.includes(node.id));
+
+  /** The tree is one tab stop: the row that had the focus last, otherwise the open item. The arrow keys do the rest. */
+  const isVisible = (id?: string) => visible.some((node) => node.id === id);
+  const tabStopId = [focusedId, activeId].find(isVisible) ?? visible[0]?.id;
 
   const selection = useTreeSelection(visible);
   const drag = useTreeDrag({
@@ -87,10 +95,14 @@ export function TreeView({
     if (hasOpenFolder) selection.clear();
     setPrefs((current) => ({ ...current, collapsed: hasOpenFolder ? folders.map((node) => node.id) : [] }));
   };
-  const copy = (nodes: readonly TreeNode[], field: CopiedField) => {
+  const copy = async (nodes: readonly TreeNode[], field: CopiedField) => {
     const pathOf = (node: TreeNode) => `/${[label, ...ancestorsOf(tree, node.id).map((folder) => folder.name), node.name].join("/")}`;
-    const lines = nodes.map((node) => (field === "path" ? pathOf(node) : node[field]));
-    void navigator.clipboard?.writeText(lines.join("\n")).catch(() => {});
+    const lines = nodes.map((node) => (field === "path" ? pathOf(node) : field === "id" && node.showsKey ? (node.key ?? "") : node[field]));
+    try {
+      await navigator.clipboard.writeText(lines.join("\n")); // Without HTTPS there is no clipboard, which also ends up below.
+    } catch {
+      showToast({ type: "error", text: "Couldn’t copy, because the browser blocked access to the clipboard." });
+    }
   };
   /** The selection if the row is part of it, otherwise only the row. */
   const targetsOf = (rowId?: string) =>
@@ -115,10 +127,10 @@ export function TreeView({
   const handleKey = (e: KeyboardEvent<HTMLDivElement>) => {
     // Menus are outside the tree on the page, but React still sends their key presses here.
     if (!(e.target instanceof Node && e.currentTarget.contains(e.target))) return;
-    const focusedId = rowIdOf(document.activeElement);
-    const focused = focusedId === undefined ? undefined : tree.byId.get(focusedId);
+    const rowId = rowIdOf(document.activeElement);
+    const row = rowId === undefined ? undefined : tree.byId.get(rowId);
     const key = e.key.toLowerCase();
-    const targets = targetsOf(focusedId);
+    const targets = targetsOf(rowId);
 
     if (e.ctrlKey || e.metaKey) {
       if (key === "a")
@@ -132,25 +144,19 @@ export function TreeView({
       onEdit(targets[0]);
     } else if (key === "escape") {
       return selection.clear();
-    } else if (key === "arrowright" || key === "arrowleft") {
-      if (!focused?.children.length || isOpen(focused.id) === (key === "arrowright")) return;
-      toggleFolder(focused.id);
-    } else if (key === "arrowdown" || key === "arrowup") {
-      const index = visible.findIndex((node) => node.id === focusedId);
-      const isDown = key === "arrowdown";
-      const nextIndex = index === -1 ? (isDown ? 0 : visible.length - 1) : clamp(index + (isDown ? 1 : -1), 0, visible.length - 1);
-      const next = visible.at(nextIndex);
+    } else if (row?.children.length && !isSearching && key === (isOpen(row.id) ? "arrowleft" : "arrowright")) {
+      toggleFolder(row.id);
+    } else {
+      const next = rowAfterKey(visible, rowId, e.key);
       if (!next) return;
       e.currentTarget.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(next.id)}"]`)?.focus();
-      if (e.shiftKey) selection.selectRange(next.id, false, focusedId);
+      if (e.shiftKey) selection.selectRange(next.id, false, rowId);
       else selection.select(hrefOf || next.isGroup ? [] : [next.id], next.id);
-    } else {
-      return;
     }
     e.preventDefault();
   };
 
-  const renderRow = (node: TreeNode, depth: number, hasFolderBeside: boolean): ReactNode => {
+  const renderRow = (node: TreeNode, depth: number, hasFolderBeside: boolean, position: { index: number; count: number }): ReactNode => {
     const { id, isGroup, children } = node;
     const isPending = pendingIds.has(id);
     const isActive = Boolean(hrefOf) && activeId === id;
@@ -166,6 +172,13 @@ export function TreeView({
 
     const row = {
       "data-tree-row": id,
+      role: "treeitem",
+      tabIndex: id === tabStopId ? 0 : -1,
+      "aria-level": depth + 1,
+      "aria-posinset": position.index + 1,
+      "aria-setsize": position.count,
+      "aria-selected": look.isSelected,
+      "aria-busy": isPending,
       draggable: !isPending && (!isSearching || (!isGroup && Boolean(onDragOut))),
       style: { paddingLeft: treeIndent(depth) },
       className: cn(rowClass(look), !isGroup && isDragged && "opacity-40"),
@@ -200,15 +213,16 @@ export function TreeView({
 
   const renderRows = (nodes: readonly TreeNode[], depth = 0): ReactNode => {
     const hasFolder = nodes.some((node) => node.isGroup);
-    return nodes.map((node) => renderRow(node, depth, hasFolder));
+    return nodes.map((node, index) => renderRow(node, depth, hasFolder, { index, count: nodes.length }));
   };
 
   return (
     <>
       <SearchHeader label={`Search ${label.toLowerCase()}`} query={query} onQueryChange={setQuery}>
         <IconButton icon={CollapseAll} label={hasOpenFolder ? "Collapse all" : "Expand all"} onClick={toggleAll} />
-        <IconButton icon={SettingsAdjust} label="Filter" />
-        <IconButton icon={AddAlt} label="New item" onClick={() => onCreate?.()} />
+        {/* TODO: filtering does nothing yet. */}
+        <IconButton icon={SettingsAdjust} label="Filter" disabled />
+        {onCreate && <IconButton icon={AddAlt} label="New item" onClick={() => onCreate()} />}
       </SearchHeader>
 
       <ContextMenu.Root
@@ -232,20 +246,24 @@ export function TreeView({
         >
           {shown.length > 0 ? (
             <ScrollArea contentClassName="px-1 pb-1">
-              <div className="flex flex-col gap-px">
+              <div
+                role="tree"
+                aria-label={label}
+                aria-multiselectable
+                onFocus={(e) => setFocusedId(rowIdOf(e.target))}
+                className="flex flex-col gap-px"
+              >
                 {renderRows(shown)}
                 {drag.target?.id === ROOT && <div aria-hidden="true" className="pointer-events-none mx-1.5 mt-0.5 h-0.5 rounded-full bg-accent" />}
               </div>
             </ScrollArea>
           ) : (
-            isSearching && (
-              <div role="status" className="px-2.5 py-2 text-[13px] text-neutral-400">
-                No matches
-              </div>
-            )
+            <div role="status" className="px-2.5 py-2 text-[13px] text-neutral-400">
+              {isSearching ? "No matches" : `No ${label.toLowerCase()} yet`}
+            </div>
           )}
         </ContextMenu.Trigger>
-        {menu && <TreeMenu nodes={menu.nodes} onCopy={copy} onCreate={onCreate} onEdit={onEdit} onArchive={onArchive} />}
+        {menu && <TreeMenu nodes={menu.nodes} onCopy={copy} onCreate={onCreate} onSend={onSend} onEdit={onEdit} onGroup={onGroup} onArchive={onArchive} />}
       </ContextMenu.Root>
     </>
   );

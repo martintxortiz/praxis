@@ -1,24 +1,49 @@
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlmodel import Session, col, select
 
 from praxis_api.db.engine import get_session
 from praxis_api.nodes.models import (
     ALLOWED_TYPES,
+    CHANNEL_TYPES,
+    DataType,
     Node,
     NodeCreate,
     NodeType,
     NodeUpdate,
+    Priority,
     Tree,
+    find_device,
     get_tree,
     lineage,
+    new_device_id,
 )
+from praxis_api.telemetry.hub import hub
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
 nodes_router = APIRouter(prefix="/nodes", tags=["Nodes"])
+devices_router = APIRouter(prefix="/devices", tags=["Devices"])
+
+
+class Device(BaseModel):
+    id: int
+    name: str
+
+
+def _check_priority(type: NodeType, content: dict[str, Any]) -> None:
+    if type == NodeType.COMMAND and content.get("priority", Priority.NORMAL) not in list(Priority):
+        raise HTTPException(status_code=422, detail=f"The priority of a command is one of: {', '.join(Priority)}")
+
+
+def _save(session: Session, node: Node) -> None:
+    session.add(node)
+    session.commit()
+    if node.type == NodeType.DEVICE:
+        hub.tree_version += 1  # every open browser loads the trees again
 
 
 @nodes_router.get("", response_model=list[Node])
@@ -31,6 +56,7 @@ def list_nodes(
     """All nodes as a flat list, optionally filtered:
     /nodes?tree=Workspaces             one tree (its ROOT and everything under it)
     /nodes?tree=Channels               the Channels tree
+    /nodes?tree=Devices                the Devices tree
     /nodes?type=GROUP&type=SCHEMATIC   only these types
     /nodes?archived=true               only archived nodes (default: false)
     """
@@ -67,10 +93,14 @@ def create_node(node: NodeCreate, session: SessionDep):
     tree = get_tree(session, parent)
     if node.type not in ALLOWED_TYPES[tree]:
         raise HTTPException(status_code=422, detail=f"{node.type} is not allowed in {tree}")
+    if node.type in CHANNEL_TYPES and node.content.get("type") not in list(DataType):
+        raise HTTPException(status_code=422, detail=f"A channel needs a data type: {', '.join(DataType)}")
+    _check_priority(node.type, node.content)
 
     db_node = Node.model_validate(node, update={"updated_by": node.created_by})
-    session.add(db_node)
-    session.commit()
+    if db_node.type == NodeType.DEVICE:
+        db_node.content = db_node.content | {"key": new_device_id()}
+    _save(session, db_node)
     session.refresh(db_node)
     return db_node
 
@@ -91,8 +121,34 @@ def update_node(node_id: UUID, patch: NodeUpdate, session: SessionDep):
         if get_tree(session, parent) != get_tree(session, db_node):
             raise HTTPException(status_code=422, detail="Cannot move a node to a different tree")
 
+    if "content" in updates and db_node.type in CHANNEL_TYPES:
+        old, new = db_node.content.get("type"), updates["content"].get("type")
+        # Channels from before data types existed can still get one.
+        if new != old and (old is not None or new not in list(DataType)):
+            raise HTTPException(status_code=422, detail="The data type of a channel cannot be changed")
+        _check_priority(db_node.type, updates["content"])
+    if "content" in updates and db_node.type == NodeType.DEVICE and updates["content"].get("key") != db_node.content["key"]:
+        raise HTTPException(status_code=422, detail="The ID of a device cannot be changed")
+
     db_node.sqlmodel_update(updates)
-    session.add(db_node)
-    session.commit()
+    _save(session, db_node)
     session.refresh(db_node)
     return db_node
+
+
+@devices_router.get("", response_model=list[Device])
+def list_devices(session: SessionDep):
+    """Every device that is not archived. They are created, renamed and archived as nodes of the Devices tree."""
+    return [_read_device(node) for node in list_nodes(session, tree=Tree.DEVICES, type=[NodeType.DEVICE])]
+
+
+@devices_router.get("/{device_id}", response_model=Device)
+def get_device(device_id: int, session: SessionDep):
+    node = find_device(session, str(device_id))
+    if node is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return _read_device(node)
+
+
+def _read_device(node: Node) -> Device:
+    return Device(id=int(node.content["key"]), name=node.name)

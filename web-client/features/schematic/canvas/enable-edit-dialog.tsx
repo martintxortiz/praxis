@@ -4,8 +4,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { DialogFooter, ModalDialog } from "@/components/ui/dialog";
 import type { DraggedChannel } from "@/features/channels/drag";
 
-/** Asks before a drop changes a schematic that is only being viewed. Enter confirms, Escape cancels. */
-export function DropDialog({
+/** Asks before a drop or paste changes a schematic in view mode. Enter confirms, Escape cancels. */
+export function EnableEditDialog({
   isOpen,
   onOpenChange,
   channels,
@@ -13,10 +13,10 @@ export function DropDialog({
 }: {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
-  channels: readonly DraggedChannel[];
+  channels?: readonly DraggedChannel[];
   onConfirm: () => void;
 }) {
-  const single = channels.length === 1 ? channels[0].name : null;
+  const single = channels?.length === 1 ? channels[0].name : null;
   return (
     <ModalDialog open={isOpen} onOpenChange={onOpenChange} title="Enable edit mode" size="sm">
       <form
@@ -28,10 +28,16 @@ export function DropDialog({
         }}
       >
         <Dialog.Description className="px-2 pt-2 text-neutral-300">
-          Enable edit mode and drop {single && "channel "}
-          <span className="font-medium text-neutral-100">{single ?? `${channels.length} channels`}</span> here?
+          {channels ? (
+            <>
+              Enable edit mode and drop {single && "channel "}
+              <span className="font-medium text-neutral-100">{single ?? `${channels.length} channels`}</span> here?
+            </>
+          ) : (
+            "Enable edit mode and paste the copied parts here?"
+          )}
         </Dialog.Description>
-        <DialogFooter submitLabel="Enable and drop" autoFocusSubmit />
+        <DialogFooter submitLabel={channels ? "Enable and drop" : "Enable and paste"} autoFocusSubmit />
       </form>
     </ModalDialog>
   );

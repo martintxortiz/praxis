@@ -20,6 +20,9 @@ const GUIDE_DOT_RADIUS = 2.25;
 const PORT_DISPLAY_REACH = 140;
 const ACCENT_TRANSPARENT = { guide: "rgba(50, 93, 205, 0.9)", segment: "rgba(50, 93, 205, 0.45)", marquee: "rgba(50, 93, 205, 0.12)" };
 const WHITE = "#ffffff";
+/** Outline of what has the keyboard focus. */
+const FOCUS_DISTANCE = 3;
+const FOCUS_WIDTH = 1.5;
 
 /** Draws the visible part of the schematic: connections, then widgets, then whatever the user is doing. */
 export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
@@ -47,6 +50,8 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     const label = definition.outsideLabel?.(widget, rect);
     if (label) painter.badge(label);
   }
+  const focused = view.focused?.();
+  if (focused) painter.strokeRect(growRect(focused, FOCUS_DISTANCE / scale), 0, FOCUS_WIDTH / scale, WHITE);
   if (!editor.getState().isEditing) return;
   if (!view.isPanning) drawSelection(painter, view);
   drawGuides(painter, view);

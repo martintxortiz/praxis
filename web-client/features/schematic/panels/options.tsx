@@ -63,9 +63,10 @@ export const CURVES: Options<"curve"> = [
   { value: "step", label: "Steps", icon: icon(outline("M2 12H6V4H10V9H14")) },
 ];
 
-export const VALVE_STATES: Options<"valveState"> = [
-  { value: "open", label: "Open" },
-  { value: "closed", label: "Closed" },
+export const ACTUATIONS: Options<"actuation"> = [
+  { value: "toggle", label: "Toggle" },
+  { value: "on", label: "TRUE" },
+  { value: "off", label: "FALSE" },
 ];
 
 export const SEQUENCE_STATES: Options<"state"> = [

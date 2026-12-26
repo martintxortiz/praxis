@@ -21,10 +21,10 @@ import { useEditorState } from "../use-editor-state";
 import type { CanvasView } from "./canvas-view";
 
 const STACKING = [
-  { move: "front", icon: BringToFront, label: "Bring to Front", windows: "Ctrl+Shift+]", mac: "⇧⌘]" },
-  { move: "forward", icon: BringForward, label: "Bring Forward", windows: "Ctrl+]", mac: "⌘]" },
-  { move: "backward", icon: SendBackward, label: "Send Backward", windows: "Ctrl+[", mac: "⌘[" },
-  { move: "back", icon: SendToBack, label: "Send to Back", windows: "Ctrl+Shift+[", mac: "⇧⌘[" },
+  { move: "front", icon: BringToFront, label: "Bring to front", windows: "Ctrl+Shift+]", mac: "⇧⌘]" },
+  { move: "forward", icon: BringForward, label: "Bring forward", windows: "Ctrl+]", mac: "⌘]" },
+  { move: "backward", icon: SendBackward, label: "Send backward", windows: "Ctrl+[", mac: "⌘[" },
+  { move: "back", icon: SendToBack, label: "Send to back", windows: "Ctrl+Shift+[", mac: "⇧⌘[" },
 ] as const;
 
 /** Context menu of the canvas. The shortcuts themselves are in `shortcuts.ts`. */
@@ -59,9 +59,9 @@ export function CanvasMenu({ view, point }: { view: CanvasView; point: Point }) 
       {connections.length > 0 && (
         <>
           <MenuSeparator />
-          <MenuItem icon={ArrowsHorizontal} label="Reverse Direction" onClick={() => editor.reverseSelected()} />
+          <MenuItem icon={ArrowsHorizontal} label="Reverse direction" onClick={() => editor.reverseSelected()} />
           {connections.some((connection) => connection.waypoints) && (
-            <MenuItem icon={Reset} label="Reset Path" onClick={() => editor.resetSelectedPaths()} />
+            <MenuItem icon={Reset} label="Reset path" onClick={() => editor.resetSelectedPaths()} />
           )}
         </>
       )}

@@ -8,20 +8,22 @@ import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
 import { showToast } from "@/components/ui/toast";
+import { FOCUS_RING } from "@/components/ui/styles";
 import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { downloadText } from "@/lib/files";
 import { parseJson, toggled } from "@/lib/values";
 import { assetDrag, findAssets, type Asset } from "../assets";
+import type { CanvasView } from "../canvas/canvas-view";
 import { symbolLibrary } from "../symbols/library";
 import { createSymbol, readSymbolFile, saveSymbolFile, type SchematicSymbol } from "../symbols/symbol";
 import { AssetPreview } from "./asset-preview";
-import { SymbolDialog } from "./symbol-dialog";
+import { SymbolDialog, saveSymbols } from "./symbol-dialog";
 
 const INDENT = treeIndent(0);
 
-/** Lists everything that can be dragged onto the schematic. SVG and JSON files can be dropped here to add symbols. */
-export function AssetsPanel() {
+/** Lists everything that can be put on the schematic, by dragging or clicking. SVG and JSON files can be dropped here to add symbols. */
+export function AssetsPanel({ view }: { view: CanvasView }) {
   const symbols = useSyncExternalStore(symbolLibrary.subscribe, symbolLibrary.list, symbolLibrary.listBuiltIn);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -34,12 +36,11 @@ export function AssetsPanel() {
   const hasOpenFolder = folderNames.some((name) => !closedFolders.has(name));
 
   const importFiles = async (files: FileList) => {
-    const count = await importSymbols([...files]);
-    showToast(
-      count > 0
-        ? { type: "success", text: `Imported ${count} symbol${count === 1 ? "" : "s"}.` }
-        : { type: "error", text: "No valid SVG or JSON symbols found." },
-    );
+    const { count, unreadable } = await importSymbols([...files]);
+    if (count === 0) return showToast({ type: "error", text: "No valid SVG or JSON symbols found." });
+    const text = `Imported ${count} symbol${count === 1 ? "" : "s"}.`;
+    if (unreadable.length === 0) return showToast({ type: "success", text });
+    showToast({ type: "warning", text: `${text} ${unreadable.length === 1 ? unreadable[0] : `${unreadable.length} files`} had no valid symbols.` });
   };
 
   return (
@@ -69,14 +70,7 @@ export function AssetsPanel() {
         }}
       />
 
-      <SearchHeader
-        label="Search assets"
-        query={query}
-        onQueryChange={setQuery}
-      >
-        <IconButton icon={Add} label="Add new symbol" onClick={() => setDialog({ isOpen: true })} />
-        <IconButton icon={Upload} label="Import SVG or JSON symbols" onClick={() => fileInputRef.current?.click()} />
-        <IconButton icon={Download} label="Export symbols JSON" onClick={() => exportSymbols("praxis-symbols", symbols)} />
+      <SearchHeader label="Search assets" query={query} onQueryChange={setQuery}>
         <IconButton
           icon={CollapseAll}
           label={hasOpenFolder ? "Collapse all" : "Expand all"}
@@ -85,6 +79,9 @@ export function AssetsPanel() {
             setClosedFolders(new Set(hasOpenFolder ? folderNames : []));
           }}
         />
+        <IconButton icon={Upload} label="Import symbols" onClick={() => fileInputRef.current?.click()} />
+        <IconButton icon={Download} label="Export symbols" onClick={() => exportSymbols("praxis-symbols", symbols)} />
+        <IconButton icon={Add} label="New symbol" onClick={() => setDialog({ isOpen: true })} />
       </SearchHeader>
 
       {folders.size === 0 ? (
@@ -113,9 +110,14 @@ export function AssetsPanel() {
                   </button>
                   {isOpen && (
                     <TreeBranch indent={INDENT}>
-                      <div role="list" style={{ paddingLeft: treeIndent(1) }} className="flex flex-wrap gap-0.5 py-0.5 pr-1">
+                      <div role="group" aria-label={name} style={{ paddingLeft: treeIndent(1) }} className="flex flex-wrap gap-0.5 py-0.5 pr-1">
                         {assets.map((asset) => (
-                          <AssetTile key={asset.symbol?.id ?? asset.kind} asset={asset} onEdit={(symbol) => setDialog({ isOpen: true, symbol })} />
+                          <AssetTile
+                            key={asset.symbol?.id ?? asset.kind}
+                            asset={asset}
+                            onAdd={() => view.addAsset({ kind: asset.kind, symbolId: asset.symbol?.id })}
+                            onEdit={(symbol) => setDialog({ isOpen: true, symbol })}
+                          />
                         ))}
                       </div>
                     </TreeBranch>
@@ -132,24 +134,28 @@ export function AssetsPanel() {
   );
 }
 
-function AssetTile({ asset, onEdit }: { asset: Asset; onEdit: (symbol: SchematicSymbol) => void }) {
+function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; onEdit: (symbol: SchematicSymbol) => void }) {
   const { kind, name, symbol } = asset;
   const tile = (
-    <div
-      role="listitem"
+    <button
+      type="button"
       title={name}
       draggable
+      onClick={onAdd}
       onDragStart={(e) => {
         assetDrag.write(e.dataTransfer, { kind, symbolId: symbol?.id });
         e.dataTransfer.effectAllowed = "copy";
       }}
-      className="flex w-16 cursor-grab flex-col items-center gap-1 rounded-[2px] px-1 py-1 text-neutral-400 select-none hover:bg-surface-hover hover:text-neutral-200 active:cursor-grabbing"
+      className={cn(
+        "flex w-16 cursor-grab flex-col items-center gap-1 rounded-[2px] px-1 py-1 text-neutral-400 select-none hover:bg-surface-hover hover:text-neutral-200 active:cursor-grabbing",
+        FOCUS_RING,
+      )}
     >
       <span className="w-full truncate text-center text-[11px] leading-tight">{name}</span>
       <span className="flex h-7 items-center justify-center">
         <AssetPreview asset={asset} />
       </span>
-    </div>
+    </button>
   );
   if (!symbol) return tile;
 
@@ -179,19 +185,22 @@ function AssetTile({ asset, onEdit }: { asset: Asset; onEdit: (symbol: Schematic
 const exportSymbols = (filename: string, symbols: readonly SchematicSymbol[]) =>
   downloadText(`${filename}.json`, saveSymbolFile(symbols), "application/json");
 
-/** Adds the symbols found in SVG and JSON files to the library. Returns how many there were. */
-async function importSymbols(files: readonly File[]): Promise<number> {
+/** Adds the symbols found in SVG and JSON files to the library. Returns how many there were, and the names of files without any. */
+async function importSymbols(files: readonly File[]): Promise<{ count: number; unreadable: readonly string[] }> {
   const takenIds = new Set(symbolLibrary.list().map((symbol) => symbol.id));
   const imported: SchematicSymbol[] = [];
+  const unreadable: string[] = [];
   for (const file of files) {
     const text = await file.text().catch(() => "");
     const json = parseJson(text);
     const symbol = json === undefined ? createSymbol({ svg: text, name: nameFromFile(file.name) }, takenIds) : null;
     if (symbol) takenIds.add(symbol.id);
-    imported.push(...(symbol ? [symbol] : readSymbolFile(json)));
+    const found = symbol ? [symbol] : readSymbolFile(json);
+    if (found.length === 0) unreadable.push(file.name);
+    imported.push(...found);
   }
-  if (imported.length > 0) symbolLibrary.save(imported);
-  return new Set(imported.map((symbol) => symbol.id)).size;
+  if (imported.length > 0) saveSymbols(imported);
+  return { count: new Set(imported.map((symbol) => symbol.id)).size, unreadable };
 }
 
 /** "relief-valve.svg" becomes "Relief Valve". */

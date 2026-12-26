@@ -14,6 +14,14 @@ export const POPUP_ICON =
 
 /** Background of inputs, in panels and in dialogs. */
 export const PANEL_FIELD = "rounded-[2px] bg-surface-hover hover:bg-surface-active";
-export const DIALOG_FIELD = "rounded-[2px] bg-field hover:bg-field-hover";
+export const DIALOG_FIELD = "rounded-[2px] bg-field hover:bg-field-hover disabled:hover:bg-field data-[disabled]:hover:bg-field";
+
+/** Text field. Add one of the backgrounds above, and a height. */
+export const INPUT = `${FOCUS_RING} w-full min-w-0 px-2 text-[13px] text-neutral-100 placeholder:text-neutral-400 disabled:cursor-not-allowed disabled:opacity-60`;
+/** Text field that shares its box with something else, such as a unit. The box shows the focus instead of the input. */
+export const INPUT_BOX = "flex h-7 min-w-0 items-center has-[input:focus]:outline-1 has-[input:focus]:outline-neutral-400";
+export const BARE_INPUT = "w-full min-w-0 bg-transparent text-[13px] text-neutral-100 outline-none placeholder:text-neutral-400";
+
+export const BUTTON = `${FOCUS_RING} inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] bg-surface-raised px-3 text-[13px] whitespace-nowrap text-neutral-200 hover:bg-surface-raised-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-surface-raised`;
 
 export const SECTION_HEADER = "flex h-7 shrink-0 items-center px-2 text-xs leading-none text-neutral-400 uppercase";

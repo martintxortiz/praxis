@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageFrame } from "@/components/page-frame";
 import { fetchNode } from "@/features/nodes/api";
@@ -13,6 +14,7 @@ export default function WorkspacePage({ params }: PageProps<"/dashboard/workspac
 }
 
 async function Workspace({ params }: Pick<PageProps<"/dashboard/workspace/[id]">, "params">) {
+  await connection();
   const node = await fetchNode(decodeSegment((await params).id));
   if (!node.ok) {
     return (

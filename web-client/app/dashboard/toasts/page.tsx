@@ -2,15 +2,15 @@
 
 import { notFound } from "next/navigation";
 import { PageFrame } from "@/components/page-frame";
-import { FOCUS_RING } from "@/components/ui/styles";
+import { BUTTON } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
-import { cn } from "@/lib/cn";
 
 const EXAMPLES: Record<string, ToastOptions> = {
   Info: { type: "info", text: "There are no copied schematic parts to paste." },
   Success: { type: "success", text: "Schematic saved." },
   Warning: { type: "warning", text: "2 items could not be read and were left out." },
   Error: { type: "error", text: "Couldn’t reach the Praxis API." },
+  Loading: { type: "loading", text: "Sending lamp_on_cmd TRUE…" },
   "With action": {
     type: "info",
     text: "Turn on edit mode to paste.",
@@ -36,12 +36,7 @@ export default function ToastTestPage() {
     <PageFrame>
       <div className="m-auto flex w-48 flex-col gap-2">
         {Object.entries(EXAMPLES).map(([name, toast]) => (
-          <button
-            key={name}
-            type="button"
-            onClick={() => showToast(toast)}
-            className={cn("h-7 cursor-pointer rounded-[2px] bg-surface-raised px-3 text-[13px] text-neutral-200 hover:bg-surface-raised-hover", FOCUS_RING)}
-          >
+          <button key={name} type="button" onClick={() => showToast(toast)} className={BUTTON}>
             {name}
           </button>
         ))}

@@ -67,11 +67,15 @@ export function bodyAt(editor: SchematicEditor, point: Point, scale: number): Bo
   return placed ? { kind: "widget", widget: placed.widget } : { kind: "canvas" };
 }
 
-/** What a click changes while the schematic is not being edited, such as opening a valve. */
-export function clickActionAt(editor: SchematicEditor, point: Point, scale: number): (() => void) | null {
+export const controlsOf = ({ widget, rect }: PlacedWidget) => definitionOf(widget.kind).controls?.(widget, rect) ?? [];
+
+export type Control = ReturnType<typeof controlsOf>[number];
+
+/** What can be pressed at this point while the schematic is not being edited. */
+export function controlAt(editor: SchematicEditor, point: Point, scale: number): { readonly widgetId: string; readonly control: Control } | null {
   const placed = widgetAt(editor, point, scale);
-  const change = placed && definitionOf(placed.widget.kind).click?.(placed.widget, placed.rect, point);
-  return change ? () => editor.edit(change, new Set([placed.widget.id])) : null;
+  const control = placed && controlsOf(placed).find(({ rect }) => pointInRect(point, rect));
+  return control ? { widgetId: placed.widget.id, control } : null;
 }
 
 /** The connection whose ends and segments can be dragged: the only thing selected. */

@@ -69,7 +69,7 @@ function SidebarParts({ panels, choice, setChoice, path }: SidebarProps & { path
           ))}
         </div>
         {/* TODO: settings do nothing yet. */}
-        <IconButton icon={Settings} label="Settings" />
+        <IconButton icon={Settings} label="Settings" disabled />
       </nav>
       <ResizablePanel label="Sidebar" side="left" width={SIDEBAR_WIDTH} maxWidth="calc(100% - 232px)" data-sidebar="">
         {path !== null &&

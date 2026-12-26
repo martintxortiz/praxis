@@ -3,26 +3,29 @@
 import { ErrorFilled, Renew } from "@carbon/icons-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useOptimistic, useState, useTransition } from "react";
-import { ROOT, buildTree, type Drop, type TreeItem, type TreeNode } from "@/components/tree/tree";
+import { ROOT, buildTree, topmost, type Drop, type TreeItem, type TreeNode } from "@/components/tree/tree";
 import { withOpened, type TreePrefs } from "@/components/tree/tree-prefs";
 import { TreeView } from "@/components/tree/tree-view";
 import { useTreePrefs } from "@/components/tree/use-tree-prefs";
 import { Loading } from "@/components/ui/loading";
-import { FOCUS_RING } from "@/components/ui/styles";
+import { BUTTON } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
+import { CommandDialog } from "@/features/channels/command-dialog";
 import { channelDrag } from "@/features/channels/drag";
 import { cn } from "@/lib/cn";
 import { HOME, itemPath, parseItemPath } from "@/lib/routes";
 import { ArchiveDialog } from "./archive-dialog";
 import { archiveNodes, moveNodes } from "./actions";
-import { channelKey, isLeaf, planArchive, type Node, type TreeName } from "./node";
+import { canSend, channelKey, isLeaf, planArchive, readbackKey, type Node, type TreeName } from "./node";
 import { NodeDialog } from "./node-dialog";
-import { NODE_TREES, NODE_TYPES } from "./node-trees";
+import { DATA_TYPE_LOOKS, NODE_TREES, NODE_TYPES } from "./node-trees";
 import { useNodesContext } from "./nodes-context";
 
 /** Which dialog is open. It stays set while the dialog fades out, so that its text does not change. */
 type OpenDialog =
-  { readonly kind: "node"; readonly edited?: Node; readonly parentId?: string } | { readonly kind: "archive"; readonly nodes: readonly TreeNode[] };
+  | { readonly kind: "node"; readonly edited?: Node; readonly grouped?: readonly TreeNode[]; readonly parentId?: string }
+  | { readonly kind: "archive"; readonly nodes: readonly TreeNode[] }
+  | { readonly kind: "command"; readonly command: Node };
 
 export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName; nodes: readonly Node[] | null; initialPrefs: TreePrefs }) {
   const { tab, hasPages, isMono } = NODE_TREES[treeName];
@@ -49,7 +52,18 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
       return [
         node.type === "GROUP"
           ? { id, name, parentId, isGroup: true }
-          : { id, name, key, parentId, isGroup: false, isMono, icon: NODE_TYPES[node.type].icon },
+          : {
+              id,
+              name,
+              key,
+              parentId,
+              isGroup: false,
+              isMono,
+              icon: NODE_TYPES[node.type].icon,
+              detail: node.dataType ? DATA_TYPE_LOOKS[node.dataType] : undefined,
+              canSend: canSend(node),
+              showsKey: node.type === "DEVICE",
+            },
       ];
     });
     return buildTree(items, prefs.order);
@@ -69,7 +83,9 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
     startMove(async () => {
       moveInAdvance({ movedIds, parentId: newParentId });
       const result = await moveNodes(movedIds, newParentId).catch(() => CONNECTION_LOST);
-      if (!result.ok) showToast({ type: "error", text: result.error });
+      if (result.ok) return;
+      const what = movedIds.length === 1 ? tree.byId.get(movedIds[0])?.name : `all ${movedIds.length} items`;
+      showToast({ type: "error", text: `Couldn’t move ${what}. ${result.error}` });
     });
   };
 
@@ -102,7 +118,15 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
         onMove={move}
         onDragOut={treeName === "Channels" ? dragOut : undefined}
         onCreate={(parentId) => open({ kind: "node", parentId })}
+        onSend={({ id }) => {
+          const command = current.find((node) => node.id === id);
+          if (command) open({ kind: "command", command });
+        }}
         onEdit={({ id }) => open({ kind: "node", edited: current.find((node) => node.id === id) })}
+        onGroup={(targets) => {
+          const grouped = topmost(tree, new Set(targets.map((node) => node.id).filter((id) => !pendingIds.has(id))));
+          if (grouped.length > 0) open({ kind: "node", grouped, parentId: grouped[0].parentId });
+        }}
         onArchive={(targets) => {
           const available = targets.filter((node) => !pendingIds.has(node.id));
           if (available.length > 0) open({ kind: "archive", nodes: available });
@@ -115,8 +139,24 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
           treeName={treeName}
           root={{ id: root.id, name: root.name, children: tree.roots }}
           edited={dialog.content.edited}
+          grouped={dialog.content.grouped}
           parentId={dialog.content.parentId}
-          onSaved={(parentId) => setPrefs((previous) => withOpened(previous, parentId))}
+          onSaved={(parentId, createdId) => {
+            const grouped = dialog.content.kind === "node" ? dialog.content.grouped : undefined;
+            setPrefs((previous) => {
+              const opened = withOpened(previous, parentId);
+              // The items keep the order they had.
+              return grouped && createdId ? { ...opened, order: { ...opened.order, [createdId]: grouped.map((node) => node.id) } } : opened;
+            });
+          }}
+        />
+      )}
+      {dialog?.content.kind === "command" && (
+        <CommandDialog
+          key={dialog.key}
+          {...dialogProps}
+          commandKey={dialog.content.command.key}
+          stateKey={readbackKey(current, dialog.content.command)}
         />
       )}
       {dialog?.content.kind === "archive" && (
@@ -141,12 +181,9 @@ function LoadError({ treeName }: { treeName: TreeName }) {
       <button
         type="button"
         onClick={() => startLoading(() => router.refresh())}
-        className={cn(
-          "group inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[2px] bg-surface-hover pr-2.5 pl-2 text-[13px] text-neutral-200 hover:bg-surface-active hover:text-neutral-100 active:bg-surface-control",
-          FOCUS_RING,
-        )}
+        className={cn(BUTTON, "gap-1.5")}
       >
-        <Renew size={16} aria-hidden="true" className="shrink-0 text-neutral-400 group-hover:text-neutral-200" />
+        <Renew size={16} aria-hidden="true" className="shrink-0" />
         Retry
       </button>
     </div>

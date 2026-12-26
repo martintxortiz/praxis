@@ -1,5 +1,5 @@
 import { choice, text } from "../model/fields.ts";
-import { centerOf, pointInRect, type Point, type Rect } from "../model/geometry.ts";
+import { centerOf, type Point, type Rect } from "../model/geometry.ts";
 import { COLORS, type SizePreset } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
 import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } from "./card.ts";
@@ -12,6 +12,7 @@ type SequenceState = (typeof SEQUENCE_STATES)[number];
 
 export const SEQUENCE_COLORS: Record<SequenceState, string> = { paused: "#d97706", running: "#4caf50", stopped: "#f84d4d" };
 const IDLE_BUTTON_COLOR = "#272727";
+const STATE_LABELS: Record<SequenceState, string> = { paused: "Pause", running: "Run", stopped: "Stop" };
 
 /** An automated sequence with pause, run and stop buttons. */
 export const sequenceWidget = defineWidget({
@@ -73,10 +74,8 @@ export const sequenceWidget = defineWidget({
     }
   },
 
-  click(w, rect, point) {
-    const button = buttonRects(w.size, rect).find((b) => pointInRect(point, b.rect));
-    return button ? { state: button.state } : null;
-  },
+  controls: (w, rect) =>
+    buttonRects(w.size, rect).map(({ state, rect }) => ({ label: STATE_LABELS[state], isOn: state === w.state, rect, change: { state } })),
 });
 
 function sequenceMetrics(size: SizePreset) {

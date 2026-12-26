@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readTreePrefs, withDrop } from "./tree-prefs.ts";
-import { ROOT, buildTree, dropPosition, flatten, resolveDrop, searchTree } from "./tree.ts";
+import { ROOT, buildTree, dropPosition, flatten, resolveDrop, rowAfterKey, searchTree, topmost } from "./tree.ts";
 
 const item = (id, parentId = ROOT, isGroup = false, key = "") => ({ id, parentId, name: id, key, isGroup });
 const ITEMS = [
@@ -45,11 +45,29 @@ test("a drop reports the new order and which items changed folder", () => {
   assert.deepEqual(drop(["inner", "deep"], ROOT, "inside"), { parentId: ROOT, siblingIds: ["tanks", "loose", "inner"], movedIds: ["inner"] });
 });
 
+test("what is inside a chosen folder comes along with it", () => {
+  const chosen = (...ids) => topmost(tree, new Set(ids)).map((node) => node.id);
+  assert.deepEqual(chosen("loose", "deep", "inner", "lox"), ["lox", "inner", "loose"]);
+  assert.deepEqual(chosen("deep", "tanks"), ["tanks"]);
+});
+
 test("a folder cannot be dropped into itself, and drops that change nothing are ignored", () => {
   assert.equal(drop(["tanks"], "deep", "after"), null);
   assert.equal(drop(["tanks"], "tanks", "inside"), null);
   assert.equal(drop(["loose"], "tanks", "after"), null);
   assert.equal(drop(["lox"], "unknown", "inside"), null);
+});
+
+test("the arrow keys, Home and End move through the visible rows", () => {
+  const visible = flatten(tree.roots, (id) => id !== "inner"); // tanks, lox, ch4, inner (closed), loose
+  const after = (id, key) => rowAfterKey(visible, id, key)?.id;
+  assert.deepEqual([after("lox", "ArrowDown"), after("lox", "ArrowUp"), after("inner", "ArrowDown")], ["ch4", "tanks", "loose"]);
+  assert.deepEqual([after("tanks", "ArrowUp"), after("loose", "ArrowDown")], ["tanks", "loose"], "stops at the ends");
+  assert.deepEqual([after(undefined, "ArrowDown"), after(undefined, "ArrowUp")], ["tanks", "loose"]);
+  assert.deepEqual([after("ch4", "Home"), after("ch4", "End")], ["tanks", "loose"]);
+  assert.deepEqual([after("tanks", "ArrowRight"), after("inner", "ArrowRight"), after("lox", "ArrowRight")], ["lox", undefined, undefined]);
+  assert.deepEqual([after("ch4", "ArrowLeft"), after("tanks", "ArrowLeft")], ["tanks", undefined]);
+  assert.equal(rowAfterKey([], undefined, "ArrowDown"), undefined);
 });
 
 test("the pointer position on a row decides where a drop goes", () => {
@@ -67,10 +85,9 @@ test("the pointer position on a row decides where a drop goes", () => {
 
 test("unreadable preferences are ignored, and deleted items are forgotten", () => {
   assert.deepEqual(readTreePrefs("{broken"), readTreePrefs(undefined));
-  assert.deepEqual(readTreePrefs('{"collapsed":["a",1],"order":{"a":["b",null]},"parents":{"c":2}}'), {
+  assert.deepEqual(readTreePrefs('{"collapsed":["a",1],"order":{"a":["b",null]}}'), {
     collapsed: ["a"],
     order: { a: ["b"] },
-    parents: {},
   });
   const prefs = readTreePrefs('{"order":{"gone":["lox"],"tanks":["lox","gone"]}}');
   assert.deepEqual(withDrop(prefs, tree, drop(["loose"], "tanks", "before")).order, { tanks: ["lox"], [ROOT]: ["loose", "tanks"] });

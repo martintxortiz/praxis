@@ -19,7 +19,7 @@ const symbolFields = {
   /** Where the pipe runs through the drawing, in SVG coordinates. The centre unless given. */
   flowOrigin: optionalPoint,
   circularPorts: flag(false),
-  /** "valve" makes the symbol open and close when clicked. */
+  /** "valve" lets the symbol send a command when clicked, and show whether it is open. */
   interactiveState,
 };
 

@@ -1,6 +1,7 @@
 import type { FieldSet } from "../model/fields.ts";
 import type { Rect } from "../model/geometry.ts";
 import { boxWidget } from "./box.ts";
+import { buttonWidget } from "./button.ts";
 import { channelWidget } from "./channel.ts";
 import { chartWidget } from "./chart.ts";
 import type { WidgetDefinition, WidgetOf } from "./definition.ts";
@@ -16,6 +17,7 @@ export const WIDGETS = {
   channel: channelWidget,
   chart: chartWidget,
   toggle: toggleWidget,
+  button: buttonWidget,
   sequence: sequenceWidget,
   symbol: symbolWidget,
 } as const;

@@ -36,7 +36,7 @@ class DeviceTests(unittest.TestCase):
 
         # The device starts first, so its values have to wait for the API.
         with serve(api, "127.0.0.1", 0) as server:
-            device = Device("test", f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
+            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
             device.create_channel("a", unit="%", type=float)
             device.create_channel("b", type=str)
             for i in range(10):
@@ -48,14 +48,18 @@ class DeviceTests(unittest.TestCase):
             server.shutdown()
 
         self.assertEqual([stored[i]["values"] for i in range(10)], [{"a": float(i), "b": "OPEN"} for i in range(10)])
-        self.assertEqual([stored[i]["channels"] for i in range(2)], [{"a": {"unit": "%"}, "b": {"unit": ""}}, {}])
+        self.assertEqual([stored[i]["channels"] for i in range(2)], [{"a": {"unit": "%", "type": "float"}, "b": {"unit": "", "type": "str"}}, {}])
         self.assertGreaterEqual(int(live_from[1]), 10)
         self.assertGreater(waiting_from(device), 9, "values that are stored should be forgotten")
 
     def test_only_accepts_channels_that_exist_with_the_right_type(self) -> None:
-        device = Device("test", NOWHERE)
+        device = Device(2000000001, NOWHERE)
+        with self.assertRaises(ValueError):
+            Device("test", NOWHERE)
         with self.assertRaises(ValueError):
             device.create_channel("not a name")
+        with self.assertRaises(ValueError):
+            device.create_channel("l", type=list)
         for name, kind in [("f", float), ("i", int), ("b", bool), ("s", str)]:
             device.create_channel(name, type=kind)
         for values in ({"unknown": 1.0},):
@@ -69,12 +73,142 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([json.loads(text)["values"] for _, text in device._frames], [{"f": 1, "i": 2, "b": True, "s": "x"}, {"f": None, "i": None}])
 
     def test_a_full_buffer_loses_the_oldest(self) -> None:
-        device = Device("test", NOWHERE)
+        device = Device(2000000001, NOWHERE)
         device.create_channel("a")
         with patch("device.device.MAX_FRAMES", 2):
             for i in range(5):
                 device.push({"a": i})
         self.assertEqual([seq for seq, _ in device._frames], [3, 4])
+
+    def test_commands_run_beside_the_connection_and_never_after_it(self) -> None:
+        connections: list[ServerConnection] = []
+        inbox: list[tuple[int, dict]] = []  # the number of the connection, and the message
+
+        def api(socket: ServerConnection) -> None:
+            connections.append(socket)
+            number = len(connections)
+            with suppress(ConnectionClosed):
+                for message in socket:
+                    inbox.append((number, json.loads(message)))
+                    if "seq" in inbox[-1][1]:
+                        socket.send(json.dumps({"ack": inbox[-1][1]["seq"]}))
+
+        def wait_for(is_done) -> None:
+            deadline = time.monotonic() + 10
+            while not is_done():
+                self.assertLess(time.monotonic(), deadline, inbox)
+                time.sleep(0.01)
+
+        def results(number: int) -> list[dict]:
+            return [message["result"] for n, message in inbox if n == number and "result" in message]
+
+        def send(id: str, name: str, value) -> None:
+            connections[-1].send(json.dumps({"command": {"id": id, "name": name, "value": value, "priority": "normal", "start_within": 10}}))
+
+        called: list = []
+        release = threading.Event()
+
+        def lamp(on: bool) -> None:
+            called.append(on)
+            if not on:
+                release.wait(10)
+
+        def broken(_: float) -> None:
+            raise RuntimeError("no power")
+
+        with serve(api, "127.0.0.1", 0) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
+            device.create_channel("state", type=bool)
+            device.register_command("lamp", type=bool, handler=lamp)
+            device.register_command("broken", type=float, handler=broken)
+            for name in ("lamp", "state", "not a name"):
+                with self.assertRaises(ValueError):
+                    device.register_command(name, type=bool, handler=lamp)
+            with self.assertRaises(ValueError):
+                device.create_channel("lamp")
+
+            announcement = {"commands": {"lamp": {"type": "bool"}, "broken": {"type": "float"}}}
+            wait_for(lambda: (1, announcement) in inbox)
+            send("1", "lamp", True)
+            send("2", "lamp", 1)
+            send("3", "broken", 1)
+            send("4", "missing", True)
+            wait_for(lambda: len(results(1)) == 4)
+            self.assertEqual([(r["id"], r["ok"]) for r in results(1)], [("1", True), ("2", False), ("3", False), ("4", False)])
+            self.assertEqual(results(1)[2]["error"], "no power")
+
+            send("5", "lamp", False)  # hangs
+            send("6", "lamp", True)  # waits for it
+            wait_for(lambda: called == [True, False])
+            before = len(inbox)
+            device.push({"state": True})
+            wait_for(lambda: any(message.get("values") == {"state": True} for _, message in inbox[before:]))
+            wait_for(lambda: len(device._waiting) == 1)
+            connections[0].close()
+            wait_for(lambda: (2, announcement) in inbox)
+            self.assertEqual(next(message for n, message in inbox if n == 2), announcement)
+            release.set()
+            send("7", "lamp", True)
+            wait_for(lambda: results(2))
+            server.shutdown()
+
+        self.assertEqual([r["id"] for r in results(2)], ["7"], "results of a lost connection are not sent later")
+        self.assertEqual(called, [True, False, True], "a command that waited while the connection was lost does not run")
+
+    def test_critical_commands_do_not_wait_and_late_ones_never_run(self) -> None:
+        inbox: list[dict] = []
+        sockets: list[ServerConnection] = []
+
+        def api(socket: ServerConnection) -> None:
+            sockets.append(socket)
+            with suppress(ConnectionClosed):
+                for message in socket:
+                    inbox.append(json.loads(message))
+
+        def wait_for(is_done) -> None:
+            deadline = time.monotonic() + 5
+            while not is_done():
+                self.assertLess(time.monotonic(), deadline, inbox)
+                time.sleep(0.01)
+
+        def results() -> dict:
+            return {m["result"]["id"]: m["result"]["ok"] for m in inbox if "result" in m}
+
+        def send(value: str, priority: str, start_within: float = 10) -> None:
+            command = {"id": value, "name": "run", "value": value, "priority": priority, "start_within": start_within}
+            sockets[0].send(json.dumps({"command": command}))
+
+        called: list[str] = []
+        release = threading.Event()
+
+        def run(value: str) -> None:
+            called.append(value)
+            if value == "slow":
+                release.wait(10)
+
+        with serve(api, "127.0.0.1", 0) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
+            device.register_command("run", type=str, handler=run)
+            wait_for(lambda: inbox)
+            send("slow", "normal")
+            wait_for(lambda: called == ["slow"])
+            send("late", "high", start_within=0.2)
+            for value, priority in [("n1", "normal"), ("n2", "normal"), ("h", "high")]:
+                send(value, priority)
+            started = time.monotonic()
+            send("abort", "critical")  # nothing is pushed, so this also shows that receiving does not wait for sending
+            wait_for(lambda: "abort" in results())
+            self.assertLess(time.monotonic() - started, 0.5)
+            wait_for(lambda: "late" in results())  # answered while the handler is still busy
+            self.assertEqual(called, ["slow", "abort"])
+            release.set()
+            wait_for(lambda: len(results()) == 6)
+            server.shutdown()
+
+        self.assertEqual(called, ["slow", "abort", "h", "n1", "n2"])
+        self.assertEqual(results(), {"slow": True, "abort": True, "late": False, "h": True, "n1": True, "n2": True})
 
 
 if __name__ == "__main__":

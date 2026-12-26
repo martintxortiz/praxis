@@ -43,6 +43,7 @@ class NodesApiTests(unittest.TestCase):
         }
         self.workspaces_root = roots["Workspaces"]
         self.channels_root = roots["Channels"]
+        self.devices_root = roots["Devices"]
 
     def tearDown(self) -> None:
         app.dependency_overrides.clear()
@@ -53,7 +54,7 @@ class NodesApiTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         nodes = resp.json()
         names = {n["name"] for n in nodes}
-        self.assertEqual(names, {"Workspaces", "Channels"})
+        self.assertEqual(names, {"Workspaces", "Channels", "Devices"})
         for node in nodes:
             self.assertEqual(node["type"], "ROOT")
             self.assertIsNone(node["parent_id"])
@@ -76,7 +77,7 @@ class NodesApiTests(unittest.TestCase):
         ]:
             resp = self.client.post(
                 "/api/v1/nodes",
-                json={"name": name, "type": node_type, "parent_id": group_id},
+                json={"name": name, "type": node_type, "parent_id": group_id, "content": {"type": "float"}},
             )
             self.assertEqual(resp.status_code, 201)
             self.assertEqual(resp.json()["type"], node_type)
@@ -91,7 +92,7 @@ class NodesApiTests(unittest.TestCase):
         # Channel types are rejected in Workspaces.
         bad_in_workspaces = self.client.post(
             "/api/v1/nodes",
-            json={"name": "Bad", "type": "DATA", "parent_id": self.workspaces_root["id"]},
+            json={"name": "Bad", "type": "DATA", "parent_id": self.workspaces_root["id"], "content": {"type": "float"}},
         )
         self.assertEqual(bad_in_workspaces.status_code, 422)
 
@@ -110,7 +111,7 @@ class NodesApiTests(unittest.TestCase):
         # Omitted created_by defaults to null (UI renders "Unknown").
         anon = self.client.post(
             "/api/v1/nodes",
-            json={"name": "bus_a_voltage", "type": "DATA", "parent_id": self.channels_root["id"]},
+            json={"name": "bus_a_voltage", "type": "DATA", "parent_id": self.channels_root["id"], "content": {"type": "float"}},
         ).json()
         self.assertIsNone(anon["created_by"])
         self.assertIsNone(anon["updated_by"])
@@ -121,6 +122,7 @@ class NodesApiTests(unittest.TestCase):
             json={
                 "name": "altitude_agl",
                 "type": "DATA",
+                "content": {"type": "float"},
                 "parent_id": self.channels_root["id"],
                 "created_by": "alice",
             },
@@ -159,11 +161,11 @@ class NodesApiTests(unittest.TestCase):
         ).json()
         active_child = self.client.post(
             "/api/v1/nodes",
-            json={"name": "lox_tank_pressure", "type": "DATA", "parent_id": group["id"]},
+            json={"name": "lox_tank_pressure", "type": "DATA", "parent_id": group["id"], "content": {"type": "float"}},
         ).json()
         archived_child = self.client.post(
             "/api/v1/nodes",
-            json={"name": "old_sensor", "type": "DATA", "parent_id": group["id"]},
+            json={"name": "old_sensor", "type": "DATA", "parent_id": group["id"], "content": {"type": "float"}},
         ).json()
         ws_item = self.client.post(
             "/api/v1/nodes",
@@ -211,7 +213,7 @@ class NodesApiTests(unittest.TestCase):
         )
         self.assertEqual(
             {n["name"] for n in self.client.get("/api/v1/nodes").json()},
-            {"Workspaces", "Channels"},
+            {"Workspaces", "Channels", "Devices"},
         )
         # archived=true still surfaces explicitly archived nodes in the tree.
         self.assertEqual(
@@ -262,7 +264,7 @@ class NodesApiTests(unittest.TestCase):
         ).json()
         ch = self.client.post(
             "/api/v1/nodes",
-            json={"name": "ch1", "type": "DATA", "parent_id": g1["id"]},
+            json={"name": "ch1", "type": "DATA", "parent_id": g1["id"], "content": {"type": "float"}},
         ).json()
 
         # Null on non-nullable fields rejected with 422.
@@ -284,6 +286,35 @@ class NodesApiTests(unittest.TestCase):
         moved = self.client.patch(f"/api/v1/nodes/{ch['id']}", json={"parent_id": g2["id"]})
         self.assertEqual(moved.status_code, 200)
         self.assertEqual(moved.json()["parent_id"], g2["id"])
+
+    def test_channels_have_a_data_type_that_stays(self) -> None:
+        def create(**content) -> dict:
+            body = {"name": "c", "type": "COMMAND", "parent_id": self.channels_root["id"], "content": content}
+            return self.client.post("/api/v1/nodes", json=body)
+
+        for wrong in ({}, {"type": None}, {"type": "int32"}, {"type": ["bool"]}, {"type": "bool", "priority": "urgent"}):
+            self.assertEqual(create(**wrong).status_code, 422, wrong)
+        url = f"/api/v1/nodes/{create(type='bool').json()['id']}"
+        for wrong in ({}, {"type": "float"}, {"type": "bool", "priority": None}):
+            self.assertEqual(self.client.patch(url, json={"content": wrong}).status_code, 422, wrong)
+        changed = self.client.patch(url, json={"content": {"type": "bool", "priority": "critical"}})
+        self.assertEqual(changed.json()["content"], {"type": "bool", "priority": "critical"})
+
+    def test_devices_get_an_id_that_stays(self) -> None:
+        def create() -> dict:
+            body = {"name": "d", "type": "DEVICE", "parent_id": self.devices_root["id"], "content": {"key": "1"}}
+            return self.client.post("/api/v1/nodes", json=body).json()
+
+        first, second = create(), create()
+        self.assertRegex(first["content"]["key"], r"^[2-9][0-9]{9}$")
+        self.assertNotEqual(first["content"], second["content"])
+        url = f"/api/v1/nodes/{first['id']}"
+        for wrong in ({}, second["content"]):
+            self.assertEqual(self.client.patch(url, json={"content": wrong}).status_code, 422)
+        described = first["content"] | {"description": "On the pad"}
+        self.assertEqual(self.client.patch(url, json={"name": "Pad", "content": described}).json()["content"], described)
+        body = {"name": "d", "type": "DEVICE", "parent_id": self.channels_root["id"]}
+        self.assertEqual(self.client.post("/api/v1/nodes", json=body).status_code, 422)
 
 
 if __name__ == "__main__":

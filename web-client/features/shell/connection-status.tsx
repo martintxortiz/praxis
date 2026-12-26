@@ -10,10 +10,10 @@ import { telemetry } from "@/features/channels/telemetry";
 import { cn } from "@/lib/cn";
 import { formatBytes } from "@/lib/values";
 
-const STATES: Record<ConnectionState, { readonly label: string; readonly short: string; readonly dot: string; readonly text: string }> = {
-  connected: { label: "Connected", short: "OK", dot: "bg-connected", text: "text-connected" },
-  connecting: { label: "Connecting", short: "...", dot: "bg-connecting", text: "text-connecting" },
-  disconnected: { label: "Disconnected", short: "KO", dot: "bg-disconnected", text: "text-disconnected" },
+const STATES: Record<ConnectionState, { readonly label: string; readonly dot: string; readonly text: string }> = {
+  connected: { label: "Connected", dot: "bg-connected", text: "text-connected" },
+  connecting: { label: "Connecting", dot: "bg-connecting", text: "text-connecting" },
+  disconnected: { label: "Disconnected", dot: "bg-disconnected", text: "text-disconnected" },
 };
 
 const getTelemetryUrl = () => telemetry.url;
@@ -21,22 +21,22 @@ const getEmptyUrl = () => "";
 
 /** Whether the live connection to the API works, and how much goes over it. */
 export function ConnectionStatus() {
-  const { label, short, dot, text } = STATES[useSyncExternalStore(telemetry.onStateChange, telemetry.state, () => "connecting" as const)];
+  const { label, dot, text } = STATES[useSyncExternalStore(telemetry.onStateChange, telemetry.state, () => "connecting" as const)];
   const url = useSyncExternalStore(telemetry.onStateChange, getTelemetryUrl, getEmptyUrl);
   return (
     <Popover.Root>
       <div className="relative">
         <Popover.Trigger render={<IconButton icon={Wikis} label={`Connection: ${label}`} className="data-[popup-open]:bg-surface-active" />} />
-        <span aria-hidden="true" className={cn("pointer-events-none absolute top-1 right-1 size-1.5 rounded-full", dot)} />
+        <span role="status" className={cn("pointer-events-none absolute top-1 right-1 size-1.5 rounded-full", dot)}>
+          <span className="sr-only">{label}</span>
+        </span>
       </div>
       <Popover.Portal>
         <Popover.Positioner align="end" sideOffset={8} className="z-50">
           <Popover.Popup aria-label="Connection" className={cn(POPUP, FADE, "w-72 max-w-[calc(100vw-1rem)]")}>
             <dl className="whitespace-nowrap">
               <Row label={url || "Connecting..."}>
-                <span title={label} aria-label={label} className={text}>
-                  {short}
-                </span>
+                <span className={text}>{label}</span>
               </Row>
               <Row label="Download">
                 <Traffic direction="received" />

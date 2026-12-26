@@ -3,9 +3,10 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useState, useTransition, type FormEvent } from "react";
 import type { TreeNode } from "@/components/tree/tree";
-import { DialogError, DialogFooter, ModalDialog } from "@/components/ui/dialog";
+import { DialogError, DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
 import { CheckboxControl } from "@/components/ui/form-controls";
 import { DIALOG_FIELD } from "@/components/ui/styles";
+import { showToast } from "@/components/ui/toast";
 
 export function ArchiveDialog({
   isOpen,
@@ -24,6 +25,7 @@ export function ArchiveDialog({
   const [includesContents, setIncludesContents] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startArchive] = useTransition();
+  const isOpenRef = useIsOpenRef(isOpen);
   const single = nodes.length === 1 ? nodes[0] : null;
   const hasFolder = nodes.some((node) => node.isGroup);
 
@@ -32,8 +34,12 @@ export function ArchiveDialog({
     setError(null);
     startArchive(async () => {
       const problem = await onConfirm(nodes, hasFolder && includesContents);
-      if (problem) setError(problem);
-      else onOpenChange(false);
+      if (isOpenRef.current) {
+        if (problem) setError(problem);
+        else onOpenChange(false);
+      } else if (problem) {
+        showToast({ type: "error", text: `Couldn’t archive ${single ? single.name : `${nodes.length} items`}. ${problem}` });
+      }
     });
   };
 
@@ -52,7 +58,7 @@ export function ArchiveDialog({
           {hasFolder && (
             <label className="flex w-fit cursor-pointer items-center gap-2 select-none">
               <CheckboxControl value={includesContents} surface={DIALOG_FIELD} onChange={setIncludesContents} />
-              <span className="text-neutral-100">Recursive</span>
+              <span className="text-neutral-100">Also archive everything inside</span>
             </label>
           )}
           <DialogError message={error} />

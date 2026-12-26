@@ -2,11 +2,14 @@
 
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Combobox } from "@base-ui/react/combobox";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { Select } from "@base-ui/react/select";
 import { Checkmark, ChevronDown, Search, Subtract } from "@carbon/icons-react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { FOCUS_RING, PANEL_FIELD, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
+import { ScrollArea } from "./scroll-area";
+import { BARE_INPUT, FOCUS_RING, PANEL_FIELD, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 
 /**
  * Controls for one value. When several items are edited together and their values differ, `value` is undefined
@@ -19,11 +22,45 @@ export interface Option<T extends string> {
   readonly value: T;
   readonly label: string;
   readonly icon?: Icon;
+  /** Replaces the default muted icon color. */
+  readonly iconClassName?: string;
+  /** Extra styling on the label text, such as bold or a color. */
+  readonly labelClassName?: string;
   /** Shown on a segment without an icon, where the label may not fit. */
   readonly shortLabel?: string;
 }
 
-/** Row of buttons of which one is active. */
+/** A label with its control. `id` is that of the control, so that clicking the label works too. */
+export function FieldRow({
+  label,
+  id,
+  isRequired,
+  className,
+  children,
+}: {
+  label: string;
+  id?: string;
+  isRequired?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const Label = id ? "label" : "span";
+  return (
+    <div className={cn("grid grid-cols-[max(6rem,30%)_minmax(0,1fr)] items-start gap-2 pl-2 text-[13px]", className)}>
+      <Label htmlFor={id} className="flex h-7 min-w-0 items-center justify-between text-neutral-300">
+        <span className="truncate">{label}</span>
+        {isRequired && (
+          <span aria-hidden="true" className="text-accent">
+            *
+          </span>
+        )}
+      </Label>
+      {children}
+    </div>
+  );
+}
+
+/** Choice between a few options that are all visible. The arrow keys move between them. */
 export function SegmentedControl<T extends string>({
   label,
   options,
@@ -36,32 +73,31 @@ export function SegmentedControl<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex h-7 w-full min-w-0 items-center gap-0.5 rounded-[2px] bg-surface-hover p-0.5">
-      {options.map((option) => {
-        const isActive = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            title={option.label}
-            aria-label={option.label}
-            aria-pressed={isActive}
-            onClick={() => onChange(option.value)}
-            className={cn(
-              "flex h-full min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[1px] px-0.5 select-none transition-colors",
-              FOCUS_RING,
-              isActive ? "bg-surface-raised text-white" : "text-neutral-400 hover:bg-surface-active hover:text-neutral-100",
-            )}
-          >
-            {option.icon ? (
-              <option.icon size={16} className="shrink-0" />
-            ) : (
-              <span className="truncate font-mono text-[11px] leading-none font-medium tracking-tight">{option.shortLabel ?? option.label}</span>
-            )}
-          </button>
-        );
-      })}
-    </div>
+    <RadioGroup
+      aria-label={label}
+      value={value ?? null}
+      onValueChange={(next) => next !== null && onChange(next)}
+      className="flex h-7 w-full min-w-0 rounded-[2px] bg-surface-hover"
+    >
+      {options.map((option) => (
+        <Radio.Root
+          key={option.value}
+          value={option.value}
+          title={option.label}
+          aria-label={option.icon && option.label}
+          className={cn(
+            "flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[2px] px-0.5 text-neutral-400 select-none transition-colors hover:bg-surface-active hover:text-neutral-100 data-[checked]:bg-surface-raised data-[checked]:text-white",
+            FOCUS_RING,
+          )}
+        >
+          {option.icon ? (
+            <option.icon size={16} className="shrink-0" />
+          ) : (
+            <span className="truncate font-mono text-[11px] leading-none font-medium tracking-tight">{option.shortLabel ?? option.label}</span>
+          )}
+        </Radio.Root>
+      ))}
+    </RadioGroup>
   );
 }
 
@@ -72,51 +108,53 @@ const SELECT_TRIGGER = cn(
 
 /** Drop-down list. */
 export function SelectControl<T extends string>({
+  id,
   label,
   options,
   value,
   disabled,
-  className = PANEL_FIELD,
+  surface = PANEL_FIELD,
   onChange,
 }: {
+  id?: string;
   label: string;
   options: readonly Option<T>[];
   value: T | undefined;
   disabled?: boolean;
-  className?: string;
+  surface?: string;
   onChange: (value: T) => void;
 }) {
-  const ActiveIcon = options.find((option) => option.value === value)?.icon;
+  const active = options.find((option) => option.value === value);
+  const ActiveIcon = active?.icon;
   return (
     <Select.Root items={options} value={value ?? null} disabled={disabled} onValueChange={(next) => next !== null && onChange(next)}>
-      <Select.Trigger
-        aria-label={label}
-        className={cn(SELECT_TRIGGER, className)}
-      >
+      <Select.Trigger id={id} aria-label={label} className={cn(SELECT_TRIGGER, surface)}>
         <span className="flex min-w-0 items-center gap-2">
-          {ActiveIcon && <ActiveIcon size={16} className="shrink-0 text-neutral-400" />}
-          <Select.Value placeholder="Mixed" className="truncate" />
+          {ActiveIcon && <ActiveIcon size={16} className={cn("shrink-0", active?.iconClassName ?? "text-neutral-400")} />}
+          <Select.Value placeholder="Mixed" className={cn("truncate", active?.labelClassName)} />
         </span>
         <Select.Icon className="shrink-0 text-neutral-400">
           <ChevronDown size={16} />
         </Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Positioner align="end" className="z-50 outline-none" sideOffset={4}>
-          <Select.Popup className={cn(POPUP, "max-h-60 min-w-[var(--anchor-width)] overflow-y-auto")}>
-            <Select.List className="flex flex-col gap-px">
-              {options.map((option) => (
-                <Select.Item key={option.value} value={option.value} className={cn(POPUP_ITEM, "justify-between pr-1")}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    {option.icon && <option.icon size={16} className={POPUP_ICON} />}
-                    <Select.ItemText className="truncate">{option.label}</Select.ItemText>
-                  </span>
-                  <Select.ItemIndicator className="shrink-0 text-accent">
-                    <Checkmark size={16} />
-                  </Select.ItemIndicator>
-                </Select.Item>
-              ))}
-            </Select.List>
+        <Select.Positioner align="end" alignItemWithTrigger={false} className="z-50 outline-none" sideOffset={4}>
+          <Select.Popup className={cn(POPUP, "max-h-60 min-w-[var(--anchor-width)]")}>
+            <ScrollArea>
+              <Select.List className="flex flex-col gap-px">
+                {options.map((option) => (
+                  <Select.Item key={option.value} value={option.value} className={cn(POPUP_ITEM, "justify-between pr-1")}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {option.icon && <option.icon size={16} className={option.iconClassName ? cn("shrink-0", option.iconClassName) : POPUP_ICON} />}
+                      <Select.ItemText className={cn("truncate", option.labelClassName)}>{option.label}</Select.ItemText>
+                    </span>
+                    <Select.ItemIndicator className="shrink-0 text-neutral-100">
+                      <Checkmark size={16} />
+                    </Select.ItemIndicator>
+                  </Select.Item>
+                ))}
+              </Select.List>
+            </ScrollArea>
           </Select.Popup>
         </Select.Positioner>
       </Select.Portal>
@@ -126,11 +164,13 @@ export function SelectControl<T extends string>({
 
 /** Drop-down list with a search box, for lists that can get long. */
 export function SearchSelectControl<T extends string>({
+  id,
   label,
   options,
   value,
   onChange,
 }: {
+  id?: string;
   label: string;
   options: readonly Option<T>[];
   value: T | undefined;
@@ -145,10 +185,10 @@ export function SearchSelectControl<T extends string>({
       onValueChange={(next) => next && onChange(next.value)}
       autoHighlight
     >
-      <Combobox.Trigger aria-label={label} className={cn(SELECT_TRIGGER, PANEL_FIELD)}>
+      <Combobox.Trigger id={id} aria-label={label} className={cn(SELECT_TRIGGER, PANEL_FIELD)}>
         <span className="flex min-w-0 items-center gap-2">
-          {active?.icon && <active.icon size={16} className="shrink-0 text-neutral-400" />}
-          <span className="truncate">{active?.label ?? "Mixed"}</span>
+          {active?.icon && <active.icon size={16} className={cn("shrink-0", active.iconClassName ?? "text-neutral-400")} />}
+          <span className={cn("truncate", active?.labelClassName)}>{active?.label ?? "Mixed"}</span>
         </span>
         <ChevronDown size={16} className="shrink-0 text-neutral-400" />
       </Combobox.Trigger>
@@ -160,25 +200,27 @@ export function SearchSelectControl<T extends string>({
               <Combobox.Input
                 aria-label={`Search ${label.toLowerCase()}`}
                 placeholder="Search"
-                className="w-full min-w-0 bg-transparent text-neutral-100 outline-none placeholder:text-neutral-500"
+                className={BARE_INPUT}
               />
             </div>
             <Combobox.Empty>
               <div className="px-2 py-1 text-neutral-400">No matches</div>
             </Combobox.Empty>
-            <Combobox.List className="flex min-h-0 flex-col gap-px overflow-y-auto outline-none">
-              {(option: Option<T>) => (
-                <Combobox.Item key={option.value} value={option} className={cn(POPUP_ITEM, "shrink-0 justify-between pr-1")}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    {option.icon && <option.icon size={16} className={POPUP_ICON} />}
-                    <span className="truncate">{option.label}</span>
-                  </span>
-                  <Combobox.ItemIndicator className="shrink-0 text-accent">
-                    <Checkmark size={16} />
-                  </Combobox.ItemIndicator>
-                </Combobox.Item>
-              )}
-            </Combobox.List>
+            <ScrollArea>
+              <Combobox.List className="flex flex-col gap-px outline-none">
+                {(option: Option<T>) => (
+                  <Combobox.Item key={option.value} value={option} className={cn(POPUP_ITEM, "shrink-0 justify-between pr-1")}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {option.icon && <option.icon size={16} className={option.iconClassName ? cn("shrink-0", option.iconClassName) : POPUP_ICON} />}
+                      <span className={cn("truncate", option.labelClassName)}>{option.label}</span>
+                    </span>
+                    <Combobox.ItemIndicator className="shrink-0 text-neutral-100">
+                      <Checkmark size={16} />
+                    </Combobox.ItemIndicator>
+                  </Combobox.Item>
+                )}
+              </Combobox.List>
+            </ScrollArea>
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
@@ -204,7 +246,8 @@ export function CheckboxControl({
       indeterminate={value === undefined}
       onCheckedChange={onChange}
       className={cn(
-        "flex size-4 shrink-0 cursor-pointer items-center justify-center border border-line text-white data-[checked]:border-accent data-[checked]:bg-accent data-[checked]:hover:bg-accent data-[indeterminate]:border-accent data-[indeterminate]:bg-accent",
+        // The clickable area is 28px, as high as the other controls.
+        "relative flex size-4 shrink-0 cursor-pointer before:absolute before:-inset-1.5 items-center justify-center text-white data-[checked]:bg-accent data-[checked]:hover:bg-accent data-[indeterminate]:bg-accent",
         surface,
         FOCUS_RING,
       )}

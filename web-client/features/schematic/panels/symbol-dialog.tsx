@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { DialogError, DialogFooter, ModalDialog } from "@/components/ui/dialog";
 import { CheckboxControl, SelectControl, type Option } from "@/components/ui/form-controls";
-import { FOCUS_RING, PANEL_FIELD } from "@/components/ui/styles";
+import { DIALOG_FIELD, INPUT } from "@/components/ui/styles";
+import { showToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { symbolLibrary } from "../symbols/library";
 import { createSymbol, readSymbol, type SYMBOL_ALIGNMENTS, type SchematicSymbol } from "../symbols/symbol";
@@ -18,8 +19,13 @@ const ALIGNMENTS: readonly Option<Alignment>[] = [
   { value: "none", label: "Fixed" },
 ];
 
-const TEXT_FIELD = cn(PANEL_FIELD, FOCUS_RING, "min-w-0 w-full px-2 text-neutral-100 placeholder:text-neutral-500");
-const INPUT = cn(TEXT_FIELD, "h-7 text-[13px]");
+const TEXT_FIELD = cn(DIALOG_FIELD, INPUT);
+
+/** Adds symbols to the library, and warns when the browser could not store them. */
+export function saveSymbols(symbols: readonly SchematicSymbol[]) {
+  if (symbolLibrary.save(symbols)) return;
+  showToast({ type: "warning", text: "The browser could not store your symbols. Export them, or they are gone after a reload.", stays: true });
+}
 
 /** Adds a symbol to the library, or edits one. */
 export function SymbolDialog({
@@ -32,13 +38,22 @@ export function SymbolDialog({
   onOpenChange: (isOpen: boolean) => void;
 }) {
   return (
-    <ModalDialog open={isOpen} onOpenChange={onOpenChange} title={symbol ? `Edit ${symbol.name}` : "Add Symbol"}>
+    <ModalDialog open={isOpen} onOpenChange={onOpenChange} title={
+        symbol ? (
+          <>
+            Edit <span className="font-bold">{symbol.name}</span>
+          </>
+        ) : (
+          "Create new symbol"
+        )
+      }>
       {isOpen && <SymbolForm edited={symbol} onDone={() => onOpenChange(false)} />}
     </ModalDialog>
   );
 }
 
 function SymbolForm({ edited, onDone }: { edited?: SchematicSymbol; onDone: () => void }) {
+  const alignmentId = useId();
   const [form, setForm] = useState({
     name: edited?.name ?? "",
     folder: edited?.folder ?? "Custom",
@@ -66,35 +81,54 @@ function SymbolForm({ edited, onDone }: { edited?: SchematicSymbol; onDone: () =
     const takenIds = new Set(symbolLibrary.list().map(({ id }) => id));
     const symbol = edited ? readSymbol({ ...values, id: edited.id }) : createSymbol(values, takenIds);
     if (!symbol) return setError("Provide a name, folder, and valid SVG containing drawable shapes.");
-    symbolLibrary.save([symbol]);
+    saveSymbols([symbol]);
     onDone();
   };
 
   return (
-    <form onSubmit={submit} onChange={() => setError(null)} className="flex min-h-0 flex-1 flex-col gap-3 px-2 pt-2">
+    <form onSubmit={submit} onChange={() => setError(null)} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-2 pt-2">
       <div className="flex items-center gap-3">
         <div className="flex size-16 shrink-0 items-center justify-center rounded-[2px] border border-line bg-surface">
-          {preview ? <SymbolPreview symbol={preview} className="size-12" /> : <span className="text-[11px] text-neutral-500">No SVG</span>}
+          {preview ? <SymbolPreview symbol={preview} className="size-12" /> : <span className="text-[11px] text-neutral-400">No SVG</span>}
         </div>
         <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
           <Labelled label="Name">
             <input
               type="text"
+              required
+              data-autofocus
+              autoComplete="off"
               value={form.name}
               onChange={(e) => change({ name: e.target.value })}
-              placeholder="e.g. Relief Valve"
-              className={INPUT}
+              placeholder="Relief Valve"
+              className={cn(TEXT_FIELD, "h-7")}
             />
           </Labelled>
           <Labelled label="Folder">
-            <input type="text" value={form.folder} onChange={(e) => change({ folder: e.target.value })} placeholder="Valves" className={INPUT} />
+            <input
+              type="text"
+              required
+              autoComplete="off"
+              value={form.folder}
+              onChange={(e) => change({ folder: e.target.value })}
+              placeholder="Valves"
+              className={cn(TEXT_FIELD, "h-7")}
+            />
           </Labelled>
         </div>
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] gap-2">
-        <Labelled as="div" label="Alignment">
-          <SelectControl label="Alignment" options={ALIGNMENTS} value={form.alignment} onChange={(alignment) => change({ alignment })} />
+        <Labelled label="Alignment" id={alignmentId}>
+          <SelectControl
+            id={alignmentId}
+            label="Alignment"
+            options={ALIGNMENTS}
+            value={form.alignment}
+            surface={DIALOG_FIELD}
+            onChange={(alignment) => change({ alignment })}
+          />
         </Labelled>
         {(["originX", "originY"] as const).map((key) => (
           <Labelled key={key} label={key === "originX" ? "Origin X" : "Origin Y"}>
@@ -104,26 +138,27 @@ function SymbolForm({ edited, onDone }: { edited?: SchematicSymbol; onDone: () =
               value={form[key]}
               onChange={(e) => change({ [key]: e.target.value })}
               placeholder="Auto"
-              className={cn(INPUT, "font-mono")}
+              className={cn(TEXT_FIELD, "h-7 font-mono")}
             />
           </Labelled>
         ))}
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-neutral-300">
-        <label className="flex items-center gap-2">
-          <CheckboxControl value={form.circularPorts} onChange={(circularPorts) => change({ circularPorts })} />
+        <label className="flex cursor-pointer items-center gap-2 select-none">
+          <CheckboxControl value={form.circularPorts} surface={DIALOG_FIELD} onChange={(circularPorts) => change({ circularPorts })} />
           Circular port perimeter
         </label>
-        <label className="flex items-center gap-2">
-          <CheckboxControl value={isValve} onChange={(isValve) => change({ isValve })} />
+        <label className="flex cursor-pointer items-center gap-2 select-none">
+          <CheckboxControl value={isValve} surface={DIALOG_FIELD} onChange={(isValve) => change({ isValve })} />
           Clickable open/closed state (view mode)
         </label>
       </div>
 
-      <Labelled label="SVG Markup" className="min-h-0 flex-1">
+      <Labelled label="SVG markup" className="min-h-0 flex-1">
         <textarea
           value={form.svg}
+          required
           onChange={(e) => change({ svg: e.target.value })}
           placeholder='<svg viewBox="0 0 64 64">...</svg>'
           spellCheck={false}
@@ -132,25 +167,21 @@ function SymbolForm({ edited, onDone }: { edited?: SchematicSymbol; onDone: () =
       </Labelled>
 
       <DialogError message={error} />
-      <DialogFooter submitLabel={edited ? "Save changes" : "Add symbol"} disabled={!preview} />
+      </div>
+      <DialogFooter submitLabel={edited ? "Save" : "Create"} disabled={!preview} />
     </form>
   );
 }
 
-function Labelled({
-  as: Tag = "label",
-  label,
-  className,
-  children,
-}: {
-  as?: "label" | "div";
-  label: string;
-  className?: string;
-  children: ReactNode;
-}) {
+/** A control under its label. Give the `id` of a control that is not a plain input. */
+function Labelled({ label, id, className, children }: { label: string; id?: string; className?: string; children: ReactNode }) {
+  const Tag = id ? "div" : "label";
+  const Label = id ? "label" : "span";
   return (
     <Tag className={cn("flex flex-col gap-1", className)}>
-      <span className="text-xs text-neutral-400">{label}</span>
+      <Label htmlFor={id} className="text-xs text-neutral-400">
+        {label}
+      </Label>
       {children}
     </Tag>
   );

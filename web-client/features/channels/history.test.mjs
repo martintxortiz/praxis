@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ChannelHistory, readSamples } from "./history.ts";
+import { ChannelHistory, channelHistory, readSamples } from "./history.ts";
+import { telemetry } from "./telemetry.ts";
 
 const samplesOf = ({ times, values }) => times.map((time, i) => [time, values[i]]);
 const at = (t, now) => t.mock.timers.enable({ apis: ["Date"], now });
@@ -63,4 +64,31 @@ test("a lost value interrupts the line, unless the same value turns out to be st
   assert.deepEqual(samplesOf(history), [[1000, 5]]);
   history.add(700, 7); // the clock of the device was set back
   assert.deepEqual(samplesOf(history), [[700, 7]]);
+});
+
+test("recorded values that cannot be loaded are reported, and an empty answer is not", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const sockets = [];
+  globalThis.WebSocket = class {
+    constructor() {
+      sockets.push(this);
+    }
+    send() {}
+    close() {}
+  };
+  const answers = [Response.json([]), new Response(null, { status: 502 })];
+  t.mock.method(globalThis, "fetch", async () => answers.shift());
+  let failures = 0;
+  const stopFailures = channelHistory.onFailure(() => failures++);
+  telemetry.setUrl("ws://api");
+  const stopFirst = channelHistory.subscribe("a", 1000, () => {});
+  sockets[0].onopen();
+  await new Promise(setImmediate);
+  assert.equal(failures, 0);
+  const stopSecond = channelHistory.subscribe("b", 1000, () => {});
+  await new Promise(setImmediate);
+  assert.equal(failures, 1);
+  stopFirst();
+  stopSecond();
+  stopFailures();
 });

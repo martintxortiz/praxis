@@ -56,7 +56,7 @@ export function RowContent({
       )}
       <span className="flex shrink-0 items-center gap-0.5 empty:hidden">
         {node.isGroup && node.children.length > 0 ? (
-          <ChevronRight size={16} className={cn("shrink-0", isOpen && "rotate-90", isHighlighted(look) ? "text-white" : "text-neutral-500")} />
+          <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0", isOpen && "rotate-90", isHighlighted(look) ? "text-white" : "text-neutral-500")} />
         ) : (
           hasFolderBeside && <span aria-hidden="true" className="w-4 shrink-0" />
         )}
@@ -65,8 +65,14 @@ export function RowContent({
         ) : (
           Icon && <Icon size={16} className={cn("shrink-0", iconColor)} />
         )}
+        {node.detail && (
+          <span role="img" aria-label={node.detail.label} title={node.detail.label}>
+            <node.detail.icon size={16} aria-hidden="true" className={cn("shrink-0", isHighlighted(look) ? "text-white" : "text-neutral-500")} />
+          </span>
+        )}
       </span>
       <span className={cn("truncate", node.isMono && "font-mono")}>{node.name}</span>
+      {node.showsKey && <span className="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{node.key}</span>}
     </>
   );
 }

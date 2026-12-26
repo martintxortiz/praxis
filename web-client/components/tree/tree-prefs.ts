@@ -6,8 +6,6 @@ export interface TreePrefs {
   /** Closed folders. */
   readonly collapsed: readonly string[];
   readonly order: SiblingOrder;
-  /** New parents of items that were moved, in trees that cannot be saved on the server. */
-  readonly parents: Readonly<Record<string, string>>;
 }
 
 export const treeCookie = (name: string) => `praxis_tree_${name}`;
@@ -22,11 +20,10 @@ export function readTreePrefs(cookie: string | undefined): TreePrefs {
       saved = parseJson(decodeURIComponent(cookie));
     } catch {}
   }
-  const { collapsed, order, parents } = isRecord(saved) ? saved : {};
+  const { collapsed, order } = isRecord(saved) ? saved : {};
   return {
     collapsed: texts(collapsed),
     order: Object.fromEntries(entries(order).map(([id, ids]) => [id, texts(ids)])),
-    parents: Object.fromEntries(entries(parents).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
   };
 }
 

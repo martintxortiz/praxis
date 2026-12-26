@@ -8,9 +8,10 @@ import { createChannelWidgets } from "../model/document";
 import type { Point } from "../model/geometry";
 import { useEditorState } from "../use-editor-state";
 import type { Widget } from "../widgets/registry";
+import { CanvasContents } from "./canvas-contents";
 import { CanvasMenu } from "./canvas-menu";
-import { DropDialog } from "./drop-dialog";
 import type { CanvasView } from "./canvas-view";
+import { EnableEditDialog } from "./enable-edit-dialog";
 import { doubleClick, press, selectForMenu } from "./tools";
 
 /** The drawing area. Everything on it is drawn by `CanvasView`; this connects it to the page. */
@@ -20,10 +21,12 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const menuRef = useRef<ContextMenu.Root.Actions>(null);
   const [menuPoint, setMenuPoint] = useState<Point | null>(null);
-  /** Channels dropped outside edit mode, which are only added once the user agrees. They stay set while the dialog fades out. */
-  const [dropped, setDropped] = useState<{ readonly channels: readonly DraggedChannel[]; readonly point: Point; readonly isOpen: boolean } | null>(null);
+  /** Keep the description while the dialog fades out, but release the pending action on close. */
+  const [dialog, setDialog] = useState<{ readonly channels?: readonly DraggedChannel[]; readonly confirm: (() => void) | null } | null>(null);
 
-  useEffect(() => (canvasRef.current ? view.mount(canvasRef.current) : undefined), [view]);
+  useEffect(() => {
+    if (canvasRef.current) return view.mount(canvasRef.current, (confirm) => setDialog({ confirm }));
+  }, [view]);
   // Closes the menu when the mode changes, or when the user leaves the page.
   useLayoutEffect(() => () => menuRef.current?.close(), [isEditing]);
 
@@ -31,7 +34,9 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
     const pointer = "touches" in event ? (event as TouchEvent).touches[0] : (event as MouseEvent);
     if (event.target !== canvasRef.current || !pointer || view.isDragging) return false;
     const point = view.toCanvas(pointer);
-    if (isEditing) selectForMenu(view, point);
+    // The menu key opens it for the selection, wherever the pointer is.
+    const isFromKeyboard = "pointerType" in event && event.pointerType === "";
+    if (isEditing && !isFromKeyboard) selectForMenu(view, point);
     setMenuPoint(point);
     return true;
   };
@@ -51,7 +56,7 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
     leaveTextFields();
     if (widget) add([widget]);
     else if (channels && isEditing) add(createChannelWidgets(channels, point));
-    else if (channels) setDropped({ channels, point, isOpen: true });
+    else if (channels) setDialog({ channels, confirm: () => add(createChannelWidgets(channels, point)) });
   };
 
   return (
@@ -72,6 +77,9 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
       >
         <canvas
           ref={canvasRef}
+          role="group"
+          aria-label="Schematic"
+          tabIndex={-1}
           onMouseDown={(e) => {
             leaveTextFields();
             if (e.button < 2) e.preventDefault();
@@ -80,18 +88,22 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
           onMouseMove={(e) => view.movePointer(e)}
           onMouseLeave={() => view.movePointer(null)}
           onDoubleClick={(e) => doubleClick(view, e)}
-          className="block h-full w-full"
-        />
+          className="block h-full w-full outline-none"
+        >
+          <CanvasContents view={view} />
+        </canvas>
         {/* Blue frame around the viewport while editing. */}
         {isEditing && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />}
       </ContextMenu.Trigger>
       {menuPoint && <CanvasMenu view={view} point={menuPoint} />}
-      {dropped && (
-        <DropDialog
-          isOpen={dropped.isOpen}
-          onOpenChange={(isOpen) => setDropped({ ...dropped, isOpen })}
-          channels={dropped.channels}
-          onConfirm={() => add(createChannelWidgets(dropped.channels, dropped.point))}
+      {dialog && (
+        <EnableEditDialog
+          isOpen={dialog.confirm !== null}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setDialog({ ...dialog, confirm: null });
+          }}
+          channels={dialog.channels}
+          onConfirm={() => dialog.confirm?.()}
         />
       )}
     </ContextMenu.Root>

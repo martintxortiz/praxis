@@ -8,17 +8,21 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
-from pydantic import AwareDatetime, BaseModel, ValidationError
+from pydantic import AwareDatetime, BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import text
 
 from praxis_api.nodes.router import SessionDep
 from praxis_api.telemetry.hub import DeviceLink, Reading, hub
-from praxis_api.telemetry.models import Channel, ChannelKey, DeviceId, Frame, Sample
+from praxis_api.telemetry.models import Announcement, Channel, ChannelKey, DeviceId, Frame, ResultMessage, Sample
 from praxis_api.telemetry.recorder import recorder
 
 logger = logging.getLogger("uvicorn.error")
 
 MAX_FRAME_CHARS = 1_000_000
+# The IDs of the devices that may take commands: the simulator, unless set otherwise. Devices and users are not authenticated yet,
+# so real hardware has to wait.
+COMMAND_DEVICES = {id.strip() for id in os.environ.get("COMMAND_DEVICES", "1000000001").split(",")}
+CommandMessage: TypeAdapter[Announcement | ResultMessage] = TypeAdapter(Announcement | ResultMessage)
 # Both sides send something every second. Longer silence means the connection is dead, even if it still looks open.
 SILENCE_SECONDS = 5
 HEARTBEAT_SECONDS = 1
@@ -80,11 +84,13 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
     """Receives the frames of a device, and answers `{"ack": seq}` once everything up to `seq` is stored.
 
     Frames before `live_from` were measured while the device was offline: they are stored, but not shown as live.
+    A device that takes commands also sends `{"commands": {name: {"type": "bool"}}}` when it connects. It then gets
+    `{"command": {"id", "name", "value", "priority", "start_within"}}`, and answers `{"result": {"id", "ok", "error"}}`.
     """
     if "origin" in socket.headers:  # a web page, not a device
         return await socket.close(1008)
     await socket.accept()
-    link = DeviceLink(device_id)
+    link = DeviceLink(device_id, socket)
     acks = asyncio.create_task(_send_acks(socket, link))
     logger.info("Device %s connected", device_id)
     reason = "disconnected"
@@ -97,11 +103,15 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
                     reason = "sent a frame that is too big"
                     break
                 try:
-                    frame = Frame.model_validate_json(message)
+                    frame = _parse(message)
                 except ValidationError as error:
                     problem = error.errors(include_url=False, include_context=False, include_input=False)[0]
                     logger.error("Device %s sent an invalid frame: %s", device_id, problem)
                     await socket.send_json({"error": problem})
+                    continue
+                if not isinstance(frame, Frame):
+                    if refusal := _receive_command_message(link, frame):
+                        await socket.send_json({"error": refusal})
                     continue
                 if frame.seq < live_from:
                     while recorder.is_full:
@@ -128,6 +138,30 @@ async def ingest(socket: WebSocket, device_id: DeviceId, live_from: int = 0) -> 
         logger.warning("Device %s %s", device_id, reason)
     if reason != "disconnected":
         await socket.close(1008, reason)
+
+
+def _parse(message: str) -> Frame | Announcement | ResultMessage:
+    try:
+        return Frame.model_validate_json(message)
+    except ValidationError as error:
+        try:
+            return CommandMessage.validate_json(message)
+        except ValidationError:
+            raise error from None
+
+
+def _receive_command_message(link: DeviceLink, message: Announcement | ResultMessage) -> str | None:
+    """Handles what a device sends about commands. Returns why it is refused, or None."""
+    if isinstance(message, ResultMessage):
+        if not link.finish(message.result.id, message.result):
+            logger.warning("Device %s answered a command that nobody waits for anymore: %s", link.device_id, message.result)
+        return None
+    if link.device_id not in COMMAND_DEVICES:
+        return f"The device {link.device_id} is not in COMMAND_DEVICES, so it cannot take commands"
+    link.commands = {name: definition.type for name, definition in message.commands.items()}
+    hub.commandable[link.device_id] = link
+    recorder.register(link, message)
+    return None
 
 
 async def _send_acks(socket: WebSocket, link: DeviceLink) -> None:

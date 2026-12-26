@@ -41,8 +41,14 @@ export function ResizablePanel({
   const stored = useStored(storageKey, (raw) => (isFiniteNumber(raw) && raw > 0 ? clamp(raw, min, max) : initial));
   const [draggedWidth, setDraggedWidth] = useState<number | null>(null);
   const width = draggedWidth ?? stored;
+  /** How much wider the panel is than the pointer says, so that it does not jump when the drag starts. */
+  const grabOffset = useRef(0);
 
   const fit = (value: number) => clamp(value, min, Math.max(min, Math.min(max, window.innerWidth - RESERVED)));
+  const widthAt = (pointerX: number) => {
+    const { left = 0, right = 0 } = panelRef.current?.getBoundingClientRect() ?? {};
+    return side === "left" ? pointerX - left : right - pointerX;
+  };
   const currentWidth = () => panelRef.current?.getBoundingClientRect().width ?? initial;
   const stopDragging = () => {
     if (draggedWidth === null) return;
@@ -72,12 +78,11 @@ export function ResizablePanel({
           if (e.button !== 0) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
+          grabOffset.current = currentWidth() - widthAt(e.clientX);
           setDraggedWidth(currentWidth());
         }}
         onPointerMove={(e) => {
-          const panel = panelRef.current?.getBoundingClientRect();
-          if (draggedWidth === null || !panel) return;
-          setDraggedWidth(fit(side === "left" ? e.clientX - panel.left : panel.right - e.clientX));
+          if (draggedWidth !== null) setDraggedWidth(fit(widthAt(e.clientX) + grabOffset.current));
         }}
         onLostPointerCapture={stopDragging}
         onDoubleClick={() => writeStored(storageKey, initial)}
@@ -88,14 +93,15 @@ export function ResizablePanel({
           writeStored(storageKey, fit(e.key === "Home" ? initial : currentWidth() + (e.key === wider ? KEYBOARD_STEP : -KEYBOARD_STEP)));
         }}
         className={cn(
-          "group absolute top-0 bottom-0 z-10 w-1.5 cursor-col-resize select-none focus-visible:outline-none",
-          side === "left" ? "-right-0.75" : "-left-0.75",
+          // Easier to grab from the main area. Inside the panel it would cover the scrollbar.
+          "group absolute top-0 bottom-0 z-10 w-3 cursor-col-resize touch-none select-none focus-visible:outline-none",
+          side === "left" ? "-right-2.25" : "-left-2.25",
         )}
       >
         <div
           className={cn(
             "absolute top-0 bottom-0 w-px",
-            side === "left" ? "right-0.5" : "left-0.5",
+            side === "left" ? "right-2" : "left-2",
             draggedWidth === null ? "bg-transparent group-hover:bg-accent group-focus-visible:bg-accent" : "bg-accent",
           )}
         />

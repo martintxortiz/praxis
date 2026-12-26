@@ -5,7 +5,8 @@ import re
 import threading
 import time
 from collections import deque
-from contextlib import suppress
+from collections.abc import Callable
+from typing import NamedTuple
 
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import ClientConnection, connect
@@ -19,30 +20,64 @@ MAX_FRAMES = 100_000
 HEARTBEAT_SECONDS = 1  # the API disconnects a device that is silent for 5 seconds
 TIMEOUT_SECONDS = 5
 RETRY_SECONDS = 1
+PRIORITIES = ("critical", "high", "normal")
+
+
+class Command(NamedTuple):
+    id: str
+    name: str
+    value: Value
+    priority: str
+    deadline: float  # by the monotonic clock of this computer. After this it must not start anymore.
 
 
 class Device:
-    """Sends channels to the Praxis API: create them, then push their values.
+    """Sends channels to the Praxis API: create them, then push their values. Can also receive commands.
 
     The connection is kept open in the background. Values are kept until the API has stored them, also while it is offline.
     """
 
-    def __init__(self, device_id: str, url: str = "ws://127.0.0.1:8000/api/v1/ws/ingest"):
+    def __init__(self, device_id: int, url: str = "ws://127.0.0.1:8000/api/v1/ws/ingest"):
+        """`device_id` is shown next to the device in Praxis."""
+        if not re.fullmatch(r"[1-9][0-9]{9}", str(device_id)):
+            raise ValueError(f"{device_id!r} is not a device ID, which has 10 digits")
         self._types: dict[str, type] = {}
         self._new_channels: dict[str, dict[str, str]] = {}  # sent along with the next frame
         self._frames: deque[tuple[int, str]] = deque()  # not stored by the API yet
         self._sent = 0  # how many of those were sent over the current connection
         self._next_seq = 0
+        self._commands: dict[str, tuple[type, Callable]] = {}
+        self._outbox: deque[str] = deque()  # messages about commands, only for the current connection
+        self._waiting: list[Command] = []  # received over the current connection, but not started yet
         self._changed = threading.Condition()  # guards everything above
         threading.Thread(target=self._run, args=(f"{url}/{device_id}",), daemon=True).start()
 
     def create_channel(self, name: str, unit: str = "", type: type[float | int | bool | str] = float) -> None:
         """Defines a channel. It has this name everywhere: in the database and on every screen."""
-        if not re.fullmatch(r"[A-Za-z0-9_]{1,128}", name):
-            raise ValueError(f"{name!r} can only contain letters, numbers and underscores")
+        _check_definition(name, type)
         with self._changed:
+            if name in self._commands:
+                raise ValueError(f"{name!r} is already a command")
             self._types[name] = type
-            self._new_channels[name] = {"unit": unit}
+            self._new_channels[name] = {"unit": unit, "type": type.__name__}
+
+    def register_command(self, name: str, *, type: type[float | int | bool | str], handler: Callable) -> None:
+        """Lets Praxis call `handler(value)`. The command fails when it raises, and succeeds when it returns.
+
+        Handlers run one at a time, the ones with high priority first. Critical commands do not wait for the others: they
+        have a thread of their own, so their handlers run while another one is still busy. The priority is set in Praxis.
+        Success only means that the handler returned: push a channel to report what the hardware really does.
+        """
+        _check_definition(name, type)
+        with self._changed:
+            if name in self._types or name in self._commands:
+                raise ValueError(f"{name!r} already exists")
+            if not self._commands:
+                for priorities in (PRIORITIES[:1], PRIORITIES[1:]):
+                    threading.Thread(target=self._run_commands, args=(priorities,), daemon=True).start()
+            self._commands[name] = (type, handler)
+            self._outbox.append(self._announcement())
+            self._changed.notify_all()
 
     def push(self, values: dict[str, Value]) -> None:
         """Sends what was measured just now. Never waits. None or NaN means that there is no valid reading."""
@@ -58,7 +93,7 @@ class Device:
                 self._sent = max(0, self._sent - 1)
                 if self._next_seq % 1000 == 0:
                     logger.error("The API has been unavailable for too long: losing the oldest values")
-            self._changed.notify()
+            self._changed.notify_all()
 
     def _check(self, name: str, value: Value) -> Value:
         if name not in self._types:
@@ -66,11 +101,55 @@ class Device:
         expected = self._types[name]
         if value is None or (isinstance(value, float) and not math.isfinite(value)):
             return None
-        # In Python True is also an int, and an int is fine where a float is expected.
-        accepted = (float, int) if expected is float else expected
-        if not isinstance(value, accepted) or isinstance(value, bool) != (expected is bool):
+        if not _has_type(value, expected):
             raise TypeError(f"{name} is a {expected.__name__} channel, but got {value!r}")
         return value
+
+    def _announcement(self) -> str:
+        return json.dumps({"commands": {name: {"type": type.__name__} for name, (type, _) in self._commands.items()}})
+
+    def _run_commands(self, priorities: tuple[str, ...]) -> None:
+        """Runs in its own thread, so that a slow handler does not hold up the connection."""
+        while True:
+            with self._changed:
+                while not (command := self._next_command(priorities)):
+                    self._changed.wait()
+                outbox = self._outbox  # the result belongs to this connection, also when it is replaced in the meantime
+            error = self._execute(command.name, command.value)
+            with self._changed:
+                outbox.append(_result(command, error))
+                self._changed.notify_all()
+
+    def _next_command(self, priorities: tuple[str, ...]) -> Command | None:
+        self._refuse_late_commands()
+        mine = [command for command in self._waiting if command.priority in priorities]
+        if not mine:
+            return None
+        command = min(mine, key=lambda command: PRIORITIES.index(command.priority))  # the oldest of the highest priority
+        self._waiting.remove(command)
+        return command
+
+    def _refuse_late_commands(self) -> None:
+        """Whoever sent them has given up by then, so running them later would be a surprise."""
+        now = time.monotonic()
+        for command in [command for command in self._waiting if command.deadline <= now]:
+            self._waiting.remove(command)
+            self._outbox.append(_result(command, "The device was busy with another command, so this one did not run"))
+            logger.warning("Refused command %s: it waited too long", command.name)
+
+    def _execute(self, name: str, value: Value) -> str | None:
+        """Returns what went wrong, or None."""
+        try:
+            if name not in self._commands:
+                raise ValueError(f"{name!r} is not a command of this device")
+            expected, handler = self._commands[name]
+            if not _has_type(value, expected):
+                raise TypeError(f"{name} is a {expected.__name__} command, but got {value!r}")
+            handler(expected(value))
+        except Exception as error:
+            logger.exception("Command %s failed", name)
+            return (str(error) or type(error).__name__)[:500]
+        return None
 
     # Everything below runs in the background thread.
 
@@ -86,18 +165,32 @@ class Device:
                     close_timeout=1,
                 ) as socket:
                     logger.info("Connected")
-                    self._sent = 0
-                    while True:
-                        self._read_answers(socket)
-                        socket.send(self._next_frame())
+                    with self._changed:
+                        self._sent = 0
+                        self._outbox = deque([self._announcement()] if self._commands else [])
+                    reader = threading.Thread(target=self._read, args=(socket,), daemon=True)
+                    reader.start()
+                    try:
+                        while True:
+                            socket.send(self._next_message())
+                    finally:
+                        socket.close()
+                        reader.join()  # nothing of this connection may arrive during the next one
             except (OSError, WebSocketException) as error:
                 logger.warning("Not connected: %s", error)
+            with self._changed:
+                for command in self._waiting:
+                    logger.warning("Dropped command %s: its connection was lost before it started", command.name)
+                self._waiting.clear()
+                self._outbox = deque()
             time.sleep(RETRY_SECONDS)
 
-    def _next_frame(self) -> str:
+    def _next_message(self) -> str:
         with self._changed:
-            if self._sent == len(self._frames):
-                self._changed.wait(HEARTBEAT_SECONDS)
+            self._changed.wait_for(lambda: self._outbox or self._sent < len(self._frames), HEARTBEAT_SECONDS)
+            self._refuse_late_commands()  # here as well, because a busy handler must not hold up the answer
+            if self._outbox:
+                return self._outbox.popleft()
             nothing_new = self._sent == len(self._frames)
         if nothing_new:
             self.push({})  # shows the API that the device is still there
@@ -105,14 +198,45 @@ class Device:
             self._sent += 1
             return self._frames[self._sent - 1][1]
 
-    def _read_answers(self, socket: ClientConnection) -> None:
-        with suppress(TimeoutError):
-            while True:
-                answer = json.loads(socket.recv(timeout=0))
-                if "error" in answer:
-                    logger.error("The API rejected values: %s", answer["error"])
-                    continue
-                with self._changed:
-                    while self._frames and self._frames[0][0] <= answer["ack"]:
-                        self._frames.popleft()
-                        self._sent -= 1
+    def _read(self, socket: ClientConnection) -> None:
+        """Runs in its own thread, so that a command never waits for what is being sent."""
+        try:
+            for message in socket:
+                self._receive(json.loads(message))
+        except WebSocketException:
+            pass  # sending fails as well, which is where it is handled
+        finally:
+            socket.close()
+
+    def _receive(self, answer: dict) -> None:
+        if "error" in answer:
+            logger.error("The API rejected a message: %s", answer["error"])
+        elif "command" in answer:
+            command = answer["command"]
+            # Measured from here, because the clocks of the API and the device may differ.
+            deadline = time.monotonic() + command["start_within"]
+            with self._changed:
+                self._waiting.append(Command(command["id"], command["name"], command["value"], command["priority"], deadline))
+                self._changed.notify_all()
+        else:
+            with self._changed:
+                while self._frames and self._frames[0][0] <= answer["ack"]:
+                    self._frames.popleft()
+                    self._sent -= 1
+
+
+def _result(command: Command, error: str | None) -> str:
+    return json.dumps({"result": {"id": command.id, "ok": error is None, "error": error}})
+
+
+def _check_definition(name: str, type: type) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,128}", name):
+        raise ValueError(f"{name!r} can only contain letters, numbers and underscores")
+    if type not in (float, int, bool, str):
+        raise ValueError(f"{name}: type has to be float, int, bool or str")
+
+
+def _has_type(value: Value, expected: type) -> bool:
+    # In Python True is also an int, and an int is fine where a float is expected.
+    accepted = (float, int) if expected is float else expected
+    return isinstance(value, accepted) and isinstance(value, bool) == (expected is bool)

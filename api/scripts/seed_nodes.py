@@ -79,7 +79,11 @@ roots = {n["name"]: n["id"] for n in nodes if n["type"] == "ROOT"}
 def ensure(name: str, type: str, parent_id: str) -> str:
     if (parent_id, name) in existing:
         return existing[(parent_id, name)]
-    node = client.post("/nodes", json={"name": name, "type": type, "parent_id": parent_id}).raise_for_status().json()
+    content = {}
+    if type in ("DATA", "COMMAND", "VIRTUAL"):
+        content["type"] = "bool" if type == "COMMAND" else "float"
+    body = {"name": name, "type": type, "parent_id": parent_id, "content": content}
+    node = client.post("/nodes", json=body).raise_for_status().json()
     existing[(parent_id, name)] = node["id"]
     print(f"created {type:<10} {name}")
     return node["id"]

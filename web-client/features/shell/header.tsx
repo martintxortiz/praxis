@@ -31,20 +31,14 @@ export function Header() {
 
       <div className="flex shrink-0 items-center gap-0.5">
         {/* TODO: replace the placeholder with a live UTC clock. */}
-        <button
-          type="button"
-          className={cn(
-            "flex h-7 cursor-pointer items-center justify-center gap-1 rounded-[2px] px-2 font-mono text-[13px] text-neutral-300 hover:bg-surface-hover",
-            FOCUS_RING,
-          )}
-        >
+        <div className="flex h-7 items-center gap-1 px-2 font-mono text-[13px] text-neutral-300">
           <span>09:23</span>
           <span className="text-neutral-400">UTC</span>
-        </button>
+        </div>
         {/* TODO: the buttons for notifications and the account do nothing yet. */}
-        <IconButton icon={Notification} label="Notifications" />
+        <IconButton icon={Notification} label="Notifications" disabled />
         <ConnectionStatus />
-        <IconButton icon={User} label="Account" />
+        <IconButton icon={User} label="Account" disabled />
       </div>
     </header>
   );

@@ -43,7 +43,7 @@ export function MenuItem({
       <Icon size={16} className={POPUP_ICON} />
       <span className="whitespace-nowrap">{label}</span>
       {shortcut && (
-        <kbd className="ml-auto shrink-0 pl-6 font-sans text-xs text-neutral-500 group-data-[highlighted]:text-neutral-300 group-data-[disabled]:group-data-[highlighted]:text-neutral-500">
+        <kbd className="ml-auto shrink-0 pl-6 font-sans text-xs text-neutral-400 group-data-[highlighted]:text-neutral-300 group-data-[disabled]:group-data-[highlighted]:text-neutral-400">
           {shortcut}
         </kbd>
       )}

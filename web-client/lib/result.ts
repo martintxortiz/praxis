@@ -3,7 +3,9 @@ export type Result<T = undefined> = { readonly ok: true; readonly value: T } | F
 interface Failure {
   readonly ok: false;
   readonly error: string;
+  /** The HTTP status, when a server answered with an error. */
+  readonly status?: number;
 }
 
 export const success = <T>(value: T): Result<T> => ({ ok: true, value });
-export const failure = (error: string): Failure => ({ ok: false, error });
+export const failure = (error: string, status?: number): Failure => ({ ok: false, error, status });

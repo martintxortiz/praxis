@@ -4,7 +4,20 @@ import { revalidatePath } from "next/cache";
 import { failure, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
 import { fetchNode, fetchNodes, patchNode, postNode, type NodeChanges } from "./api";
-import { hasUnit, isChannelKey, isChannelType, isNodeType, isTreeName, planArchive, type NodeType, type TreeName } from "./node";
+import {
+  hasUnit,
+  isChannelKey,
+  isChannelType,
+  isDataType,
+  isNodeType,
+  isPriority,
+  isTreeName,
+  planArchive,
+  type DataType,
+  type NodeType,
+  type Priority,
+  type TreeName,
+} from "./node";
 
 /** Changes to the trees. The browser calls these over the network, so their input is checked like any other request. */
 
@@ -12,53 +25,71 @@ interface NodeForm {
   readonly name: string;
   readonly parentId: string;
   readonly description: string;
-  /** Only used for types that have one, see `hasUnit`. */
+  /** Only used for channels that have one, see `hasUnit`. */
   readonly unit: string;
+  /** Only used for channels that do not have one yet, because it cannot be changed. */
+  readonly dataType: DataType;
+  /** Only used for commands. */
+  readonly priority: Priority;
 }
 
 const INVALID = failure("Invalid request.");
 
 function readForm(input: unknown): Result<NodeForm> {
   if (!isRecord(input) || typeof input.name !== "string" || typeof input.description !== "string" || typeof input.unit !== "string") return INVALID;
+  if (!isDataType(input.dataType) || !isPriority(input.priority)) return INVALID;
   const name = input.name.trim();
   if (!name) return failure("Name is required.");
   if (!isText(input.parentId)) return failure("Parent is required.");
-  return success({ name, parentId: input.parentId, description: input.description.trim(), unit: input.unit.trim() });
+  const { parentId, dataType, priority } = input;
+  return success({ name, parentId, description: input.description.trim(), unit: input.unit.trim(), dataType, priority });
 }
 
-export async function createNode(input: NodeForm & { readonly type: NodeType; readonly key: string }): Promise<Result> {
+/** Returns the id of the new node. */
+export async function createNode(input: NodeForm & { readonly type: NodeType; readonly key: string }): Promise<Result<string>> {
   const form = readForm(input);
   if (!form.ok) return form;
   const { type, key } = input;
   if (!isNodeType(type)) return INVALID;
   if (isChannelType(type) && !isChannelKey(key)) return failure("Name can only contain letters, numbers, and underscores.");
 
-  const { name, parentId, description, unit } = form.value;
+  const { name, parentId, description, unit, dataType, priority } = form.value;
   const content = {
+    type: isChannelType(type) ? dataType : undefined,
     key: isChannelType(type) ? key : undefined,
-    unit: hasUnit(type) && unit ? unit : undefined,
+    unit: hasUnit(type, dataType) && unit ? unit : undefined,
+    priority: type === "COMMAND" ? priority : undefined,
     description: description || undefined,
   };
   // A channel has the same name everywhere, which is the one it is sent with.
   const result = await postNode({ type, name: isChannelType(type) ? key : name, parent_id: parentId, content });
   if (!result.ok) return result;
   refreshTrees();
-  return success(undefined);
+  return success(result.value.id);
 }
 
 export async function updateNode(id: string, input: NodeForm): Promise<Result> {
   const form = readForm(input);
   if (!form.ok) return form;
   if (!isText(id)) return INVALID;
-  const { name, parentId, description, unit } = form.value;
+  const { name, parentId, description, unit, dataType, priority } = form.value;
   const node = await fetchNode(id);
   if (!node.ok) return node;
   // The API replaces the content as a whole: send everything back, and only when needed, so an open schematic is not overwritten.
   const { content, type } = node.value;
-  const hasNewUnit = hasUnit(type) && unit !== (content.unit ?? "");
-  const hasNewContent = hasNewUnit || description !== (content.description ?? "");
-  const newContent = { ...content, ...(hasNewUnit && { unit: unit || undefined }), description: description || undefined };
-  const changes = { name: isText(content.key) ? content.key : name, parent_id: parentId, content: hasNewContent ? newContent : undefined };
+  // The dialog hides the unit of channels without numbers, so one that a device gave them is left as it is.
+  const hasNewUnit = hasUnit(type, isDataType(content.type) ? content.type : dataType) && unit !== (content.unit ?? "");
+  const isMissingType = isChannelType(type) && !isDataType(content.type);
+  const hasNewPriority = type === "COMMAND" && priority !== (content.priority ?? "normal");
+  const hasNewContent = hasNewUnit || isMissingType || hasNewPriority || description !== (content.description ?? "");
+  const newContent = {
+    ...content,
+    ...(isMissingType && { type: dataType }),
+    ...(hasNewUnit && { unit: unit || undefined }),
+    ...(hasNewPriority && { priority }),
+    description: description || undefined,
+  };
+  const changes = { name: isChannelType(type) && isText(content.key) ? content.key : name, parent_id: parentId, content: hasNewContent ? newContent : undefined };
   return patchNodes([[id, changes]]);
 }
 

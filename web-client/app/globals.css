@@ -29,6 +29,14 @@ body {
   font-family: var(--font-sans);
 }
 
+/* For what cannot be a ScrollArea, such as text areas. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-neutral-700) transparent;
+  }
+}
+
 ::selection {
   background-color: var(--color-accent);
   color: #fff;

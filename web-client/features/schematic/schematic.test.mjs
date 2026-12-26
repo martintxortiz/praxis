@@ -12,6 +12,9 @@ import { parseSvg } from "./symbols/svg.ts";
 import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
 import { levelOf } from "./widgets/box.ts";
 import { decimalsOf, stableRange } from "./widgets/plot-scale.ts";
+import { CanvasView } from "./canvas/canvas-view.ts";
+import { controlsOf } from "./canvas/pick.ts";
+import { telemetry } from "../channels/telemetry.ts";
 import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
 
 const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
@@ -30,7 +33,7 @@ test("a saved schematic loads and saves back to the same content", () => {
   const content = {
     components: [
       box("tank", 0, 0, { fillColor: "#112233", label: "LOX", showLabel: true }),
-      { kind: "asset", asset: "flow-valve", id: "valve", x: 200, y: 0, width: 40, height: 40, rotation: 90, valveState: "closed" },
+      { kind: "asset", asset: "flow-valve", id: "valve", x: 200, y: 0, width: 40, height: 40, rotation: 90, command: "valve_cmd", channel: "valve_state" },
       { id: "value", channel: "p_lox", title: "Pressure", x: 0, y: 200, borderWidth: 3 },
       { kind: "label", label: "Title", id: "label", x: 0, y: 300 },
     ],
@@ -122,12 +125,59 @@ test("a value is sized to fit the unit of its channel", (t) => {
 test("an edit changes only the items that have the property, and nothing when the value is the same", () => {
   const document = read([box("a", 0, 0), { kind: "toggle", id: "b", x: 0, y: 0 }], [line("c", at("a", "left"), at("b", "left"))]);
   const all = new Set(["a", "b", "c"]);
-  const next = patchDocument(document, all, { value: "left" });
+  const next = patchDocument(document, all, { size: "lg" });
   assert.equal(next.widgets[0], document.widgets[0]);
   assert.equal(next.connections, document.connections);
-  assert.equal(next.widgets[1].value, "left");
-  assert.equal(patchDocument(next, all, { value: "left" }), next);
-  assert.equal(patchDocument(next, all, { value: "sideways" }), next);
+  assert.equal(next.widgets[1].size, "lg");
+  assert.equal(patchDocument(next, all, { size: "lg" }), next);
+  assert.equal(patchDocument(next, all, { size: "sideways" }), next);
+});
+
+test("pressing a control of a widget turns that control on, inside the widget's own area", () => {
+  for (const [kind, count] of [["sequence", 3], ["label", 0]]) {
+    const widget = createWidget(kind, { x: 0, y: 0 });
+    const controls = controlsOf({ widget, rect: rectOf(widget) });
+    assert.equal(controls.length, count);
+    controls.forEach(({ change, rect }, index) => {
+      const pressed = { ...widget, ...change };
+      assert.deepEqual(controlsOf({ widget: pressed, rect: rectOf(pressed) }).map(({ isOn }) => isOn), controls.map((_, i) => i === index));
+      const outer = rectOf(widget);
+      assert.ok(rect.x >= outer.x && rect.x + rect.width <= outer.x + outer.width && rect.y >= outer.y && rect.y + rect.height <= outer.y + outer.height);
+    });
+  }
+});
+
+test("a control that sends a command only shows the state that is reported, and never changes the schematic", (t) => {
+  let reported;
+  t.mock.method(telemetry, "latest", (channel) => (channel === "lamp_on_state" ? reported : undefined));
+  const sent = [];
+  const edit = t.mock.fn();
+  const view = new CanvasView({ edit }, (request) => sent.push(request));
+  const press = (kind, values, index = 0) => {
+    const widget = createWidget(kind, { x: 0, y: 0 }, { command: "lamp_on_cmd", channel: "lamp_on_state", ...values });
+    const controls = () => controlsOf({ widget, rect: rectOf(widget) });
+    const before = controls().map(({ isOn }) => isOn);
+    view.pressControl(widget.id, controls()[index]);
+    assert.deepEqual(controls().map(({ isOn }) => isOn), before);
+    return { shown: before, sent: sent.pop() };
+  };
+  const command = "lamp_on_cmd";
+
+  // Unknown is neither on nor off, and there is no opposite of it to send.
+  assert.deepEqual(press("toggle", {}), { shown: [undefined, undefined], sent: { command, value: true } });
+  assert.deepEqual(press("button", {}), { shown: [undefined], sent: { command, value: null } });
+  assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [undefined], sent: { command, value: null } });
+  reported = false;
+  assert.deepEqual(press("toggle", {}), { shown: [false, true], sent: { command, value: true } });
+  assert.deepEqual(press("button", {}), { shown: [false], sent: { command, value: true } });
+  assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [false], sent: { command, value: true } });
+  reported = true;
+  assert.deepEqual(press("toggle", {}, 1), { shown: [true, false], sent: { command, value: false } });
+  assert.deepEqual(press("button", {}), { shown: [true], sent: { command, value: false } });
+  assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [true], sent: { command, value: false } });
+  assert.deepEqual(press("button", { actuation: "on" }), { shown: [true], sent: { command, value: true } });
+  assert.deepEqual(press("button", { actuation: "off" }), { shown: [true], sent: { command, value: false } });
+  assert.equal(edit.mock.callCount(), 0);
 });
 
 test("turning or resizing a symbol keeps its centre, and its automatic line width follows its size", () => {
@@ -279,7 +329,7 @@ test("symbols survive exporting and importing, and get ids that are not taken", 
 
 test("a user's own symbol is stored in the schematic, so it loads in other browsers", () => {
   const symbol = createSymbol({ name: "Own", svg: svg('<circle cx="20" cy="20" r="15" stroke="#fff"/>') }, new Set());
-  symbolLibrary.save([symbol]);
+  assert.equal(symbolLibrary.save([symbol]), false, "there is no browser storage here, which has to be reported");
   const saved = JSON.parse(JSON.stringify(saveDocument({ widgets: [createSymbolWidget(symbol.id, { x: 0, y: 0 })], connections: [] })));
   symbolLibrary.remove(symbol.id);
   assert.equal(createSymbolWidget(symbol.id, { x: 0, y: 0 }), null);

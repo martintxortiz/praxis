@@ -63,6 +63,8 @@ const NOTHING: ReadonlySet<string> = new Set();
 const SAVE_DELAY_MS = 250;
 const PASTE_STEP = 20;
 
+export type ConfirmPaste = (paste: () => Promise<void>) => void;
+
 /** Shared by all schematics, so that parts can be copied from one to another. `text` is the same on the system clipboard. */
 let clipboard: { readonly copied: SchematicDocument; pasteCount: number; text?: string } | null = null;
 
@@ -111,10 +113,12 @@ export class SchematicEditor {
       isPropertiesOpen: false,
       saveError: null,
     };
-    if (skipped > 0) {
-      const text = `${countItems(skipped)} could not be read and will be removed by the next change.`;
-      queueMicrotask(() => notify({ type: "warning", text, stays: true })); // Later, because editors are made while React renders.
-    }
+    queueMicrotask(() => this.warnAboutSkipped(skipped)); // Later, because editors are made while React renders.
+  }
+
+  private warnAboutSkipped(skipped: number) {
+    if (skipped === 0) return;
+    this.notify({ type: "warning", text: `${countItems(skipped)} could not be read and will be removed by the next change.`, stays: true });
   }
 
   // State. `subscribe` and `getState` are what React's useSyncExternalStore needs.
@@ -182,12 +186,15 @@ export class SchematicEditor {
   receive({ content, updatedAt }: StoredVersion) {
     if (updatedAt <= this.updatedAt || this.saver.isBusy || this.current.saveError) return;
     this.updatedAt = updatedAt;
-    const { document } = readDocument(content);
+    const { document, skipped } = readDocument(content);
+    this.warnAboutSkipped(skipped);
     const isSame = JSON.stringify(saveDocument(document)) === JSON.stringify(saveDocument(this.current.document));
     if (isSame) return; // Something else about the schematic changed, such as its name.
     this.history = createHistory(document);
     this.update({ document });
     this.select(NOTHING);
+    if (!this.current.isEditing) return;
+    this.notify({ type: "warning", text: "This schematic was changed elsewhere. The newer version is shown now, and earlier steps cannot be undone." });
   }
 
   showPreview(document: SchematicDocument, anchors?: JunctionAnchors) {
@@ -358,15 +365,14 @@ export class SchematicEditor {
    * Such parts go to `center` when there is no `at`, because their old place may be out of view here.
    * Text that is not a blueprint is ignored in favour of the last copy made in this window. It is null when the browser refused to give it.
    */
-  async pasteText(clipboardText: string | null, center: Point, at?: Point) {
+  async pasteText(clipboardText: string | null, center: Point, { at, confirmPaste }: { at?: Point; confirmPaste?: ConfirmPaste } = {}) {
     const text = clipboardText?.trim() ?? "";
     if (!this.current.isEditing) {
       if (!isBlueprint(text)) return;
-      const run = () => {
+      confirmPaste?.(() => {
         this.setEditing(true);
-        void this.pasteText(text, center, at);
-      };
-      this.notify({ id: "paste", type: "info", text: "Turn on edit mode to paste.", action: { label: "Edit and Paste", run } });
+        return this.pasteText(text, center, { at });
+      });
       return;
     }
     let skipped = 0;

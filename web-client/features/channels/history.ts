@@ -104,7 +104,8 @@ async function fetchSamples(channel: string, range: number): Promise<Sample[]> {
   const start = new Date(Date.now() - range).toISOString();
   const query = new URLSearchParams({ start, step: `${range / 1000 / STEPS}`, limit: "10000" });
   const response = await fetch(`/api/channels/${encodeURIComponent(channel)}/history?${query}`);
-  return response.ok ? readSamples(await response.json()) : [];
+  if (!response.ok) throw new Error(`History request failed (${response.status})`);
+  return readSamples(await response.json());
 }
 
 interface Shared {
@@ -113,6 +114,7 @@ interface Shared {
   readonly stop: () => void;
 }
 const shared = new Map<string, Shared>();
+const failureListeners = new Set<() => void>();
 const keyOf = (channel: string, range: number) => `${channel} ${range}`;
 
 function start(channel: string, range: number): Shared {
@@ -124,8 +126,10 @@ function start(channel: string, range: number): Shared {
   const load = async () => {
     if (telemetry.state() !== "connected") return;
     // Without recorded samples the chart still fills up with live ones.
-    history.merge(await fetchSamples(channel, range).catch(() => []));
+    const recorded = await fetchSamples(channel, range).catch(() => null);
+    history.merge(recorded ?? []);
     notify();
+    if (!recorded) for (const listener of failureListeners) listener();
   };
   const stopValues = telemetry.subscribe(channel, () => {
     const value = numberOf(telemetry.latest(channel));
@@ -166,5 +170,10 @@ export const channelHistory = {
       entry.stop();
       shared.delete(key);
     };
+  },
+  /** Calls `listener` when recorded values could not be loaded. Returns the function that stops it. */
+  onFailure(listener: () => void): () => void {
+    failureListeners.add(listener);
+    return () => void failureListeners.delete(listener);
   },
 };

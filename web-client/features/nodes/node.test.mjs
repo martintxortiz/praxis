@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { channelKey, hasUnit, isChannelKey, planArchive, readNodes, toChannelKey } from "./node.ts";
+import { canSend, channelKey, hasUnit, isChannelKey, planArchive, readNodes, readbackKey, toChannelKey } from "./node.ts";
 
 const raw = (id, parentId, type, content = {}) => ({ id, parent_id: parentId, type, name: id, content });
 const NODES = readNodes(
@@ -18,14 +18,39 @@ test("nodes from the API are only accepted when all of them are valid", () => {
   assert.equal(readNodes({ detail: "error" }, "Channels"), null);
 });
 
+test("devices are read with the ID that they connect with", () => {
+  const [device] = readNodes([raw("a", null, "DEVICE", { key: "2945858385" })], "Devices");
+  assert.deepEqual([device.key, device.dataType, canSend(device)], ["2945858385", null, false]);
+  assert.equal(readNodes([raw("a", null, "DEVICE")], "Channels"), null);
+});
+
 test("channel keys only have letters, numbers and underscores", () => {
   assert.equal(toChannelKey("LOX tank-pressure (1)"), "LOX_tankpressure_1");
   assert.ok(isChannelKey("p_1"));
   for (const invalid of ["", "a b", "a/b", 4]) assert.ok(!isChannelKey(invalid));
 });
 
-test("only channels that are measured have a unit", () => {
-  assert.deepEqual(["DATA", "VIRTUAL", "COMMAND", "GROUP", "SCHEMATIC"].filter(hasUnit), ["DATA", "VIRTUAL"]);
+test("only channels that measure numbers have a unit", () => {
+  assert.deepEqual(["DATA", "VIRTUAL", "COMMAND", "GROUP", "SCHEMATIC"].filter((type) => hasUnit(type, "float")), ["DATA", "VIRTUAL"]);
+  assert.deepEqual(["float", "int", "bool", "str"].filter((dataType) => hasUnit("DATA", dataType)), ["float", "int"]);
+});
+
+test("on/off commands can be sent, also before a device has them, next to the channel that measures them", () => {
+  const nodes = readNodes(
+    [
+      raw("a", null, "COMMAND", { key: "lamp_on_cmd", type: "bool", devices: ["1000000001"], priority: "critical" }),
+      raw("b", null, "DATA", { key: "lamp_on_state", type: "bool" }),
+      raw("c", null, "COMMAND", { key: "speed_cmd", type: "float" }),
+      raw("d", null, "COMMAND", { key: "by_hand_cmd", type: "bool" }),
+    ],
+    "Channels",
+  );
+  assert.deepEqual(nodes.filter(canSend).map(channelKey), ["lamp_on_cmd", "by_hand_cmd"]);
+  assert.deepEqual(nodes.map((node) => node.hasDevice), [true, false, false, false]);
+  assert.deepEqual(nodes.map((node) => node.priority), ["critical", "normal", "normal", "normal"]);
+  assert.deepEqual(nodes.map((node) => node.dataType), ["bool", "bool", "float", "bool"]);
+  assert.deepEqual(NODES.map((node) => node.dataType), [null, null, null, null, null]);
+  assert.deepEqual(nodes.map((node) => readbackKey(nodes, node)), ["lamp_on_state", undefined, undefined, undefined]);
 });
 
 test("archiving a folder with its contents starts at the bottom", () => {

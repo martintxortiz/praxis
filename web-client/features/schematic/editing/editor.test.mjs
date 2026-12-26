@@ -94,15 +94,34 @@ test("copied parts can be pasted into another schematic, and cut parts return to
   );
 });
 
+test("view mode ignores ordinary text and cancelling a paste leaves the schematic unchanged", async () => {
+  const target = open({});
+  const text = await encodeBlueprint(saveDocument(open().getState().document));
+  const center = { x: 100, y: 200 };
+  const requests = [];
+  const confirmPaste = (paste) => requests.push(paste);
+  takeToasts();
+  await target.pasteText("ordinary text", center, { confirmPaste });
+  assert.equal(requests.length, 0);
+  await target.pasteText(text, center, { confirmPaste });
+  assert.equal(requests.length, 1);
+  requests.pop(); // Cancel discards the pending action.
+  assert.equal(target.getState().isEditing, false);
+  assert.deepEqual(idsIn(target), []);
+  assert.deepEqual(takeToasts(), []);
+});
+
 test("parts copied in another window are pasted in the middle of the view, and damaged ones are refused", async () => {
   const { document } = open().getState();
   const text = await encodeBlueprint(saveDocument({ ...document, widgets: document.widgets.map((w) => ({ ...w, label: "Düse 🚀" })) }));
   const target = open({});
   takeToasts();
-  await target.pasteText(`${text}\n`, { x: 1000, y: 1000 });
+  let confirm;
+  await target.pasteText(`${text}\n`, { x: 1000, y: 1000 }, { confirmPaste: (paste) => (confirm = paste) });
   assert.deepEqual(idsIn(target), []);
-  toasts.pop().action.run(); // Offers to turn on edit mode.
-  for (let i = 0; i < 200 && idsIn(target).length === 0; i++) await pause(); // Unpacking takes a moment.
+  assert.deepEqual(takeToasts(), []);
+  await confirm();
+  assert.equal(target.getState().isEditing, true);
   assert.deepEqual(
     target.selectedWidgets.map(({ x, y, label }) => [x, y, label]),
     [
@@ -160,9 +179,14 @@ test("a newer version from the server replaces the content, but never unsaved ch
   assert.equal(editor.selectedWidgets[0].label, "Mine");
   editor.flush();
   await pause();
+  takeToasts();
   editor.receive(newer("3"));
   assert.deepEqual(idsIn(editor), ["z"]);
   assert.ok(!editor.canUndo);
+  assert.deepEqual(takeToasts(), [], "nothing is lost while only viewing");
+  editor.setEditing(true);
+  editor.receive({ content: { components: [box("y", 0, 0), { kind: "?" }] }, updatedAt: "4" });
+  assert.match(takeToasts().join(), /1 item could not be read.*changed elsewhere/);
 });
 
 test("only the latest version is saved when several arrive during a save", async () => {

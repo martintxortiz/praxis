@@ -3,7 +3,6 @@
 import type { CarbonIconType } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
 import { usePathname } from "next/navigation";
-import { findDevice } from "@/features/devices/devices";
 import { isLeaf, type TreeName } from "@/features/nodes/node";
 import { NODE_TREES, NODE_TYPES } from "@/features/nodes/node-trees";
 import { useNodes, useNodesContext } from "@/features/nodes/nodes-context";
@@ -18,10 +17,8 @@ export function PageTitle() {
       return <NodeTitle tree="Workspaces" id={path.id} />;
     case "channels":
       return <NodeTitle tree="Channels" id={path.id} />;
-    case "devices": {
-      const device = findDevice(path.id);
-      return <Title name={device?.name} icon={device?.icon} />;
-    }
+    case "devices":
+      return <NodeTitle tree="Devices" id={path.id} />;
     default:
       return <Title />;
   }
@@ -39,6 +36,7 @@ function Title({ name, icon: Icon, isMono, isPending }: { name?: string; icon?: 
     <>
       {/* React moves this to the document's head. */}
       <title>{name ?? "Praxis"}</title>
+      {!name && <h1 className="sr-only">Praxis</h1>}
       {name && (
         <div className="flex min-w-0 items-center gap-2 pl-[9px]">
           {isPending ? (

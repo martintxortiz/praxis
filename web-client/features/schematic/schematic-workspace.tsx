@@ -13,6 +13,7 @@ import { SchematicCanvas } from "./canvas/schematic-canvas";
 import { SchematicEditor } from "./editing/editor";
 import { SidePanel } from "./panels/side-panel";
 import { saveSchematic } from "./save";
+import { sendFromSchematic } from "./send-command";
 import { useEditorState } from "./use-editor-state";
 
 /**
@@ -22,7 +23,8 @@ import { useEditorState } from "./use-editor-state";
 const opened = new Map<string, CanvasView>();
 
 function openSchematic(node: StoredNode): CanvasView {
-  const view = opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content) => saveSchematic(node.id, content), showToast));
+  const view =
+    opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content) => saveSchematic(node.id, content), showToast), sendFromSchematic);
   opened.set(node.id, view);
   return view;
 }
@@ -35,11 +37,11 @@ export function SchematicWorkspace({ node }: { node: StoredNode }) {
 
   return (
     <PageFrame
-      sidePanel={isEditing && <SidePanel editor={editor} />}
+      sidePanel={isEditing && <SidePanel view={view} />}
       railButtons={
         <IconButton
           icon={Edit}
-          label={isEditing ? "Exit edit mode" : "Edit"}
+          label="Edit mode"
           active={isEditing}
           // Do not change: active edit button must keep solid blue background and white icon.
           activeClassName="bg-accent text-white hover:brightness-110"

@@ -44,6 +44,12 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
       {text(33, 13.5, 7, COLORS.text, "OFF")}
     </>
   ),
+  button: (
+    <>
+      {card(3, 16)}
+      {text(22, 13.5, 7, COLORS.text, "PUSH")}
+    </>
+  ),
   sequence: (
     <>
       {card(2, 18)}

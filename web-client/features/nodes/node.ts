@@ -1,12 +1,21 @@
 import { isRecord, isText } from "../../lib/values.ts";
 
-/** Everything the user organises in a tree is a node: workspaces, channels, and the folders they are in. */
+/** Everything the user organises in a tree is a node: workspaces, channels, devices, and the folders they are in. */
 
 /** The types a node can have in each tree of the API, besides ROOT and GROUP. */
 export const LEAF_TYPES = {
   Workspaces: ["SCHEMATIC", "GRID", "TABLE"],
   Channels: ["DATA", "COMMAND", "VIRTUAL"],
+  Devices: ["DEVICE"],
 } as const;
+
+/** What the values of a channel can be, by the names that devices use. */
+export const DATA_TYPES = ["float", "int", "bool", "str"] as const;
+export type DataType = (typeof DATA_TYPES)[number];
+
+/** Which command goes first when several wait for the same device. Critical ones do not wait at all. */
+export const PRIORITIES = ["normal", "high", "critical"] as const;
+export type Priority = (typeof PRIORITIES)[number];
 
 export type TreeName = keyof typeof LEAF_TYPES;
 export type LeafType<T extends TreeName = TreeName> = (typeof LEAF_TYPES)[T][number];
@@ -19,10 +28,16 @@ export interface Node<T extends TreeName = TreeName> {
   readonly parentId: string | null;
   readonly type: LeafType<T> | "GROUP" | "ROOT";
   readonly name: string;
-  /** The name of a channel in telemetry and commands. */
+  /** The name of a channel in telemetry and commands, or the ID that a device connects with. */
   readonly key: string;
   /** What a channel is measured in, such as "bar". */
   readonly unit: string;
+  /** Set when a channel is created, and only changed by its device. Null for folders, workspaces and channels from before types existed. */
+  readonly dataType: DataType | null;
+  /** Whether a device registered this command. */
+  readonly hasDevice: boolean;
+  /** Only used for commands. */
+  readonly priority: Priority;
   readonly description: string;
 }
 
@@ -40,8 +55,11 @@ type Leaf<T extends TreeName = TreeName> = Node<T> & { readonly type: LeafType<T
 
 export const isTreeName = (name: unknown): name is TreeName => typeof name === "string" && Object.hasOwn(LEAF_TYPES, name);
 export const isChannelType = (type: unknown): type is LeafType<"Channels"> => LEAF_TYPES.Channels.some((other) => other === type);
-/** Commands are sent, not measured, so they have no unit. */
-export const hasUnit = (type: unknown) => isChannelType(type) && type !== "COMMAND";
+/** Only measured numbers have a unit. Commands are sent, not measured. */
+export const hasUnit = (type: unknown, dataType: DataType) =>
+  isChannelType(type) && type !== "COMMAND" && (dataType === "float" || dataType === "int");
+export const isDataType = (type: unknown): type is DataType => DATA_TYPES.some((other) => other === type);
+export const isPriority = (priority: unknown): priority is Priority => PRIORITIES.some((other) => other === priority);
 export const isNodeType = (type: unknown): type is NodeType =>
   type === "GROUP" ||
   Object.values(LEAF_TYPES)
@@ -51,6 +69,19 @@ export const isLeaf = <T extends TreeName>(node: Node<T>): node is Leaf<T> => no
 
 /** What identifies a channel: its key, or its id for channels that were made without one. */
 export const channelKey = (channel: Pick<Node, "id" | "key">) => channel.key || channel.id;
+
+/**
+ * Whether the user can choose and send this command. A command without a device counts too: the API refuses it and says why.
+ * ponytail: only on/off, other types need an input for their value.
+ */
+export const canSend = (node: Node) => node.type === "COMMAND" && node.dataType === "bool";
+
+/**
+ * The channel that measures what a command changes, such as `lamp_on_state` for `lamp_on_cmd`.
+ * ponytail: found by its name. Let devices announce it if they need other names.
+ */
+export const readbackKey = (nodes: readonly Node[], command: Pick<Node, "key">) =>
+  nodes.find((node) => node.type === "DATA" && command.key.endsWith("_cmd") && node.key === command.key.replace(/_cmd$/, "_state"))?.key;
 
 /** Turns any text into a valid channel key. */
 export const toChannelKey = (text: string) => text.replace(/\s+/g, "_").replace(/[^A-Za-z0-9_]/g, "");
@@ -66,9 +97,20 @@ export function readNodes<T extends TreeName>(raw: unknown, tree: T): Node<T>[] 
     const { id, parent_id: parentId, name } = item;
     const type = types.find((other) => other === item.type);
     if (!isText(id) || byId.has(id) || typeof name !== "string" || !type || (parentId !== null && typeof parentId !== "string")) return null;
-    const { key, unit, description } = isRecord(item.content) ? item.content : {};
+    const { key, unit, type: dataType, devices, priority, description } = isRecord(item.content) ? item.content : {};
     const textOf = (value: unknown) => (isText(value) ? value : "");
-    byId.set(id, { id, parentId, type, name, key: textOf(key), unit: textOf(unit), description: textOf(description) });
+    byId.set(id, {
+      id,
+      parentId,
+      type,
+      name,
+      key: textOf(key),
+      unit: textOf(unit),
+      dataType: isChannelType(type) && isDataType(dataType) ? dataType : null,
+      hasDevice: Array.isArray(devices) && devices.length > 0,
+      priority: isPriority(priority) ? priority : "normal",
+      description: textOf(description),
+    });
   }
   return [...byId.values()];
 }

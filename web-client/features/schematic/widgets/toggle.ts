@@ -1,24 +1,24 @@
-import { choice, text } from "../model/fields.ts";
-import { pointInRect, type Rect } from "../model/geometry.ts";
+import { text } from "../model/fields.ts";
+import type { Rect } from "../model/geometry.ts";
 import { COLORS, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
 import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } from "./card.ts";
+import { commandFields, reportedState } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 
-const TOGGLE_SIDES = ["left", "right"] as const;
 export const TOGGLE_ACTIVE_COLOR = "#383838";
 const TRACK_COLOR = "#151515";
 
-/** Two-position switch. Clicking a side selects it. */
+/** Two-position switch: left sends TRUE and right sends FALSE. Lights the side that is reported, or neither when that is unknown. */
 export const toggleWidget = defineWidget({
   kind: "toggle",
   name: "Toggle",
   folder: "Controls",
   fields: {
     ...titledCardFields,
+    ...commandFields,
     leftLabel: text("ENABLED"),
     rightLabel: text("DISABLED"),
-    value: choice(TOGGLE_SIDES, "right"),
   },
   initial: { label: "Toggle" },
 
@@ -45,26 +45,30 @@ export const toggleWidget = defineWidget({
 
     const radius = Math.min(w.borderRadius, track.height / 2);
     if (w.showLabel) painter.fillRect(track, radius, TRACK_COLOR);
-    painter.fillRect(w.value === "left" ? left : right, radius, TOGGLE_ACTIVE_COLOR);
-    for (const [side, half, label] of [
-      ["left", left, w.leftLabel],
-      ["right", right, w.rightLabel],
+    const state = reportedState(w);
+    for (const [value, half, label] of [
+      [true, left, w.leftLabel],
+      [false, right, w.rightLabel],
     ] as const) {
+      if (value === state) painter.fillRect(half, radius, TOGGLE_ACTIVE_COLOR);
       painter.text(label, {
         x: half.x + m.optionPad / 2,
         y: half.y + (half.height - m.optionSize) / 2,
         width: Math.max(0, half.width - m.optionPad),
         size: m.optionSize,
-        color: side === w.value ? COLORS.text : COLORS.muted,
+        color: value === state ? COLORS.text : COLORS.muted,
         align: "center",
       });
     }
   },
 
-  click(w, rect, point) {
+  controls(w, rect) {
     const { left, right } = toggleLayout(w, rect);
-    if (pointInRect(point, left)) return { value: "left" };
-    return pointInRect(point, right) ? { value: "right" } : null;
+    const state = reportedState(w);
+    return [
+      { label: w.leftLabel, isOn: state, rect: left, send: { command: w.command, value: true } },
+      { label: w.rightLabel, isOn: state === undefined ? undefined : !state, rect: right, send: { command: w.command, value: false } },
+    ];
   },
 });
 

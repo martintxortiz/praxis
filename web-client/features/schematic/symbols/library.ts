@@ -15,12 +15,14 @@ let custom: ReadonlyMap<string, SchematicSymbol> = byId(readSymbolFile(readStore
 let all: ReadonlyMap<string, SchematicSymbol> = new Map([...builtIn, ...custom]);
 let list: readonly SchematicSymbol[] = [...all.values()];
 
-function setCustom(next: ReadonlyMap<string, SchematicSymbol>) {
+/** Returns whether the browser stored the change. If not, it is gone after a reload. */
+function setCustom(next: ReadonlyMap<string, SchematicSymbol>): boolean {
   custom = next;
   all = new Map([...builtIn, ...custom]);
   list = [...all.values()];
-  writeStored(STORAGE_KEY, custom.size > 0 ? { version: 1, symbols: Array.from(custom.values(), saveSymbol) } : null);
+  const isStored = writeStored(STORAGE_KEY, custom.size > 0 ? { version: 1, symbols: Array.from(custom.values(), saveSymbol) } : null);
   for (const listener of listeners) listener();
+  return isStored;
 }
 
 export const symbolLibrary = {

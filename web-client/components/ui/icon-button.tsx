@@ -22,7 +22,7 @@ export function IconButton({ icon: Icon, label, active, activeClassName, classNa
       aria-label={label}
       aria-pressed={active}
       className={cn(
-        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px]",
+        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] disabled:pointer-events-none disabled:opacity-40",
         FOCUS_RING,
         active ? (activeClassName ?? "bg-surface-active text-neutral-100") : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
         className,

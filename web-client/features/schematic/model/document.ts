@@ -2,6 +2,7 @@ import { clamp, isFiniteNumber, isRecord, isText, roundTo, uniqueById } from "..
 import { symbolLibrary } from "../symbols/library.ts";
 import { saveSymbol } from "../symbols/symbol.ts";
 import { definitionOf, isWidgetKind, rectOf, type Widget, type WidgetKind } from "../widgets/registry.ts";
+import { symbolOf } from "../widgets/symbol.ts";
 import { areJoinable, connectionFields, connectionTest, dropBrokenConnections, isTap, type Connection, type ConnectionEnd } from "./connection.ts";
 import { readFields, savedFields } from "./fields.ts";
 import { SIDES, translate, unionRects, type Point } from "./geometry.ts";
@@ -168,6 +169,12 @@ type KeysOf<T> = T extends unknown ? keyof T : never;
 type ValueOf<T, K extends PropertyKey> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
 
 export type SchematicItem = Widget | Connection;
+
+/** What kind of thing it is, such as "Ball Valve". */
+export function nameOf(item: SchematicItem): string {
+  if (item.kind === "connection") return "Connection";
+  return (item.kind === "symbol" && symbolOf(item)?.name) || definitionOf(item.kind).name;
+}
 /** New values for any properties. Each item takes the ones it has and ignores the rest. */
 export type ItemPatch = { readonly [K in KeysOf<SchematicItem>]?: ValueOf<SchematicItem, K> };
 /** The same change for every item, or one worked out per item. */

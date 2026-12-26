@@ -23,7 +23,7 @@ export async function request(path: string, method: "GET" | "POST" | "PATCH" = "
     return failure("Couldn’t reach the Praxis API.");
   }
   const data: unknown = await response.json().catch(() => null);
-  return response.ok ? success(data) : failure(errorMessage(data) ?? `Request failed (${response.status})`);
+  return response.ok ? success(data) : failure(errorMessage(data) ?? `Request failed (${response.status})`, response.status);
 }
 
 /** The API explains errors as `{ detail: "…" }`, or as `{ detail: [{ msg: "…" }] }` when the input was invalid. */
