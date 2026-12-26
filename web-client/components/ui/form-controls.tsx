@@ -181,6 +181,9 @@ export function SelectControl<T extends string>({
   );
 }
 
+/** More options than this make opening the list slow, and nobody scrolls through them. */
+const MAX_LISTED = 200;
+
 /** Drop-down list with a search box, for lists that can get long. */
 export function SearchSelectControl<T extends string>({
   id,
@@ -199,6 +202,7 @@ export function SearchSelectControl<T extends string>({
   return (
     <Combobox.Root
       items={options}
+      limit={MAX_LISTED}
       value={active}
       isItemEqualToValue={(a, b) => a.value === b.value}
       onValueChange={(next) => next && onChange(next.value)}
@@ -234,6 +238,9 @@ export function SearchSelectControl<T extends string>({
                 )}
               </Combobox.List>
             </PopupScrollArea>
+            {options.length > MAX_LISTED && (
+              <div className="shrink-0 px-2 pt-1 text-xs text-neutral-400">Shows up to {MAX_LISTED}. Search to find others.</div>
+            )}
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
