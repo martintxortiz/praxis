@@ -102,7 +102,7 @@ class Tank:
     def manifold_pressure_bar(self) -> float:
         # A purge feeds the manifold directly, bypassing the tank.
         purge = self.nitrogen.pressure_bar if self.is_open(Valve.PURGE) else 0.0
-        main = self._gauge_bar if self.is_open(Valve.MAIN) else 0.0
+        main = self._gauge_bar if self.is_open(Valve.MAIN) and self._mass_kg > 0 else 0.0
         return max(purge, main)
 
     @property
@@ -111,7 +111,20 @@ class Tank:
 
     @property
     def supply_rate_kg_s(self) -> float:
-        return self.flow_kg_s if self.valve_open else 0.0
+        if self.supply_pressure_bar <= self._gauge_bar:
+            return 0.0
+        return self.flow_kg_s * math.sqrt(1 - self._gauge_bar / self.supply_pressure_bar)
+
+    @property
+    def main_fraction(self) -> float:
+        """Fraction of the demo flow available through the liquid path alone."""
+        if not self.is_open(Valve.MAIN) or self._mass_kg <= 0 or config.N2_GAUGE_BAR == 0:
+            return 0.0
+        return math.sqrt(self._gauge_bar / config.N2_GAUGE_BAR)
+
+    @property
+    def main_rate_kg_s(self) -> float:
+        return self.main_fraction * config.MAIN_DRAIN_LITERS_S * self.fluid.density_kg_per_liter
 
     @property
     def fill_pct(self) -> float:
@@ -128,8 +141,7 @@ class Tank:
             goal = self.nitrogen.pressure_bar if press and not vent else 0.0
             fraction = -math.expm1(-seconds / config.PRESSURE_RESPONSE_SECONDS)
             self._gauge_bar += (goal - self._gauge_bar) * fraction
-        drain = config.MAIN_DRAIN_LITERS_S * self.fluid.density_kg_per_liter if main else 0.0
-        mass = max(0.0, self._mass_kg + (self.supply_rate_kg_s - drain) * seconds)
+        mass = max(0.0, self._mass_kg + (self.supply_rate_kg_s - self.main_rate_kg_s) * seconds)
         # Repeated small time steps can leave the mass just below the cutoff.
         target = self.target_kg
         if mass >= target or math.isclose(mass, target, rel_tol=1e-12):
@@ -148,12 +160,14 @@ class KegSimulation:
         lox_pressure_bar: float = config.LOX_PRESSURE_BAR,
         etoh_pressure_bar: float = config.ETOH_PRESSURE_BAR,
     ) -> None:
-        if not math.isfinite(config.PRESSURE_RESPONSE_SECONDS) or config.PRESSURE_RESPONSE_SECONDS <= 0:
-            raise ValueError("The pressure response time must be positive and finite.")
+        times = (config.PRESSURE_RESPONSE_SECONDS, config.DEMO_RESPONSE_SECONDS)
+        if any(not math.isfinite(t) or t <= 0 for t in times):
+            raise ValueError("Response times must be positive and finite.")
         values = (config.N2_GAUGE_BAR, config.MAIN_DRAIN_LITERS_S, config.DEMO_CHAMBER_BAR, config.DEMO_THRUST_N)
         if any(not math.isfinite(v) or v < 0 for v in values):
             raise ValueError("Simulated pressure, drain rate and thrust must be nonnegative and finite.")
         self.nitrogen = NitrogenSupply()
+        self._response = 0.0
         self.lox = Tank(
             LOX,
             capacity_liters=config.CAPACITY_LITERS,
@@ -174,15 +188,41 @@ class KegSimulation:
         )
 
     @property
+    def engine_fraction(self) -> float:
+        if config.MAIN_DRAIN_LITERS_S == 0:
+            return 0.0
+        return min(self.lox.main_fraction, self.etoh.main_fraction)
+
+    @property
     def engine_demo_active(self) -> bool:
-        """Drive the two dashboard indicators without simulating combustion."""
-        return all(tank.is_open(Valve.MAIN) and tank.fill_pct > 0 for tank in (self.lox, self.etoh))
+        return self.engine_fraction > 0
+
+    @property
+    def chamber_pressure_bar(self) -> float:
+        return config.DEMO_CHAMBER_BAR * min(self._response, self.engine_fraction)
+
+    @property
+    def thrust_n(self) -> float:
+        if config.DEMO_CHAMBER_BAR == 0:
+            return 0.0
+        return config.DEMO_THRUST_N * self.chamber_pressure_bar / config.DEMO_CHAMBER_BAR
 
     def close_valves(self) -> None:
+        self._response = 0.0
         self.nitrogen.set_outlet(False)
         self.lox.close_valves()
         self.etoh.close_valves()
 
     def advance(self, seconds: float) -> None:
-        self.lox.advance(seconds)
-        self.etoh.advance(seconds)
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("Elapsed time must be nonnegative and finite.")
+        # A late sample can span changes in pressure, flow and tank level.
+        # Bound each integration step independently of the telemetry rate.
+        while seconds > 0:
+            step = min(0.05, seconds)
+            self.lox.advance(step)
+            self.etoh.advance(step)
+            target = self.engine_fraction
+            gain = -math.expm1(-step / config.DEMO_RESPONSE_SECONDS)
+            self._response = min(target, self._response + gain * (target - self._response))
+            seconds -= step
