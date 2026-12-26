@@ -16,7 +16,11 @@ const CONTENT = {
     { id: "branch", from: tap("main", 0.5), to: at("c", "top") },
   ],
 };
-const open = (content = CONTENT, save = async () => ({ ok: true, value: "2" })) => new SchematicEditor({ content, updatedAt: "1" }, save);
+/** Texts of the messages shown to the user since the last `takeToasts`. */
+let toasts = [];
+const takeToasts = () => toasts.splice(0).map((toast) => toast.text);
+const open = (content = CONTENT, save = async () => ({ ok: true, value: "2" })) =>
+  new SchematicEditor({ content, updatedAt: "1" }, save, (toast) => toasts.push(toast));
 const idsIn = (editor) => [...editor.getState().document.widgets, ...editor.getState().document.connections].map((item) => item.id);
 const select = (editor, ...ids) => editor.select(new Set(ids));
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -50,15 +54,16 @@ test("junctions stay where they are when their line changes shape", () => {
 });
 
 test("a line that another one branches from is kept, and the user is told why", () => {
+  takeToasts();
   const editor = open();
   select(editor, "main");
   editor.deleteSelected();
   assert.ok(idsIn(editor).includes("main"));
-  assert.match(editor.getState().notice.text, /taps into it/);
+  assert.match(takeToasts().join(), /taps into it/);
   select(editor, "main", "branch");
   editor.deleteSelected();
   assert.deepEqual(idsIn(editor), ["a", "b", "c"]);
-  assert.equal(editor.getState().notice, null);
+  assert.deepEqual(takeToasts(), []);
 });
 
 test("deleting a widget joins the lines that met at its connection", () => {
@@ -93,7 +98,11 @@ test("parts copied in another window are pasted in the middle of the view, and d
   const { document } = open().getState();
   const text = await encodeBlueprint(saveDocument({ ...document, widgets: document.widgets.map((w) => ({ ...w, label: "Düse 🚀" })) }));
   const target = open({});
+  takeToasts();
   await target.pasteText(`${text}\n`, { x: 1000, y: 1000 });
+  assert.deepEqual(idsIn(target), []);
+  toasts.pop().action.run(); // Offers to turn on edit mode.
+  for (let i = 0; i < 200 && idsIn(target).length === 0; i++) await pause(); // Unpacking takes a moment.
   assert.deepEqual(
     target.selectedWidgets.map(({ x, y, label }) => [x, y, label]),
     [
@@ -107,11 +116,14 @@ test("parts copied in another window are pasted in the middle of the view, and d
   assert.equal(target.selectedWidgets[0].x, 770);
 
   const other = open({});
+  other.setEditing(true);
   for (const damaged of [text.slice(0, -20), "praxis0:", "praxis0:%%%"]) {
     await other.pasteText(damaged, { x: 0, y: 0 });
     assert.deepEqual(idsIn(other), []);
-    assert.match(other.getState().notice.text, /damaged/);
+    assert.match(takeToasts().join(), /damaged/);
   }
+  await other.pasteText(null, { x: 0, y: 0 });
+  assert.match(takeToasts().join(), /last copy from this window.*blocked/);
 });
 
 test("changes are saved, and a failed save is reported until a retry works", async () => {
@@ -126,9 +138,11 @@ test("changes are saved, and a failed save is reported until a retry works", asy
   editor.flush();
   await pause();
   assert.equal(editor.getState().saveError, "Offline");
-  editor.retrySave();
+  assert.equal(toasts.at(-1).text, "Offline");
+  toasts.at(-1).action.run();
   await pause();
   assert.equal(editor.getState().saveError, null);
+  assert.deepEqual(takeToasts(), ["Offline", "Schematic saved."]);
   assert.deepEqual(
     saved.map((content) => content.components[0].label),
     ["Tank", "Tank"],

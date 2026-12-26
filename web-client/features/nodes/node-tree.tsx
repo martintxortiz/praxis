@@ -9,6 +9,7 @@ import { TreeView } from "@/components/tree/tree-view";
 import { useTreePrefs } from "@/components/tree/use-tree-prefs";
 import { Loading } from "@/components/ui/loading";
 import { FOCUS_RING } from "@/components/ui/styles";
+import { showToast } from "@/components/ui/toast";
 import { channelDrag } from "@/features/channels/drag";
 import { cn } from "@/lib/cn";
 import { HOME, itemPath, parseItemPath } from "@/lib/routes";
@@ -31,7 +32,6 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
   const { pendingIds, whilePending } = useNodesContext();
   const [prefs, setPrefs] = useTreePrefs(tab, initialPrefs);
   const [dialog, setDialog] = useState<{ readonly content: OpenDialog; readonly isOpen: boolean; readonly key: number } | null>(null);
-  const [moveError, setMoveError] = useState<string | null>(null);
   const [, startMove] = useTransition();
   /** Shows moved nodes in their new place until the server has answered. */
   const [current, moveInAdvance] = useOptimistic(
@@ -66,11 +66,10 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
   const move = ({ movedIds, parentId }: Drop) => {
     const newParentId = parentId === ROOT ? root?.id : parentId;
     if (!newParentId) return;
-    setMoveError(null);
     startMove(async () => {
       moveInAdvance({ movedIds, parentId: newParentId });
       const result = await moveNodes(movedIds, newParentId).catch(() => CONNECTION_LOST);
-      if (!result.ok) setMoveError(result.error);
+      if (!result.ok) showToast({ type: "error", text: result.error });
     });
   };
 
@@ -109,14 +108,6 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
           if (available.length > 0) open({ kind: "archive", nodes: available });
         }}
       />
-      {moveError && (
-        <div role="alert" className="flex items-center justify-between border-t border-line px-2.5 py-1 text-[11px] text-danger">
-          <span>{moveError}</span>
-          <button type="button" onClick={() => setMoveError(null)} className="ml-2 cursor-pointer text-neutral-500 hover:text-neutral-200">
-            Dismiss
-          </button>
-        </div>
-      )}
       {dialog?.content.kind === "node" && root && (
         <NodeDialog
           key={dialog.key}

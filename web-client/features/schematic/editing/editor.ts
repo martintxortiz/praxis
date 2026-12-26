@@ -1,3 +1,4 @@
+import type { ToastOptions } from "../../../components/ui/toast.tsx";
 import type { Connection, ConnectionEnd } from "../model/connection.ts";
 import {
   cloneDocument,
@@ -31,12 +32,6 @@ import { createHistory, record, redo, undo, type History } from "./history.ts";
 import { removeItems } from "./remove.ts";
 import { Saver } from "./saver.ts";
 
-interface Notice {
-  readonly text: string;
-  /** Stays until dismissed instead of disappearing by itself. */
-  readonly stays?: boolean;
-}
-
 /** Everything the panels and the canvas show. Replaced as a whole on every change, never modified. */
 export interface EditorState {
   readonly document: SchematicDocument;
@@ -46,7 +41,6 @@ export interface EditorState {
   readonly raisesSelection: boolean;
   readonly isEditing: boolean;
   readonly isPropertiesOpen: boolean;
-  readonly notice: Notice | null;
   readonly saveError: string | null;
 }
 
@@ -76,16 +70,24 @@ let clipboard: { readonly copied: SchematicDocument; pasteCount: number; text?: 
 export class SchematicEditor {
   private current: EditorState;
   private history: History<SchematicDocument>;
+  private readonly notify: (toast: ToastOptions) => void;
   private readonly saver: Saver<SchematicDocument, Result<string>>;
   /** Time of the newest version on the server that this editor knows about. */
   private updatedAt: string;
+  /** The result of a retry replaces the error it followed. */
+  private readonly saveToastId = crypto.randomUUID();
   private readonly listeners = new Set<() => void>();
   /** The document as it would be if the user let go now, while something is being dragged. */
   private preview: { readonly document: SchematicDocument; readonly anchors?: JunctionAnchors } | null = null;
   private cachedLayout: { readonly source: object; readonly layout: Layout; readonly autoSized: readonly PlacedWidget[] } | null = null;
 
-  /** `save` stores the content and returns the time it was stored. */
-  constructor({ content, updatedAt }: StoredVersion, save: (content: SavedSchematic) => Promise<Result<string>>) {
+  /** `save` stores the content and returns the time it was stored. `notify` tells the user something. */
+  constructor(
+    { content, updatedAt }: StoredVersion,
+    save: (content: SavedSchematic) => Promise<Result<string>>,
+    notify: (toast: ToastOptions) => void,
+  ) {
+    this.notify = notify;
     const { document, skipped } = readDocument(content);
     this.updatedAt = updatedAt;
     this.history = createHistory(document);
@@ -93,6 +95,11 @@ export class SchematicEditor {
       (version) => save(saveDocument(version)).catch(() => failure("Couldn’t save schematic.")),
       (result) => {
         if (result.ok) this.updatedAt = result.value;
+        if (!result.ok) {
+          notify({ id: this.saveToastId, type: "error", text: result.error, stays: true, action: { label: "Retry", run: () => this.retrySave() } });
+        } else if (this.current.saveError) {
+          notify({ id: this.saveToastId, type: "success", text: "Schematic saved." });
+        }
         this.update({ saveError: result.ok ? null : result.error });
       },
     );
@@ -102,12 +109,12 @@ export class SchematicEditor {
       raisesSelection: true,
       isEditing: false,
       isPropertiesOpen: false,
-      notice:
-        skipped > 0
-          ? { text: `${skipped} ${skipped === 1 ? "item" : "items"} could not be read and will be removed by the next change.`, stays: true }
-          : null,
       saveError: null,
     };
+    if (skipped > 0) {
+      const text = `${countItems(skipped)} could not be read and will be removed by the next change.`;
+      queueMicrotask(() => notify({ type: "warning", text, stays: true })); // Later, because editors are made while React renders.
+    }
   }
 
   // State. `subscribe` and `getState` are what React's useSyncExternalStore needs.
@@ -288,8 +295,8 @@ export class SchematicEditor {
     const { document, blockedIds } = removeItems(this.current.document, ids, this.layout);
     this.commit(document);
     this.select(blockedIds);
-    const text = "Can’t remove a line while another connection taps into it. Detach or select the branched line too.";
-    this.update({ notice: blockedIds.size > 0 ? { text } : null });
+    if (blockedIds.size === 0) return;
+    this.notify({ type: "warning", text: "Can’t remove a line while another connection taps into it. Detach or select the branched line too." });
   }
 
   private stepHistory(next: History<SchematicDocument> | null) {
@@ -322,7 +329,7 @@ export class SchematicEditor {
     clipboard = entry;
     const text = encodeBlueprint(saveDocument(copied)).then((encoded) => (entry.text = encoded));
     writeClipboard(text).catch(() =>
-      this.update({ notice: { text: "Copied for this window only, because the browser blocked access to the clipboard." } }),
+      this.notify({ type: "warning", text: "Copied for this window only, because the browser blocked access to the clipboard." }),
     );
     return true;
   }
@@ -349,27 +356,38 @@ export class SchematicEditor {
   /**
    * Pastes what is on the system clipboard, which may come from another window or installation.
    * Such parts go to `center` when there is no `at`, because their old place may be out of view here.
-   * Text that is not a blueprint is ignored in favour of the last copy made in this window.
+   * Text that is not a blueprint is ignored in favour of the last copy made in this window. It is null when the browser refused to give it.
    */
-  async pasteText(clipboardText: string, center: Point, at?: Point) {
-    const text = clipboardText.trim();
+  async pasteText(clipboardText: string | null, center: Point, at?: Point) {
+    const text = clipboardText?.trim() ?? "";
+    if (!this.current.isEditing) {
+      if (!isBlueprint(text)) return;
+      const run = () => {
+        this.setEditing(true);
+        void this.pasteText(text, center, at);
+      };
+      this.notify({ id: "paste", type: "info", text: "Turn on edit mode to paste.", action: { label: "Edit and Paste", run } });
+      return;
+    }
     let skipped = 0;
     if (isBlueprint(text) && text !== clipboard?.text) {
       const read = readDocument((await decodeBlueprint(text)) ?? {});
       const copied = read.document;
       if (copied.widgets.length === 0) {
-        this.update({ notice: { text: "Couldn’t paste, because the copied schematic parts are damaged or incomplete." } });
+        this.notify({ type: "error", text: "Couldn’t paste, because the copied schematic parts are damaged or incomplete." });
         return;
       }
       skipped = read.skipped;
       clipboard = { copied: cloneDocument(copied, offsetToCenter(copied, center)), pasteCount: 0, text };
     }
-    if (!clipboard) {
-      this.update({ notice: { text: "There are no copied schematic parts to paste." } });
-      return;
+    if (clipboardText === null) {
+      const what = clipboard ? "Pasted the last copy from this window, because the" : "The";
+      this.notify({ type: "warning", text: `${what} browser blocked access to the clipboard. Paste with the keyboard instead.` });
+    } else if (!clipboard) {
+      this.notify({ type: "info", text: "There are no copied schematic parts to paste." });
     }
     this.paste(at);
-    if (skipped > 0) this.update({ notice: { text: `${skipped} ${skipped === 1 ? "item" : "items"} could not be read and will be missing.` } });
+    if (skipped > 0) this.notify({ type: "warning", text: `${countItems(skipped)} could not be read and ${skipped === 1 ? "was" : "were"} left out.` });
   }
 
   duplicateSelected() {
@@ -405,10 +423,6 @@ export class SchematicEditor {
     this.setEditing(!this.current.isEditing);
   }
 
-  dismissNotice() {
-    this.update({ notice: null });
-  }
-
   /** The area covered by the whole schematic, or by the selection. */
   boundsOf(scope: "all" | "selection"): Rect | null {
     const { selectedIds } = this.current;
@@ -421,5 +435,6 @@ export class SchematicEditor {
   }
 }
 
+const countItems = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 const allItems = ({ widgets, connections }: SchematicDocument): readonly SchematicItem[] => [...widgets, ...connections];
 const idsOf = (items: readonly { readonly id: string }[]): ReadonlySet<string> => new Set(items.map(({ id }) => id));

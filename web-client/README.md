@@ -34,7 +34,7 @@ npm run build   # also checks the types
 - **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
 - **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. Without a connection, `latest` returns nothing.
 - **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
-- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it.
+- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: next to the form it belongs to, or with `showToast` (`components/ui/toast.tsx`). Try the toasts at `/dashboard/toasts`, in development only.
 
 Data from outside (the API, browser storage, a drop, a file) is `unknown` until a function in the code has checked it.
 

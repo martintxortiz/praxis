@@ -1,10 +1,8 @@
 "use client";
 
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { ErrorFilled } from "@carbon/icons-react";
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { channelDrag, type DraggedChannel } from "@/features/channels/drag";
-import { cn } from "@/lib/cn";
 import { assetDrag, createAsset } from "../assets";
 import { createChannelWidgets } from "../model/document";
 import type { Point } from "../model/geometry";
@@ -15,12 +13,10 @@ import { DropDialog } from "./drop-dialog";
 import type { CanvasView } from "./canvas-view";
 import { doubleClick, press, selectForMenu } from "./tools";
 
-const NOTICE_MS = 4000;
-
 /** The drawing area. Everything on it is drawn by `CanvasView`; this connects it to the page. */
 export function SchematicCanvas({ view }: { view: CanvasView }) {
   const { editor } = view;
-  const { isEditing } = useEditorState(editor);
+  const isEditing = useEditorState(editor, (state) => state.isEditing);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const menuRef = useRef<ContextMenu.Root.Actions>(null);
   const [menuPoint, setMenuPoint] = useState<Point | null>(null);
@@ -88,7 +84,6 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
         />
         {/* Blue frame around the viewport while editing. */}
         {isEditing && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />}
-        <Messages view={view} />
       </ContextMenu.Trigger>
       {menuPoint && <CanvasMenu view={view} point={menuPoint} />}
       {dropped && (
@@ -106,47 +101,4 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
 /** Pressing on the canvas does not move the focus by itself, and shortcuts do not work while a text field has it. */
 function leaveTextFields() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-}
-
-/** Why saving failed, or what the user should know about their last action. */
-function Messages({ view: { editor } }: { view: CanvasView }) {
-  const { saveError, notice } = useEditorState(editor);
-  useEffect(() => {
-    if (!notice || notice.stays) return;
-    const timer = setTimeout(() => editor.dismissNotice(), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [editor, notice]);
-
-  if (saveError) {
-    return (
-      <Message className="border-danger/50" action="Retry" onAction={() => editor.retrySave()}>
-        <ErrorFilled size={14} aria-hidden="true" className="shrink-0 text-danger" />
-        <span>{saveError}</span>
-      </Message>
-    );
-  }
-  return (
-    notice && (
-      <Message className="border-line" action="Dismiss" onAction={() => editor.dismissNotice()}>
-        <span>{notice.text}</span>
-      </Message>
-    )
-  );
-}
-
-function Message({ className, action, onAction, children }: { className: string; action: string; onAction: () => void; children: ReactNode }) {
-  return (
-    <div
-      role="alert"
-      className={cn(
-        "absolute right-3 bottom-3 z-20 flex items-center gap-2 rounded-[2px] border bg-surface-dialog px-2.5 py-1.5 text-xs text-neutral-100",
-        className,
-      )}
-    >
-      {children}
-      <button type="button" onClick={onAction} className="cursor-pointer text-neutral-300 underline hover:text-white">
-        {action}
-      </button>
-    </div>
-  );
 }

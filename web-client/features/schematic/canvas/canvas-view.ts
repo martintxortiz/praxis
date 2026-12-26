@@ -290,13 +290,13 @@ export class CanvasView {
   private handlePaste(e: ClipboardEvent) {
     if (e.defaultPrevented || !acceptsPaste(this)) return;
     e.preventDefault();
-    void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? "", centerOf(this.visible));
+    void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? null, centerOf(this.visible));
   }
 
   /** Pastes from the menu. Without access to the clipboard, only what was copied in this window can be pasted. */
   async pasteAt(point: Point) {
-    const text = await navigator.clipboard?.readText().catch(() => "");
-    await this.editor.pasteText(text ?? "", point, point);
+    const text = await navigator.clipboard?.readText().catch(() => null);
+    await this.editor.pasteText(text ?? null, point, point);
   }
 
   private handleKey(e: KeyboardEvent) {

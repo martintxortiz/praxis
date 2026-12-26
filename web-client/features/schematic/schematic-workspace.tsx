@@ -4,6 +4,7 @@ import { Edit } from "@carbon/icons-react";
 import { Suspense, useEffect, useState } from "react";
 import { PageFrame } from "@/components/page-frame";
 import { IconButton } from "@/components/ui/icon-button";
+import { showToast } from "@/components/ui/toast";
 import { channelUnits } from "@/features/channels/units";
 import { channelKey, type StoredNode } from "@/features/nodes/node";
 import { useNodes } from "@/features/nodes/nodes-context";
@@ -21,7 +22,7 @@ import { useEditorState } from "./use-editor-state";
 const opened = new Map<string, CanvasView>();
 
 function openSchematic(node: StoredNode): CanvasView {
-  const view = opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content) => saveSchematic(node.id, content)));
+  const view = opened.get(node.id) ?? new CanvasView(new SchematicEditor(node, (content) => saveSchematic(node.id, content), showToast));
   opened.set(node.id, view);
   return view;
 }
@@ -29,7 +30,7 @@ function openSchematic(node: StoredNode): CanvasView {
 export function SchematicWorkspace({ node }: { node: StoredNode }) {
   const [view] = useState(() => openSchematic(node));
   const { editor } = view;
-  const { isEditing } = useEditorState(editor);
+  const isEditing = useEditorState(editor, (state) => state.isEditing);
   useEffect(() => editor.receive(node), [editor, node]);
 
   return (

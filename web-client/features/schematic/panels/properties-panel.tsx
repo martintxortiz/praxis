@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, ArrowsHorizontal, Reset, RotateClockwise, RotateCounterclockwise } from "@carbon/icons-react";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, memo, useDeferredValue, type ReactNode } from "react";
 import { SearchSelectControl, type Option } from "@/components/ui/form-controls";
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -11,7 +11,7 @@ import { channelKey, isLeaf } from "@/features/nodes/node";
 import { NODE_TYPES } from "@/features/nodes/node-trees";
 import { useNodes } from "@/features/nodes/nodes-context";
 import { cn } from "@/lib/cn";
-import type { SchematicEditor } from "../editing/editor";
+import type { EditorState, SchematicEditor } from "../editing/editor";
 import { connectionFields } from "../model/connection";
 import type { ItemPatch, SchematicItem } from "../model/document";
 import { COLORS } from "../model/style";
@@ -40,9 +40,16 @@ import {
 
 /** Edits what is selected on the schematic. */
 export function PropertiesPanel({ editor }: { editor: SchematicEditor }) {
-  const { selectedIds } = useEditorState(editor);
-  const widgets = editor.selectedWidgets;
-  const connections = editor.selectedConnections;
+  const current = useEditorState(editor, (state) => state);
+  const deferred = useDeferredValue(current);
+  // A new selection may appear a little later, so that the canvas stays smooth. What is typed has to appear at once.
+  const { document, selectedIds } = deferred.selectedIds === current.selectedIds ? current : deferred;
+  return <Panel editor={editor} document={document} selectedIds={selectedIds} />;
+}
+
+const Panel = memo(function Panel({ editor, document, selectedIds }: { editor: SchematicEditor } & Pick<EditorState, "document" | "selectedIds">) {
+  const widgets = document.widgets.filter(({ id }) => selectedIds.has(id));
+  const connections = document.connections.filter(({ id }) => selectedIds.has(id));
   const items = [...widgets, ...connections];
   return (
     <>
@@ -64,7 +71,7 @@ export function PropertiesPanel({ editor }: { editor: SchematicEditor }) {
       </ScrollArea>
     </>
   );
-}
+});
 
 function titleOf(items: readonly SchematicItem[]): string {
   const names = new Set(items.map(nameOf));

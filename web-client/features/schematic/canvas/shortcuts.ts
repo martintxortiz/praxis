@@ -6,6 +6,7 @@ type Action = () => void;
 /** Keys pressed here belong to the control that has the focus, not to the canvas. */
 const TEXT_FIELDS = 'input, textarea, select, [contenteditable="true"]';
 const POPUPS = '[role="dialog"], [role="menu"], [role="menuitem"]';
+const IGNORED_BY_PASTING = `${TEXT_FIELDS}, ${POPUPS}`;
 const IGNORED_BY_EDITING = `${TEXT_FIELDS}, ${POPUPS}, [data-tree-row]`;
 const IGNORED_BY_ESCAPE = `${TEXT_FIELDS}, ${POPUPS}, [role="listbox"], [role="option"]`;
 const IGNORED_BY_SPACE = `${TEXT_FIELDS}, ${POPUPS}, button, a, [role="button"]`;
@@ -29,8 +30,7 @@ export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefi
 }
 
 /** Pasting has an event of its own, which gives access to the clipboard without asking the user for permission. */
-export const acceptsPaste = (view: CanvasView) =>
-  view.editor.getState().isEditing && !view.isDragging && !document.activeElement?.closest(IGNORED_BY_EDITING);
+export const acceptsPaste = (view: CanvasView) => !view.isDragging && !document.activeElement?.closest(IGNORED_BY_PASTING);
 
 /** Ctrl on Windows and Linux, Command on a Mac. */
 const hasCommandKey = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey;

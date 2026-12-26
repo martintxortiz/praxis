@@ -30,7 +30,7 @@ const STACKING = [
 /** Context menu of the canvas. The shortcuts themselves are in `shortcuts.ts`. */
 export function CanvasMenu({ view, point }: { view: CanvasView; point: Point }) {
   const { editor } = view;
-  const { isEditing, selectedIds } = useEditorState(editor);
+  const { isEditing, selectedIds } = useEditorState(editor, (state) => state);
   if (!isEditing) {
     return (
       <MenuPopup className="min-w-50">

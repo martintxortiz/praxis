@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { Toaster } from "@/components/ui/toast";
 import { LiveTelemetryConfig } from "@/features/channels/live-config";
 import { DeviceTreePanel } from "@/features/devices/device-tree-panel";
 import { getNodes } from "@/features/nodes/api";
@@ -28,6 +29,7 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
           {children}
         </div>
       </div>
+      <Toaster />
     </NodesProvider>
   );
 }

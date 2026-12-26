@@ -7,6 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
+import { showToast } from "@/components/ui/toast";
 import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { downloadText } from "@/lib/files";
@@ -25,7 +26,6 @@ export function AssetsPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [closedFolders, setClosedFolders] = useState<ReadonlySet<string>>(new Set());
-  const [message, setMessage] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ readonly isOpen: boolean; readonly symbol?: SchematicSymbol }>({ isOpen: false });
 
   const isSearching = query.trim() !== "";
@@ -35,7 +35,11 @@ export function AssetsPanel() {
 
   const importFiles = async (files: FileList) => {
     const count = await importSymbols([...files]);
-    setMessage(count > 0 ? `Imported ${count} symbol${count === 1 ? "" : "s"}` : "No valid SVG or JSON symbols found");
+    showToast(
+      count > 0
+        ? { type: "success", text: `Imported ${count} symbol${count === 1 ? "" : "s"}.` }
+        : { type: "error", text: "No valid SVG or JSON symbols found." },
+    );
   };
 
   return (
@@ -68,10 +72,7 @@ export function AssetsPanel() {
       <SearchHeader
         label="Search assets"
         query={query}
-        onQueryChange={(next) => {
-          setQuery(next);
-          setMessage(null);
-        }}
+        onQueryChange={setQuery}
       >
         <IconButton icon={Add} label="Add new symbol" onClick={() => setDialog({ isOpen: true })} />
         <IconButton icon={Upload} label="Import SVG or JSON symbols" onClick={() => fileInputRef.current?.click()} />
@@ -85,15 +86,6 @@ export function AssetsPanel() {
           }}
         />
       </SearchHeader>
-
-      {message && (
-        <div role="status" className="flex items-center justify-between border-b border-line px-2.5 py-1 text-[11px] text-neutral-400">
-          <span className="truncate">{message}</span>
-          <button type="button" onClick={() => setMessage(null)} className="ml-2 cursor-pointer text-neutral-500 hover:text-neutral-200">
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {folders.size === 0 ? (
         <div role="status" className="px-2.5 py-2 text-[13px] text-neutral-400">
