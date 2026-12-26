@@ -14,11 +14,14 @@ export class Painter {
   readonly scale: number;
   /** The visible area. */
   readonly view: Rect;
+  /** Where the user points to read a value. Null while editing or dragging. */
+  readonly pointer: Point | null;
 
-  constructor(ctx: CanvasRenderingContext2D, scale: number, view: Rect) {
+  constructor(ctx: CanvasRenderingContext2D, scale: number, view: Rect, pointer: Point | null = null) {
     this.ctx = ctx;
     this.scale = scale;
     this.view = view;
+    this.pointer = pointer;
   }
 
   isVisible(rect: Rect) {

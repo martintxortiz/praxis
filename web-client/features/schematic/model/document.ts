@@ -4,7 +4,7 @@ import { saveSymbol } from "../symbols/symbol.ts";
 import { definitionOf, isWidgetKind, rectOf, type Widget, type WidgetKind } from "../widgets/registry.ts";
 import { symbolOf } from "../widgets/symbol.ts";
 import { areJoinable, connectionFields, connectionTest, dropBrokenConnections, isTap, type Connection, type ConnectionEnd } from "./connection.ts";
-import { readFields, savedFields } from "./fields.ts";
+import { isSameValue, readFields, savedFields } from "./fields.ts";
 import { SIDES, translate, unionRects, type Point } from "./geometry.ts";
 import { LIMITS } from "./style.ts";
 import { widgetEnd } from "./ports.ts";
@@ -59,6 +59,7 @@ function readWidget(raw: unknown): Widget | null {
     label: kind === "channel" ? title : raw.label,
     symbolId: asset,
     embedded: symbol,
+    curves: raw.curves ?? [raw], // Charts used to have one curve, with its properties on the chart itself.
     rotation: raw.rotation ?? (orientation === "vertical" ? 90 : 0),
   };
   const isSize = (value: unknown) => (isFiniteNumber(value) && value > 0 ? Math.min(value, LIMITS.widgetSize[1]) : undefined);
@@ -194,7 +195,7 @@ function patchItem<T extends SchematicItem>(item: T, patch: ItemPatch): T {
     const edited = { ...item, ...readFields(definition.fields, patch, item) } as Widget;
     next = { ...edited, ...definition.afterEdit?.(item, edited, patch) } as Widget;
   }
-  const isUnchanged = Object.entries(next).every(([key, value]) => value === item[key as keyof T]);
+  const isUnchanged = Object.entries(next).every(([key, value]) => isSameValue(value, item[key as keyof T]));
   return isUnchanged ? item : (next as T);
 }
 

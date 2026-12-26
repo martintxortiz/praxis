@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from "react";
 import type { Icon, Option } from "@/components/ui/form-controls";
 import type { Connection } from "../model/connection";
 import type { ItemPatch } from "../model/document";
-import { TIME_RANGES, type TimeRange } from "../widgets/chart";
+import { SCALES, TIME_RANGES, type ChartCurve, type TimeRange } from "../widgets/chart";
 import { LIMITS, SIZE_SCALE, type SizePreset } from "../model/style";
 
 /** The choices for each property in the properties panel. */
@@ -57,7 +57,12 @@ export const labelSizeFor = (preset: SizePreset, medium: number) => Math.max(LIM
 
 export const RANGES: readonly Option<TimeRange>[] = (Object.keys(TIME_RANGES) as TimeRange[]).map((value) => ({ value, label: value }));
 
-export const CURVES: Options<"curve"> = [
+export const VALUE_SCALES: readonly Option<(typeof SCALES)[number]>[] = [
+  { value: "auto", label: "Auto" },
+  { value: "fixed", label: "Fixed" },
+];
+
+export const CURVES: readonly Option<ChartCurve["curve"]>[] = [
   { value: "linear", label: "Straight lines", icon: icon(outline("M2 12L6 5L10 10L14 4")) },
   { value: "smooth", label: "Smooth curve", icon: icon(outline("M2 12C5 12 5 4 8 4S11 12 14 12")) },
   { value: "step", label: "Steps", icon: icon(outline("M2 12H6V4H10V9H14")) },

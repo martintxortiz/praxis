@@ -1,14 +1,12 @@
 "use client";
 
 import { ArrowLeft, ArrowsHorizontal, Reset, RotateClockwise, RotateCounterclockwise } from "@carbon/icons-react";
-import { Suspense, memo, useDeferredValue, useId, type ReactNode } from "react";
-import { FieldRow, SearchSelectControl, type Option } from "@/components/ui/form-controls";
+import { Suspense, memo, useDeferredValue, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PANEL_FIELD, SECTION_HEADER } from "@/components/ui/styles";
 import { channelUnits } from "@/features/channels/units";
-import { channelKey, isLeaf, isSwitch, readbackKey, type Node } from "@/features/nodes/node";
-import { NODE_TYPES } from "@/features/nodes/node-trees";
+import { channelKey, isSwitch, readbackKey } from "@/features/nodes/node";
 import { useNodes } from "@/features/nodes/nodes-context";
 import { cn } from "@/lib/cn";
 import type { EditorState, SchematicEditor } from "../editing/editor";
@@ -16,17 +14,18 @@ import { connectionFields } from "../model/connection";
 import { nameOf, type ItemPatch, type SchematicItem } from "../model/document";
 import { COLORS } from "../model/style";
 import { channelWidget } from "../widgets/channel";
-import { chartWidget } from "../widgets/chart";
+import { defaultTitle } from "../widgets/chart";
 import { labelFields } from "../widgets/outside-label";
 import { sequenceWidget } from "../widgets/sequence";
 import { isValve, symbolPreset, symbolStrokeWidth } from "../widgets/symbol";
 import { toggleWidget } from "../widgets/toggle";
 import { useEditorState } from "../use-editor-state";
+import { CurveSections } from "./curve-sections";
+import { ChannelSelect } from "./channel-select";
 import { CheckboxRow, ChoiceRow, ColorRow, NumberRow, TextRow, commonValue } from "./fields";
 import {
   ACTUATIONS,
   ARROWS,
-  CURVES,
   LABEL_POSITIONS,
   LABEL_SHAPES,
   LINE_STYLES,
@@ -34,6 +33,7 @@ import {
   SEQUENCE_STATES,
   SIZES,
   TEXT_ALIGNMENTS,
+  VALUE_SCALES,
   labelSizeFor,
 } from "./options";
 
@@ -112,6 +112,9 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
   const staleRow = valuesOf("channel").some(Boolean) && <NumberRow label="Stale after" unit="s" fastStep={10} {...bind("staleAfter")} />;
   const levelUnit = channelUnits.get(commonValue(valuesOf("channel")) ?? "");
 
+  const curveUnits = valuesOf("curves").flatMap((curves) => curves.flatMap(({ channel }) => (channel ? [channelUnits.get(channel)] : [])));
+  const chartUnit = commonValue(curveUnits) ?? "";
+
   /** A label that is typed for the first time also becomes visible. */
   const setLabel = (label: string) => {
     const isFirst = label.trim() !== "" && items.every((item) => item.kind === "box" && !item.label && !item.showLabel);
@@ -124,7 +127,9 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
       <TextRow
         label="Text"
         values={valuesOf("label")}
-        placeholder={single?.kind === "channel" || single?.kind === "chart" ? single.channel || nameOf(single) : undefined}
+        placeholder={
+          single?.kind === "channel" ? single.channel || nameOf(single) : single?.kind === "chart" ? defaultTitle(single.curves) : undefined
+        }
         onChange={setLabel}
       />
       {valuesOf("showLabel").length > 0 && <CheckboxRow label="Show" {...bind("showLabel")} />}
@@ -191,6 +196,20 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
           <TextRow label="Subtitle" placeholder={sequenceWidget.fields.subtitle.fallback} {...bind("subtitle")} />
         </>
       )}
+      {allAre("chart") && (
+        <>
+          <ChoiceRow label="Time range" options={RANGES} {...bind("timeRange")} />
+          <ChoiceRow label="Scale" options={VALUE_SCALES} {...bind("valueScale")} />
+          {commonValue(valuesOf("valueScale")) === "fixed" && (
+            <>
+              <NumberRow label="Min" unit={chartUnit} fastStep={10} {...bind("minValue")} />
+              <NumberRow label="Max" unit={chartUnit} fastStep={10} {...bind("maxValue")} />
+            </>
+          )}
+          <CheckboxRow label="Legend" {...bind("showLegend")} />
+          <CurveSections editor={editor} charts={items.filter((item) => item.kind === "chart")} />
+        </>
+      )}
       {usesChannels && allHave("command") && (
         <>
           <Heading>Command</Heading>
@@ -215,15 +234,6 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
               <NumberRow label="Max" unit={levelUnit} fastStep={10} {...bind("maxValue")} />
             </>
           )}
-          {allAre("chart") && (
-            <>
-              <ChoiceRow label="Time range" options={RANGES} {...bind("timeRange")} />
-              <Heading>Line</Heading>
-              <ColorRow label="Line color" fallback={chartWidget.fields.lineColor.fallback} {...bind("lineColor")} />
-              <NumberRow label="Line width" step={0.5} fastStep={2} {...bind("lineWidth")} />
-              <ChoiceRow label="Curve" options={CURVES} {...bind("curve")} />
-            </>
-          )}
         </>
       )}
     </div>
@@ -246,7 +256,7 @@ function RotateButton({ degrees, editor }: { degrees: 90 | -90; editor: Schemati
   );
 }
 
-/** Chooses the telemetry channel that value widgets, charts and boxes show. */
+/** Chooses the telemetry channel that value widgets and boxes show. */
 function ChannelRow({ editor, widgets }: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { channel: string }>[] }) {
   const channels = useNodes("Channels");
   const choose = (channel: string) => {
@@ -272,36 +282,5 @@ function CommandRows({ editor, widgets }: { editor: SchematicEditor; widgets: re
         onChange={(channel) => editor.edit({ channel })}
       />
     </>
-  );
-}
-
-function ChannelSelect({
-  label,
-  channels,
-  values,
-  onChange,
-}: {
-  label: string;
-  channels: readonly Node<"Channels">[];
-  values: readonly string[];
-  onChange: (channel: string) => void;
-}) {
-  const id = useId();
-  const value = commonValue(values);
-  const options: Option<string>[] = [
-    { value: "", label: "None" },
-    ...channels.filter(isLeaf).map((channel) => ({
-      value: channelKey(channel),
-      label: channel.type === "COMMAND" && !channel.hasDevice ? `${channel.name} (no device)` : channel.name,
-      icon: NODE_TYPES[channel.type].icon,
-    })),
-  ];
-  // The channel may have been archived since.
-  if (value && !options.some((option) => option.value === value)) options.push({ value, label: value });
-
-  return (
-    <FieldRow label={label} id={id}>
-      <SearchSelectControl id={id} label={label} options={options} value={value} onChange={onChange} />
-    </FieldRow>
   );
 }

@@ -9,7 +9,7 @@ import { boundsOf, type Rect } from "../model/geometry";
 import { useEditorState } from "../use-editor-state";
 import type { CanvasView } from "./canvas-view";
 import { channelReading } from "../widgets/channel";
-import { isStale } from "../widgets/source";
+import { isStale, sourcesOf } from "../widgets/source";
 import { controlsOf } from "./pick";
 
 // ponytail: only the first items, because more are not useful one by one and slow down the page. Limit it to what is on screen if that is not enough.
@@ -68,20 +68,19 @@ function Controls({ view, document }: { view: CanvasView; document: SchematicDoc
 }
 
 function Readings({ document }: { document: SchematicDocument }) {
-  const widgets = document.widgets.filter((widget) => "channel" in widget && widget.channel !== "").slice(0, MAX_LISTED);
-  if (widgets.length === 0) return null;
+  const readings = document.widgets.flatMap((widget) => sourcesOf(widget).map((source, index) => ({ widget, source, index }))).slice(0, MAX_LISTED);
+  if (readings.length === 0) return null;
   return (
     <ul aria-label="Values">
-      {widgets.map(
-        (widget) =>
-          "channel" in widget && (
-            <li key={widget.id}>
-              {widget.label || widget.channel}: {widget.kind === "channel" ? channelReading(widget) : formatTelemetry(telemetry.latest(widget.channel))}{" "}
-              {channelUnits.get(widget.channel)}
-              {isStale(widget) && " (stale)"}
-            </li>
-          ),
-      )}
+      {readings.map(({ widget, source, index }) => (
+        <li key={`${widget.id} ${index}`}>
+          {[widget.label, (widget.kind === "chart" && widget.curves.length > 1) || !widget.label ? source.name || source.channel : ""]
+            .filter(Boolean)
+            .join(", ")}
+          : {widget.kind === "channel" ? channelReading(widget) : formatTelemetry(telemetry.latest(source.channel))} {channelUnits.get(source.channel)}
+          {isStale(source) && " (stale)"}
+        </li>
+      ))}
     </ul>
   );
 }

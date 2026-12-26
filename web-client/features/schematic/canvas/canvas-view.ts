@@ -10,7 +10,7 @@ import { channelHistory } from "../../channels/history.ts";
 import { telemetry } from "../../channels/telemetry.ts";
 import { TIME_RANGES } from "../widgets/chart.ts";
 import type { CommandRequest } from "../widgets/command.ts";
-import { staleMs } from "../widgets/source.ts";
+import { sourcesOf, staleMs } from "../widgets/source.ts";
 import { createAsset, type DraggedAsset } from "../assets.ts";
 import { drawCanvas } from "./draw.ts";
 import { CLICK_TOLERANCE, pointerWithKeys, screenDistance, trackDrag, type Drag, type PointerInput } from "./drag.ts";
@@ -113,13 +113,14 @@ export class CanvasView {
   private watchChannels() {
     const shown = new Map<string, () => () => void>();
     for (const w of this.editor.getState().document.widgets) {
-      if (!("channel" in w) || !w.channel) continue;
-      const { channel } = w;
-      if (w.kind === "chart") {
-        const range = TIME_RANGES[w.timeRange]; // Charts redraw all the time, so they do not have to hear about staleness.
-        shown.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
-      } else {
-        shown.set(`${channel} stale ${w.staleAfter}`, () => telemetry.subscribe(channel, this.redraw, staleMs(w)));
+      for (const source of sourcesOf(w)) {
+        const { channel } = source;
+        if (w.kind === "chart") {
+          const range = TIME_RANGES[w.timeRange]; // Charts redraw all the time, so they do not have to hear about staleness.
+          shown.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
+        } else {
+          shown.set(`${channel} stale ${source.staleAfter}`, () => telemetry.subscribe(channel, this.redraw, staleMs(source)));
+        }
       }
     }
     // The new ones first, because the value of a channel is forgotten as soon as nobody listens to it.
@@ -242,6 +243,11 @@ export class CanvasView {
   /** While space is held, dragging moves the view instead of the schematic. */
   get isPanning() {
     return this.isSpaceHeld || !this.editor.getState().isEditing;
+  }
+
+  /** Where the user points to read a value, such as on a chart. */
+  get readingPoint(): Point | null {
+    return this.pointer && !this.drag && !this.editor.getState().isEditing ? this.toCanvas(this.pointer) : null;
   }
 
   /** What a click does while the schematic is not being edited, such as opening a valve. */

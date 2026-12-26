@@ -5,7 +5,7 @@ import { findTarget } from "./editing/connect.ts";
 import { hangsFrom } from "./model/connection.ts";
 import { resizeRect, snapMove } from "./editing/snapping.ts";
 import { cloneDocument, createSymbolWidget, createWidget, patchDocument, readDocument, reorder, saveDocument } from "./model/document.ts";
-import { growRect, lineCrossesRect } from "./model/geometry.ts";
+import { growRect, lineCrossesRect, rectsIntersect } from "./model/geometry.ts";
 import { placeWidgets } from "./model/ports.ts";
 import { resolveRoutes } from "./routing/routes.ts";
 import catalog from "./symbols/catalog.json" with { type: "json" };
@@ -14,10 +14,12 @@ import { parseSvg } from "./symbols/svg.ts";
 import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
 import { levelOf } from "./widgets/box.ts";
 import { channelReading } from "./widgets/channel.ts";
-import { isolatedSamples } from "./widgets/plot.ts";
-import { decimalsOf, stableRange } from "./widgets/plot-scale.ts";
+import { MAX_CURVES, withNewCurve } from "./widgets/chart.ts";
+import { isolatedSamples, sampleAt } from "./widgets/plot.ts";
+import { decimalsOf, fixedRange, stableRange } from "./widgets/plot-scale.ts";
 import { CanvasView } from "./canvas/canvas-view.ts";
 import { controlsOf } from "./canvas/pick.ts";
+import { channelHistory } from "../channels/history.ts";
 import { telemetry } from "../channels/telemetry.ts";
 import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
 
@@ -151,6 +153,93 @@ test("a sample far away from the others is drawn as a dot, because no line reach
   const samples = { times: [0, 10, 100, 200, 210, 220, 300], values: [1, 2, 3, 4, null, 6, 7] };
   assert.deepEqual(isolatedSamples(samples, 50), [2, 3, 5, 6]);
   assert.deepEqual(isolatedSamples(samples, 100), []);
+});
+
+test("a chart from before there were several curves keeps its curve", () => {
+  const old = { kind: "chart", id: "a", x: 0, y: 0, label: "Tank", channel: "p", lineColor: "#112233", lineWidth: 3, curve: "step", staleAfter: 60 };
+  const document = read([old]);
+  const [chart] = document.widgets;
+  const curve = { channel: "p", staleAfter: 60, name: "", lineColor: "#112233", lineWidth: 3, curve: "step", isVisible: true };
+  assert.deepEqual([chart.label, chart.curves], ["Tank", [curve]]);
+  const [saved] = JSON.parse(JSON.stringify(saveDocument(document))).components;
+  assert.deepEqual(saved, { kind: "chart", id: "a", x: 0, y: 0, width: 360, height: 200, label: "Tank", curves: [curve] });
+  assert.deepEqual(read([saved]), document);
+});
+
+test("curves get colors of their own, up to a limit, and what cannot be read of them is not trusted", () => {
+  let [{ curves }] = read([{ kind: "chart", id: "a", x: 0, y: 0 }]).widgets;
+  for (let i = 0; i < 20; i++) curves = withNewCurve(curves);
+  assert.equal(curves.length, MAX_CURVES);
+  assert.equal(new Set(curves.map(({ lineColor }) => lineColor)).size, MAX_CURVES);
+  // The color of a removed curve is free again, and the others keep theirs.
+  const removed = curves[1].lineColor;
+  assert.equal(withNewCurve(curves.filter((_, i) => i !== 1)).at(-1).lineColor, removed);
+
+  const curvesOf = (raw) => read([{ kind: "chart", id: "a", x: 0, y: 0, curves: raw }]).widgets[0].curves;
+  assert.equal(curvesOf(Array(50).fill({ channel: "p" })).length, MAX_CURVES);
+  assert.deepEqual(curvesOf([null, { channel: 5, lineWidth: 999 }]).map(({ channel, lineWidth }) => [channel, lineWidth]), [["", 16]]);
+  for (const unusable of [[], "?", null]) assert.equal(curvesOf(unusable).length, 1);
+});
+
+test("editing a curve to what it already is changes nothing", () => {
+  const document = read([{ kind: "chart", id: "a", x: 0, y: 0, curves: [{ channel: "p" }, { channel: "t" }] }]);
+  const [{ curves }] = document.widgets;
+  const edit = (change) => patchDocument(document, new Set(["a"]), { curves: curves.map((curve) => ({ ...curve, ...change })) });
+  assert.equal(edit({}), document);
+  assert.deepEqual(edit({ lineWidth: 4 }).widgets[0].curves.map(({ channel, lineWidth }) => [channel, lineWidth]), [["p", 4], ["t", 4]]);
+});
+
+test("a chart listens to the channel of every curve", (t) => {
+  const listening = new Set();
+  t.mock.method(channelHistory, "subscribe", (channel) => {
+    listening.add(channel);
+    return () => listening.delete(channel);
+  });
+  let document = read([{ kind: "chart", id: "a", x: 0, y: 0, curves: [{ channel: "p" }, {}, { channel: "t" }] }]);
+  const view = new CanvasView({ getState: () => ({ document }) }, () => {});
+  view.watchChannels();
+  assert.deepEqual([...listening], ["p", "t"]);
+  document = patchDocument(document, new Set(["a"]), { curves: [{ channel: "t" }] });
+  view.watchChannels();
+  assert.deepEqual([...listening], ["t"]);
+});
+
+test("pressing a curve in the legend hides it, and pressing it again shows it", () => {
+  const chart = (curves, more = {}) => read([{ kind: "chart", id: "a", x: 0, y: 0, width: 360, height: 200, curves, ...more }]).widgets[0];
+  const controls = (widget) => controlsOf({ widget, rect: rectOf(widget) });
+  const both = chart([{ channel: "p" }, { channel: "t" }]);
+  const hidden = { ...both, ...controls(both)[1].change };
+  assert.deepEqual(controls(hidden).map(({ label, isOn }) => [label, isOn]), [["p", true], ["t", false]]);
+  assert.deepEqual({ ...hidden, ...controls(hidden)[1].change }, both);
+  // Without a legend there is nothing to press.
+  assert.equal(controls(chart([{ channel: "p" }, { channel: "t" }], { showLegend: false })).length, 0);
+});
+
+test("the legend stays inside its chart, however many curves there are", () => {
+  const curves = Array.from({ length: MAX_CURVES }, (_, i) => ({ channel: `a_long_channel_name_${i}` }));
+  for (const [width, height] of [[160, 96], [360, 200], [900, 200]]) {
+    const [widget] = read([{ kind: "chart", id: "a", x: 0, y: 0, width, height, curves }]).widgets;
+    const cells = controlsOf({ widget, rect: rectOf(widget) }).map(({ rect }) => rect);
+    // In the smallest one, the last row only says how many curves did not fit.
+    assert.equal(cells.length, height === 96 ? 1 : MAX_CURVES);
+    for (const { x, y, width: cellWidth, height: cellHeight } of cells) {
+      assert.ok(x >= 0 && x + cellWidth <= width && y + cellHeight <= height);
+    }
+    cells.forEach((a, i) => cells.slice(i + 1).forEach((b) => assert.ok(!rectsIntersect(a, growRect(b, -0.5)))));
+  }
+});
+
+test("pointing at a chart reads the closest sample, but nothing where there is no line", () => {
+  const samples = { step: 1, times: [0, 10, 100, 110, 111, 200], values: [1, 2, 3, 4, null, 5] };
+  const valueAt = (time) => sampleAt(samples, time, 50)?.value;
+  assert.deepEqual([0, 4, 6, 104, 200].map(valueAt), [1, 1, 2, 3, 5]);
+  assert.deepEqual([-20, 50, 150, 300].map(valueAt), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual([13, 97, 113, 203].map(valueAt), [2, 3, 4, 5]); // Right next to the end of a line.
+});
+
+test("a fixed scale takes its limits in any order, unless there is nothing between them", () => {
+  assert.deepEqual([fixedRange(0, 50), fixedRange(50, -5)], [[0, 50], [-5, 50]]);
+  assert.deepEqual([fixedRange(5, 5), fixedRange(0, 0), fixedRange(1e9, 1e9 + 1e-6)], [null, null, null]);
 });
 
 test("the scale of a chart has round limits and only changes when it has to", () => {

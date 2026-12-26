@@ -16,6 +16,12 @@ const SHRINK_BELOW = 0.5;
 /** Smallest height, as a part of the values. Closer together, numbers are too coarse to count from one label to the next. */
 const PRECISION = 1e-11;
 
+/** The range between two limits in any order. Null when they are too close together to draw a scale between them. */
+export function fixedRange(a: number, b: number): Range | null {
+  const range: Range = [Math.min(a, b), Math.max(a, b)];
+  return range[1] - range[0] > Math.max(Math.abs(a), Math.abs(b)) * PRECISION ? range : null;
+}
+
 /** A range of whole steps around the values. Keeps the previous one while it still fits, so that the scale does not move all the time. */
 export function stableRange(previous: Range | null, min: number, max: number): Range {
   const span = Math.max(max - min || Math.abs(max) * 0.1 || 1, Math.max(Math.abs(min), Math.abs(max)) * PRECISION);

@@ -43,6 +43,11 @@ export class ChannelHistory {
     return Date.now() + (this.clockOffset ?? 0) - DELAY_MS;
   }
 
+  /** Whether the clock of the device is known. Until then, `now` follows the clock of the browser. */
+  get hasClock() {
+    return this.clockOffset !== null;
+  }
+
   /** Adds what happened between the newest value and the one before it. The clock only follows the newest. */
   addPeaks(peaks: readonly Sample[]) {
     for (const [time, value] of peaks) if (value !== null) this.append(time, value);

@@ -1,5 +1,5 @@
 import { normalizeHexColor } from "../../../lib/color.ts";
-import { clamp, isFiniteNumber, roundTo } from "../../../lib/values.ts";
+import { clamp, isFiniteNumber, isRecord, roundTo } from "../../../lib/values.ts";
 
 /**
  * One editable property of a widget or connection.
@@ -44,6 +44,18 @@ export const color = <T extends string | null>(fallback: T): Field<string | T> =
   },
 });
 
+/** One to `max` items that each have the same fields. The fallback is one item with only fallbacks. */
+export const list = <const F extends FieldSet>(fields: F, max: number): Field<readonly ValuesOf<F>[]> => ({
+  fallback: [readFields(fields, {})],
+  read(raw) {
+    const items = Array.isArray(raw) ? raw.filter(isRecord).slice(0, max) : [];
+    return items.length > 0 ? items.map((item) => readFields(fields, item)) : undefined;
+  },
+});
+
+/** Lists are made again by every read, so they are compared by what is in them. */
+export const isSameValue = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b));
+
 /** Reads every field from `raw`, keeping the `current` value (or the fallback) wherever `raw` has nothing usable. */
 export function readFields<F extends FieldSet>(fields: F, raw: Readonly<Record<string, unknown>>, current?: ValuesOf<F>): ValuesOf<F> {
   return Object.fromEntries(
@@ -56,5 +68,5 @@ export function readFields<F extends FieldSet>(fields: F, raw: Readonly<Record<s
 
 /** The fields worth saving: everything that differs from its fallback. */
 export function savedFields(fields: FieldSet, item: object): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(item).filter(([key, value]) => key in fields && value !== fields[key].fallback));
+  return Object.fromEntries(Object.entries(item).filter(([key, value]) => key in fields && !isSameValue(value, fields[key].fallback)));
 }

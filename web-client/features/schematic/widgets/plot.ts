@@ -1,4 +1,5 @@
 import uPlot from "uplot";
+import { lowestBy } from "../../../lib/values.ts";
 import type { ChannelHistory } from "../../channels/history.ts";
 import type { Rect } from "../model/geometry.ts";
 import { COLORS } from "../model/style.ts";
@@ -8,19 +9,32 @@ import { STEPS, decimalsOf, stableRange, type Range } from "./plot-scale.ts";
 
 export const CURVES = ["linear", "smooth", "step"] as const;
 
-interface PlotStyle {
+export interface PlotCurve {
+  readonly history: ChannelHistory;
   readonly lineColor: string;
   readonly lineWidth: number;
   readonly curve: (typeof CURVES)[number];
   /** The line is interrupted where samples are more milliseconds apart than this. */
   readonly maxGap: number;
+}
+
+interface PlotStyle {
+  /** The values at the bottom and top. Null to follow the curves. */
+  readonly limits: Range | null;
+  /** Written behind every value of the axis. */
+  readonly unit: string;
   readonly fontSize: number;
   /** Empty space at the left and right. */
   readonly padX: number;
 }
 
 const GRID_COLOR = "#2b2b2b";
+/** Smallest diameter of a sample without a line. */
+const MIN_DOT = 3;
 const MIN_PIXELS = 8;
+const MAX_DECIMALS = 12;
+/** Tells `uPlot.join` that a null also interrupts the line at the times of the other curves around it. */
+const EXPAND_NULLS = 2;
 const CHAR_WIDTH = 0.6;
 const TIME_LENGTH = "00:00:00".length;
 /** Labels at least this wide keep the plot the same width while the values change. */
@@ -34,6 +48,7 @@ const ZOOM_REDRAW_MS = 250;
 
 interface Drawn {
   readonly look: string;
+  readonly curves: readonly PlotCurve[];
   /** Pixels per canvas unit that it was drawn with. */
   readonly scale: number;
   readonly drawnAt: number;
@@ -43,41 +58,79 @@ interface Drawn {
 
 /** What the plot currently shows. */
 interface Shown {
+  /** Sum of the versions of the histories. */
   version: number;
   /** Time at the right edge. */
   end: number;
   values: Range | null;
 }
 
-/** The plot of each chart, by the id of its widget. It is drawn on a canvas of its own that is not on the page. */
+/** Where a plot is on the schematic, to draw on top of it. */
+export interface PlacedPlot {
+  /** The area between the axes. */
+  readonly inside: Rect;
+  readonly timeAt: (x: number) => number;
+  readonly xOf: (time: number) => number;
+  readonly yOf: (value: number) => number;
+  /** Decimals that tell apart values about a hundredth of the height from each other. */
+  readonly decimals: number;
+}
+
+/** The plot of each chart, by the first history it shows and the id of its widget. It is drawn on a canvas of its own that is not on the page. */
 const plots = new WeakMap<ChannelHistory, Map<string, Drawn>>();
 
-/** Draws the history of a channel with a time axis. The plot itself is only drawn again when it changed, not when the view moves. */
-export function drawPlot({ ctx, scale: zoom }: Painter, id: string, history: ChannelHistory, area: Rect, style: PlotStyle) {
+/**
+ * Time at the right edge. Every curve keeps the time that its device measured, so the clock that is furthest ahead decides.
+ * The API warns about devices whose clock is wrong.
+ */
+function endOf(curves: readonly PlotCurve[]): number {
+  const histories = curves.map(({ history }) => history);
+  const withClock = histories.filter(({ hasClock }) => hasClock);
+  return Math.max(...(withClock.length > 0 ? withClock : histories).map((history) => history.now()));
+}
+
+const versionOf = (curves: readonly PlotCurve[]) => curves.reduce((sum, { history }) => sum + history.version, 0);
+
+/** The samples of all curves at shared times, as uPlot needs them. A curve is undefined at the times of the others, which does not interrupt it. */
+const dataOf = (curves: readonly PlotCurve[]) =>
+  uPlot.join(
+    curves.map(({ history }): uPlot.AlignedData => [history.times, history.values]),
+    curves.map(() => [0, EXPAND_NULLS]),
+  );
+
+/**
+ * Draws at least one curve with a time axis. All of them have the same range. The plot itself is only drawn again when it changed,
+ * not when the view moves. Returns null when it is too small to draw.
+ */
+export function drawPlot({ ctx, scale: zoom }: Painter, id: string, curves: readonly PlotCurve[], area: Rect, style: PlotStyle): PlacedPlot | null {
   const { devicePixelRatio } = window;
   const scale = Math.min(zoom, MAX_PIXELS / devicePixelRatio / Math.max(area.width, area.height));
   const size = { width: Math.round(area.width * scale), height: Math.round(area.height * scale) };
-  if (size.width < MIN_PIXELS || size.height < MIN_PIXELS) return;
+  if (size.width < MIN_PIXELS || size.height < MIN_PIXELS) return null;
 
-  const ofHistory = plots.get(history) ?? new Map<string, Drawn>();
-  plots.set(history, ofHistory);
-  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style]);
+  const [{ history: first }] = curves;
+  const ofHistory = plots.get(first) ?? new Map<string, Drawn>();
+  plots.set(first, ofHistory);
+  const looks = curves.map(({ lineColor, lineWidth, curve, maxGap }) => [lineColor, lineWidth, curve, maxGap]);
+  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, looks]);
   let drawn = ofHistory.get(id);
+  const isSame = drawn?.look === look && curves.every(({ history }, i) => history === drawn?.curves[i].history);
   // The next step of the time axis draws it sharp again.
   const isZooming = drawn !== undefined && drawn.scale !== scale && performance.now() - drawn.drawnAt < ZOOM_REDRAW_MS;
-  if (drawn?.look !== look || (drawn.scale !== scale && !isZooming)) {
-    const shown: Shown = { version: history.version, end: history.now(), values: drawn?.shown.values ?? null };
-    drawn = { look, scale, drawnAt: performance.now(), shown, plot: createPlot(history, shown, size, scale, style) };
+  if (!drawn || !isSame || (drawn.scale !== scale && !isZooming)) {
+    const shown: Shown = { version: versionOf(curves), end: endOf(curves), values: drawn?.shown.values ?? null };
+    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style) };
     ofHistory.set(id, drawn);
   }
   const { plot, shown } = drawn;
   // Moves by whole pixels only. In between, every sample would be blurred a little differently each time, which looks restless.
-  const timePerPixel = history.range / Math.max(1, plot.bbox.width);
-  const end = Math.floor(history.now() / timePerPixel) * timePerPixel;
-  if (end !== shown.end || history.version !== shown.version) {
+  const timePerPixel = first.range / Math.max(1, plot.bbox.width);
+  const end = Math.floor(endOf(curves) / timePerPixel) * timePerPixel;
+  const version = versionOf(curves);
+  if (end !== shown.end || version !== shown.version) {
     shown.end = end;
-    shown.version = history.version;
-    plot.batch(() => plot.setData([history.times, history.values]));
+    shown.version = version;
+    plot.batch(() => plot.setData(dataOf(curves)));
   }
 
   // Copied pixel by pixel unless it is stretched, because placing it between pixels would blur it.
@@ -88,9 +141,21 @@ export function drawPlot({ ctx, scale: zoom }: Painter, id: string, history: Cha
   ctx.resetTransform();
   ctx.drawImage(canvas, Math.round(area.x * a + left), Math.round(area.y * a + top), canvas.width * stretch, canvas.height * stretch);
   ctx.restore();
+
+  const pixels = devicePixelRatio * drawn.scale; // For each canvas unit, in the plot.
+  const { bbox } = plot;
+  const inside = { x: area.x + bbox.left / pixels, y: area.y + bbox.top / pixels, width: bbox.width / pixels, height: bbox.height / pixels };
+  const { min = 0, max = 1 } = plot.scales.y;
+  return {
+    inside,
+    timeAt: (x) => shown.end - first.range * (1 - (x - inside.x) / inside.width),
+    xOf: (time) => area.x + plot.valToPos(time, "x", true) / pixels,
+    yOf: (value) => area.y + plot.valToPos(value, "y", true) / pixels,
+    decimals: Math.min(MAX_DECIMALS, decimalsOf((max - min) / 100)),
+  };
 }
 
-function createPlot(history: ChannelHistory, shown: Shown, size: { width: number; height: number }, scale: number, style: PlotStyle): uPlot {
+function createPlot(curves: readonly PlotCurve[], shown: Shown, size: { width: number; height: number }, scale: number, style: PlotStyle): uPlot {
   const fontSize = Math.max(1, Math.round(style.fontSize * scale)); // uPlot only reads whole numbers.
   const padX = style.padX * scale;
   const charWidth = CHAR_WIDTH * fontSize;
@@ -108,8 +173,10 @@ function createPlot(history: ChannelHistory, shown: Shown, size: { width: number
     cursor: { show: false },
     padding: [fontSize, padX, 0, padX],
     scales: {
-      x: { range: () => [shown.end - history.range, shown.end] },
-      y: { range: (_, min, max) => (min === null || max === null ? [null, null] : (shown.values = stableRange(shown.values, min, max))) },
+      x: { range: () => [shown.end - curves[0].history.range, shown.end] },
+      y: {
+        range: (_, min, max) => style.limits ?? (min === null || max === null ? [null, null] : (shown.values = stableRange(shown.values, min, max))),
+      },
     },
     axes: [
       { ...axis, size: fontSize * 2, space: timeWidth * 1.6, incrs: TIME_STEPS_MS, splits: wholeSteps, values: formatTimes },
@@ -119,27 +186,36 @@ function createPlot(history: ChannelHistory, shown: Shown, size: { width: number
         size: (_, values) => Math.max(MIN_VALUE_LENGTH, ...(values ?? []).map((value) => value.length)) * charWidth + axis.gap,
         space: fontSize * 2.5,
         incrs: STEPS,
-        values: (_, values, _axis, _space, step) => values.map((value) => value.toFixed(decimalsOf(step))),
+        values: (_, values, _axis, _space, step) => values.map((value) => value.toFixed(decimalsOf(step)) + style.unit),
       },
     ],
     series: [
       {},
-      {
-        stroke: style.lineColor,
-        width: Math.max(1 / window.devicePixelRatio, style.lineWidth * scale),
-        paths: pathsOf(style.curve),
-        gaps: (plot, _series, first, last, gaps) => addTimeGaps(plot, history, style.maxGap, first, last, gaps),
-        points: { show: false, filter: () => isolatedSamples(history, style.maxGap), fill: style.lineColor },
+      ...curves.map(({ history, lineColor, lineWidth, curve, maxGap }) => ({
+        stroke: lineColor,
+        width: Math.max(1 / window.devicePixelRatio, lineWidth * scale),
+        paths: pathsOf(curve),
+        gaps: (plot: uPlot, _series: number, _first: number, _last: number, gaps: uPlot.Series.Gaps) => addTimeGaps(plot, history, maxGap, gaps),
+        points: {
+          show: false,
+          filter: (plot: uPlot) => isolatedSamples(history, maxGap).map((index) => plot.valToIdx(history.times[index])),
+          fill: lineColor,
+          size: Math.max(MIN_DOT, lineWidth * 1.5) * scale,
+          width: 0,
+        },
         pxAlign: 0, // Rounding the samples to whole pixels makes a slow curve look jagged.
-      },
+      })),
     ],
   };
   // In a batch it is drawn straight away, instead of after the schematic.
-  const plot = new uPlot(options, [history.times, history.values], (self, init) => self.batch(init));
+  const plot = new uPlot(options, dataOf(curves), (self, init) => self.batch(init));
   // Only removes its listeners on the window, which would keep it in memory forever. It can still draw.
   plot.destroy();
   return plot;
 }
+
+/** How many steps of a history the pointer may be away from a sample without a line. */
+const DOT_REACH = 4;
 
 type Samples = Pick<ChannelHistory, "times" | "values">;
 
@@ -151,17 +227,26 @@ const isBroken = ({ times, values }: Samples, index: number, maxGap: number) =>
 export const isolatedSamples = (samples: Samples, maxGap: number): number[] =>
   samples.values.flatMap((value, i) => (value !== null && isBroken(samples, i, maxGap) && isBroken(samples, i + 1, maxGap) ? [i] : []));
 
+/** The sample closest to `time`. Null where the curve has no line, except right next to a sample. */
+export function sampleAt(samples: Samples & { readonly step: number }, time: number, maxGap: number): { time: number; value: number } | null {
+  const { times, values, step } = samples;
+  const next = times.findIndex((other) => other >= time);
+  const reach = isBroken(samples, next, maxGap) ? step * DOT_REACH : Infinity;
+  const measured = values.flatMap((value, i) => (value === null ? [] : [{ time: times[i], value }]));
+  return lowestBy(measured, (sample) => Math.abs(sample.time - time), reach) ?? null;
+}
+
 /** Adds the times without samples to the gaps that uPlot found, which are only those of the nulls. */
-function addTimeGaps(plot: uPlot, { times, values }: Samples, maxGap: number, first: number, last: number, gaps: uPlot.Series.Gaps) {
+function addTimeGaps(plot: uPlot, { times, values }: Samples, maxGap: number, gaps: uPlot.Series.Gaps) {
   const count = gaps.length;
-  for (let i = first + 1; i <= last; i++) {
+  for (let i = 1; i < times.length; i++) {
     if (values[i] === null || values[i - 1] === null || times[i] - times[i - 1] <= maxGap) continue;
     gaps.push([plot.valToPos(times[i - 1], "x", true), plot.valToPos(times[i], "x", true)]);
   }
   return gaps.length > count ? gaps.sort(([a], [b]) => a - b) : gaps;
 }
 
-function pathsOf(curve: PlotStyle["curve"]): uPlot.Series.PathBuilder {
+function pathsOf(curve: PlotCurve["curve"]): uPlot.Series.PathBuilder {
   const { linear, spline, stepped } = uPlot.paths;
   return curve === "smooth" ? spline!() : curve === "step" ? stepped!({ align: 1 }) : linear!();
 }

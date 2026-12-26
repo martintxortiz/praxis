@@ -9,7 +9,7 @@ import { routeToPoint } from "../routing/router.ts";
 import { routeConnection } from "../routing/routes.ts";
 import { Painter, layoutBadge } from "../widgets/painter.ts";
 import { definitionOf } from "../widgets/registry.ts";
-import { isStale } from "../widgets/source.ts";
+import { isStale, sourcesOf } from "../widgets/source.ts";
 import type { CanvasView } from "./canvas-view.ts";
 import { drawingOrder, reshapableConnection } from "./pick.ts";
 
@@ -44,7 +44,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   ctx.fillRect(0, 0, width, height);
   ctx.setTransform(pixelRatio * scale, 0, 0, pixelRatio * scale, pixelRatio * viewport.x, pixelRatio * viewport.y);
 
-  const painter = new Painter(ctx, scale, visibleArea(viewport, size, 2));
+  const painter = new Painter(ctx, scale, visibleArea(viewport, size, 2), view.readingPoint);
   drawConnections(painter, view);
   for (const widget of drawingOrder(editor)) {
     const rect = editor.layout.placed.get(widget.id)?.rect;
@@ -52,7 +52,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     const definition = definitionOf(widget.kind);
     if (painter.isVisible(rect)) {
       definition.draw(painter, widget, rect);
-      if ("channel" in widget && isStale(widget)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
+      if (sourcesOf(widget).some(isStale)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
     }
     const label = definition.outsideLabel?.(widget, rect);
     if (label) painter.badge(label);
