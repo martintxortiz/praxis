@@ -117,12 +117,20 @@ Praxis lists KEG as `Device 1000000002` on its first connection with the default
 
 Each tank holds 30 liters and starts empty with its supply valve closed. In the Channels tree, right-click a valve command and choose "Send command". Send `true` to open the valve or `false` to close it. A schematic toggle uses the matching state channel to choose the next value.
 
-| Supply | Boolean command | Boolean state |
+| Control | Boolean command | Boolean state |
 | --- | --- | --- |
-| Liquid oxygen | `lox_supply_valve_cmd` | `lox_supply_valve_state` |
-| Ethanol | `etoh_supply_valve_cmd` | `etoh_supply_valve_state` |
+| LOX Fill | `lox_supply_valve_cmd` | `lox_supply_valve_state` |
+| Fuel Fill | `etoh_supply_valve_cmd` | `etoh_supply_valve_state` |
+| N2 Outlet | `n2_outlet_valve_cmd` | `n2_outlet_valve_state` |
+| LOX Press | `lox_press_valve_cmd` | `lox_press_valve_state` |
+| Fuel Press | `etoh_press_valve_cmd` | `etoh_press_valve_state` |
+| LOX Main | `lox_main_valve_cmd` | `lox_main_valve_state` |
+| Fuel Main | `etoh_main_valve_cmd` | `etoh_main_valve_state` |
+| LOX Purge | `lox_purge_valve_cmd` | `lox_purge_valve_state` |
+| Fuel Purge | `etoh_purge_valve_cmd` | `etoh_purge_valve_state` |
+| LOX Vent | `lox_vent_valve_cmd` | `lox_vent_valve_state` |
 
-Each valve controls one tank. Closing the valve pauses the fill. At the default rates, each valve closes after 60 seconds of total open time when its tank reaches 10 liters. KEG refuses to reopen a valve at the target. Restart KEG to empty both tanks. KEG closes both valves if it loses the connection to Praxis.
+Closing a fill valve pauses the fill. With the main valve closed, each tank reaches 10 liters after 60 seconds of filling at the default rates. KEG closes the fill valve at the target and refuses to reopen it until the level drops. Restart KEG to empty both tanks. KEG closes all ten valves if it loses the connection to Praxis.
 
 | Measurement | Liquid oxygen channel | Ethanol channel | Unit |
 | --- | --- | --- | --- |
@@ -131,12 +139,17 @@ Each valve controls one tank. Closing the valve pauses the fill. At the default 
 | Tank temperature | `tank_lox_temperature` | `tank_etoh_temperature` | °C |
 | Supply rate | `lox_supply_rate` | `etoh_supply_rate` | g/s |
 | Supply pressure | `lox_supply_pressure` | `etoh_supply_pressure` | bar |
+| Manifold pressure | `lox_manifold_pressure` | `etoh_manifold_pressure` | bar |
+
+The nitrogen outlet supplies both pressurization and purge branches. The `n2_outlet_pressure` and `purge_pressure` channels measure that shared line in bar. Each Press valve raises its tank pressure when the nitrogen outlet supplies pressure. LOX Vent lowers the oxygen tank pressure. Each Main valve drains its tank at a fixed simulated rate. Each Purge valve feeds its own manifold directly.
+
+The dashboard uses synthetic `thrust` in newtons and `chamber_pressure` in bar when both main valves are open and both tanks contain liquid. KEG uses configurable test values for these indicators. It does not model combustion or predict engine performance.
 
 The [sensors](simulators/keg/sensors.py) add independent fluctuations to the numeric readings. The default limits are 0.08 bar for pressure, 0.2 °C for temperature, 1% of the current flow rate and 0.08 percentage points for tank fill. Sensor noise does not change the amount of liquid in a tank.
 
 Edit [the KEG settings](simulators/keg/config.py) to change the limits. Set a limit to zero to disable that noise. Increase `NOISE_TIME_SECONDS` for slower fluctuations.
 
-KEG assumes vented tanks at 1.013 bar absolute. The model uses -182.96 °C for liquid oxygen and 20 °C for ethanol, even when the tanks are empty.
+Both tanks start at 1.013 bar absolute. The model uses -182.96 °C for liquid oxygen and 20 °C for ethanol, even when the tanks are empty.
 
 KEG uses kilograms per second in the settings and publishes grams per second. Each supply pressure sensor measures gauge pressure downstream of the valve. An open valve gives a reading near 2 bar by default. A closed valve always reports 0 bar and 0 grams per second. Pressure does not affect the flow rate in this model.
 
@@ -167,7 +180,9 @@ uv run --project device -m unittest discover -s simulators/tests
 
 ## Deployment (Docker & Coolify)
 
-The repository includes a production [docker-compose.yml](docker-compose.yml) and per-service Dockerfiles (`api/Dockerfile`, `web-client/Dockerfile`, `device/Dockerfile`).
+The repository includes a production [docker-compose.yml](docker-compose.yml) and a Dockerfile for each deployed service (`db/Dockerfile`, `api/Dockerfile`, `web-client/Dockerfile`).
+
+**Never deploy `device/` or `simulators/`.** They are for local testing only. `device/Dockerfile` is used only by [docker-compose.local.yml](docker-compose.local.yml), so do not add either one to `docker-compose.yml`.
 
 ### Coolify (Docker Compose)
 

@@ -5,10 +5,60 @@ from device import Device
 from simulators.keg import config
 from simulators.keg.__main__ import KegRunner
 from simulators.keg.sensors import TankSensors
-from simulators.keg.simulation import LOX, Fluid, KegSimulation, Tank
+from simulators.keg.simulation import LOX, Fluid, KegSimulation, Tank, Valve
 
 
 class KegTests(unittest.TestCase):
+    def test_engine_display_requires_both_main_paths_and_liquid(self) -> None:
+        keg = KegSimulation()
+        for tank in (keg.etoh, keg.lox):
+            tank.set_valve(True)
+        keg.advance(10)
+        for tank in (keg.etoh, keg.lox):
+            tank.set_valve(False)
+        keg.lox.set_valve(True, Valve.MAIN)
+        self.assertFalse(keg.engine_demo_active)
+        keg.etoh.set_valve(True, Valve.MAIN)
+        self.assertTrue(keg.engine_demo_active)
+        keg.advance(60)
+        self.assertFalse(keg.engine_demo_active)
+
+    def test_press_vent_main_and_purge_affect_only_their_own_paths(self) -> None:
+        keg = KegSimulation()
+        keg.lox.set_valve(True)
+        keg.lox.set_valve(True, Valve.PRESS)
+        keg.advance(1)
+        self.assertEqual(keg.lox.tank_pressure_bar_abs, keg.lox.pressure_bar_abs)
+        keg.nitrogen.set_outlet(True)
+        keg.advance(10)
+        keg.lox.set_valve(False)
+        keg.lox.set_valve(False, Valve.PRESS)
+        pressure = keg.lox.tank_pressure_bar_abs
+        self.assertGreater(pressure, keg.lox.pressure_bar_abs)
+        self.assertEqual(keg.lox.manifold_pressure_bar, 0)
+        self.assertEqual(keg.etoh.tank_pressure_bar_abs, keg.etoh.pressure_bar_abs)
+        keg.etoh.set_valve(True, Valve.PURGE)
+        keg.advance(1)
+        self.assertEqual(keg.etoh.manifold_pressure_bar, config.N2_GAUGE_BAR)
+        keg.nitrogen.set_outlet(False)
+        self.assertEqual(keg.etoh.manifold_pressure_bar, 0)
+        self.assertEqual(keg.lox.tank_pressure_bar_abs, pressure)
+        keg.lox.set_valve(True, Valve.VENT)
+        keg.advance(1)
+        self.assertLess(keg.lox.tank_pressure_bar_abs, pressure)
+        keg.lox.set_valve(False, Valve.VENT)
+        before = keg.lox.fill_pct
+        keg.lox.set_valve(True, Valve.MAIN)
+        keg.advance(1)
+        self.assertGreater(keg.lox.manifold_pressure_bar, 0)
+        self.assertLess(keg.lox.fill_pct, before)
+        keg.advance(60)
+        self.assertEqual(keg.lox.fill_pct, 0)
+        keg.close_valves()
+        for tank in (keg.lox, keg.etoh):
+            self.assertEqual(tank.manifold_pressure_bar, 0)
+            self.assertFalse(any(tank.is_open(valve) for valve in Valve))
+
     def test_connection_loss_closes_both_valves_and_preserves_the_fill(self) -> None:
         keg = KegSimulation()
         with patch("simulators.keg.__main__.time") as clock:
@@ -202,7 +252,8 @@ class KegTests(unittest.TestCase):
                 if device.push.call_count == 1:
                     clock.monotonic.return_value = 110.0
                     for registration in device.register_command.call_args_list:
-                        registration.kwargs["handler"](True)
+                        if registration.args[0].endswith("_supply_valve_cmd"):
+                            registration.kwargs["handler"](True)
                     clock.monotonic.return_value = 140.0
                 elif device.push.call_count == 2:
                     clock.monotonic.return_value = 170.0
@@ -213,9 +264,13 @@ class KegTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 runner.run(device)
 
-        self.assertEqual(
+        names = [
+            "n2_outlet", "lox_supply", "lox_press", "lox_main", "lox_purge", "lox_vent",
+            "etoh_supply", "etoh_press", "etoh_main", "etoh_purge",
+        ]
+        self.assertCountEqual(
             [(entry.args[0], entry.kwargs["type"]) for entry in device.register_command.call_args_list],
-            [("lox_supply_valve_cmd", bool), ("etoh_supply_valve_cmd", bool)],
+            [(f"{name}_valve_cmd", bool) for name in names],
         )
         self.assertEqual(
             device.create_channel.call_args_list,
@@ -230,11 +285,22 @@ class KegTests(unittest.TestCase):
                 call("etoh_supply_rate", unit="g/s", type=float),
                 call("lox_supply_pressure", unit="bar", type=float),
                 call("etoh_supply_pressure", unit="bar", type=float),
-                call("lox_supply_valve_state", type=bool),
-                call("etoh_supply_valve_state", type=bool),
+                call("lox_manifold_pressure", unit="bar", type=float),
+                call("etoh_manifold_pressure", unit="bar", type=float),
+                call("n2_outlet_pressure", unit="bar", type=float),
+                call("purge_pressure", unit="bar", type=float),
+                call("chamber_pressure", unit="bar", type=float),
+                call("thrust", unit="N", type=float),
+                *[call(f"{name}_valve_state", type=bool) for name in names],
             ],
         )
         first, second, last = [push.args[0] for push in device.push.call_args_list]
+        for name in names:
+            self.assertIs(first[f"{name}_valve_state"], False)
+            self.assertIs(second[f"{name}_valve_state"], name.endswith("_supply"))
+        for sample in (first, second, last):
+            self.assertEqual(sample["lox_manifold_pressure"], 0)
+            self.assertEqual(sample["etoh_manifold_pressure"], 0)
         self.assertEqual(first["tank_lox_fill_pct"], 0.0)
         self.assertEqual(first["tank_etoh_fill_pct"], 0.0)
         self.assertAlmostEqual(second["tank_lox_fill_pct"], 100 / 6, delta=0.08)

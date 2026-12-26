@@ -8,7 +8,7 @@ SAMPLE_INTERVAL_SECONDS: float = 0.05
 CAPACITY_LITERS: float = 30.0
 TARGET_LITERS: float = 10.0
 
-# KEG assumes vented tanks and fixed fluid properties throughout the fill.
+# Initial absolute pressures and fixed fluid properties.
 LOX_TANK_PRESSURE_BAR_ABS: float = 1.013
 LOX_TEMPERATURE_C: float = -182.96
 LOX_DENSITY_KG_PER_LITER: float = 1.1412
@@ -24,6 +24,16 @@ LOX_PRESSURE_BAR: float = 2.0
 
 ETOH_FLOW_KG_S: float = 0.13155
 ETOH_PRESSURE_BAR: float = 2.0
+
+# Illustrative responses for the schematic, independent of hardware.
+N2_GAUGE_BAR: float = 2.0
+PRESSURE_RESPONSE_SECONDS: float = 2.0
+MAIN_DRAIN_LITERS_S: float = 0.2
+
+# Synthetic instrument readings for dashboard tests. These are not engine predictions.
+DEMO_CHAMBER_BAR: float = 1.0
+DEMO_THRUST_N: float = 100.0
+THRUST_NOISE_N: float = 1.0
 
 # Maximum sensor deviations. Set any limit to zero to disable that noise.
 PRESSURE_NOISE_BAR: float = 0.08

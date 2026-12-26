@@ -1,4 +1,5 @@
 # Local development overlay (host port bindings + optional simulator).
+# Never deploy this file. The simulator is for local testing only.
 # Kept separate from docker-compose.yml so Coolify doesn't hit host port
 # conflicts or Docker Compose profile parsing issues.
 # Usage: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build

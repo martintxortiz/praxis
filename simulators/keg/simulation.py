@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from . import config
 
@@ -22,6 +23,26 @@ LOX = Fluid(temperature_c=config.LOX_TEMPERATURE_C, density_kg_per_liter=config.
 ETOH = Fluid(temperature_c=config.ETOH_TEMPERATURE_C, density_kg_per_liter=config.ETOH_DENSITY_KG_PER_LITER)
 
 
+class Valve(StrEnum):
+    SUPPLY = "supply"
+    PRESS = "press"
+    MAIN = "main"
+    PURGE = "purge"
+    VENT = "vent"
+
+
+@dataclass
+class NitrogenSupply:
+    opened: bool = False
+
+    @property
+    def pressure_bar(self) -> float:
+        return config.N2_GAUGE_BAR if self.opened else 0.0
+
+    def set_outlet(self, opened: bool) -> None:
+        self.opened = opened
+
+
 @dataclass
 class Tank:
     fluid: Fluid
@@ -30,7 +51,9 @@ class Tank:
     flow_kg_s: float
     open_pressure_bar: float
     pressure_bar_abs: float
-    valve_open: bool = field(default=False, init=False)
+    nitrogen: NitrogenSupply = field(default_factory=NitrogenSupply)
+    _open: set[Valve] = field(default_factory=set, init=False)
+    _gauge_bar: float = field(default=0.0, init=False)
     _mass_kg: float = field(default=0.0, init=False)
 
     def __post_init__(self) -> None:
@@ -53,10 +76,34 @@ class Tank:
     def target_kg(self) -> float:
         return self.target_liters * self.fluid.density_kg_per_liter
 
-    def set_valve(self, opened: bool) -> None:
-        if opened and self._mass_kg >= self.target_kg:
+    def is_open(self, valve: Valve) -> bool:
+        return valve in self._open
+
+    @property
+    def valve_open(self) -> bool:
+        return self.is_open(Valve.SUPPLY)
+
+    def set_valve(self, opened: bool, valve: Valve = Valve.SUPPLY) -> None:
+        if opened and valve == Valve.SUPPLY and self._mass_kg >= self.target_kg:
             raise ValueError("The tank has reached its fill target.")
-        self.valve_open = opened
+        if opened:
+            self._open.add(valve)
+        else:
+            self._open.discard(valve)
+
+    def close_valves(self) -> None:
+        self._open.clear()
+
+    @property
+    def tank_pressure_bar_abs(self) -> float:
+        return self.pressure_bar_abs + self._gauge_bar
+
+    @property
+    def manifold_pressure_bar(self) -> float:
+        # A purge feeds the manifold directly, bypassing the tank.
+        purge = self.nitrogen.pressure_bar if self.is_open(Valve.PURGE) else 0.0
+        main = self._gauge_bar if self.is_open(Valve.MAIN) else 0.0
+        return max(purge, main)
 
     @property
     def supply_pressure_bar(self) -> float:
@@ -70,15 +117,24 @@ class Tank:
     def fill_pct(self) -> float:
         return self._mass_kg / self.capacity_kg * 100.0
 
-    def fill(self, seconds: float) -> None:
+    def advance(self, seconds: float) -> None:
         if not math.isfinite(seconds) or seconds < 0:
             raise ValueError("Elapsed time must be nonnegative and finite.")
-        mass = self._mass_kg + self.supply_rate_kg_s * seconds
+        # A sealed tank holds pressure. Venting takes precedence over pressurization.
+        main = self.is_open(Valve.MAIN)
+        vent = self.is_open(Valve.VENT)
+        press = self.is_open(Valve.PRESS) and self.nitrogen.pressure_bar > 0
+        if press or vent or main:
+            goal = self.nitrogen.pressure_bar if press and not vent else 0.0
+            fraction = -math.expm1(-seconds / config.PRESSURE_RESPONSE_SECONDS)
+            self._gauge_bar += (goal - self._gauge_bar) * fraction
+        drain = config.MAIN_DRAIN_LITERS_S * self.fluid.density_kg_per_liter if main else 0.0
+        mass = max(0.0, self._mass_kg + (self.supply_rate_kg_s - drain) * seconds)
         # Repeated small time steps can leave the mass just below the cutoff.
         target = self.target_kg
         if mass >= target or math.isclose(mass, target, rel_tol=1e-12):
             self._mass_kg = target
-            self.valve_open = False
+            self.set_valve(False)
         else:
             self._mass_kg = mass
 
@@ -92,6 +148,12 @@ class KegSimulation:
         lox_pressure_bar: float = config.LOX_PRESSURE_BAR,
         etoh_pressure_bar: float = config.ETOH_PRESSURE_BAR,
     ) -> None:
+        if not math.isfinite(config.PRESSURE_RESPONSE_SECONDS) or config.PRESSURE_RESPONSE_SECONDS <= 0:
+            raise ValueError("The pressure response time must be positive and finite.")
+        values = (config.N2_GAUGE_BAR, config.MAIN_DRAIN_LITERS_S, config.DEMO_CHAMBER_BAR, config.DEMO_THRUST_N)
+        if any(not math.isfinite(v) or v < 0 for v in values):
+            raise ValueError("Simulated pressure, drain rate and thrust must be nonnegative and finite.")
+        self.nitrogen = NitrogenSupply()
         self.lox = Tank(
             LOX,
             capacity_liters=config.CAPACITY_LITERS,
@@ -99,6 +161,7 @@ class KegSimulation:
             flow_kg_s=lox_flow_kg_s,
             open_pressure_bar=lox_pressure_bar,
             pressure_bar_abs=config.LOX_TANK_PRESSURE_BAR_ABS,
+            nitrogen=self.nitrogen,
         )
         self.etoh = Tank(
             ETOH,
@@ -107,8 +170,19 @@ class KegSimulation:
             flow_kg_s=etoh_flow_kg_s,
             open_pressure_bar=etoh_pressure_bar,
             pressure_bar_abs=config.ETOH_TANK_PRESSURE_BAR_ABS,
+            nitrogen=self.nitrogen,
         )
 
+    @property
+    def engine_demo_active(self) -> bool:
+        """Drive the two dashboard indicators without simulating combustion."""
+        return all(tank.is_open(Valve.MAIN) and tank.fill_pct > 0 for tank in (self.lox, self.etoh))
+
+    def close_valves(self) -> None:
+        self.nitrogen.set_outlet(False)
+        self.lox.close_valves()
+        self.etoh.close_valves()
+
     def advance(self, seconds: float) -> None:
-        self.lox.fill(seconds)
-        self.etoh.fill(seconds)
+        self.lox.advance(seconds)
+        self.etoh.advance(seconds)

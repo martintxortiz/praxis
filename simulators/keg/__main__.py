@@ -4,13 +4,14 @@ import logging
 import math
 import threading
 import time
+from collections.abc import Callable
 from functools import partial
 
 from device import Device
 
 from . import config
-from .sensors import TankSensors
-from .simulation import KegSimulation, Tank
+from .sensors import Gauge, TankSensors
+from .simulation import KegSimulation, Valve
 
 
 class KegRunner:
@@ -29,17 +30,16 @@ class KegRunner:
         self.etoh.advance(seconds)
         self._previous = now
 
-    def _set_valve(self, tank: Tank, opened: bool) -> None:
+    def _set_valve(self, apply: Callable[[bool], None], opened: bool) -> None:
         # Command handlers run on device threads. Count the elapsed time under the old valve state.
         with self._lock:
             self._advance()
-            tank.set_valve(opened)
+            apply(opened)
 
     def close_valves(self) -> None:
         with self._lock:
             self._advance()
-            self.simulation.lox.set_valve(False)
-            self.simulation.etoh.set_valve(False)
+            self.simulation.close_valves()
 
     def run(self, device: Device) -> None:
         device.create_channel("tank_lox_fill_pct", unit="%", type=float)
@@ -52,14 +52,37 @@ class KegRunner:
         device.create_channel("etoh_supply_rate", unit="g/s", type=float)
         device.create_channel("lox_supply_pressure", unit="bar", type=float)
         device.create_channel("etoh_supply_pressure", unit="bar", type=float)
-        device.create_channel("lox_supply_valve_state", type=bool)
-        device.create_channel("etoh_supply_valve_state", type=bool)
-        device.register_command("lox_supply_valve_cmd", type=bool, handler=partial(self._set_valve, self.simulation.lox))
-        device.register_command("etoh_supply_valve_cmd", type=bool, handler=partial(self._set_valve, self.simulation.etoh))
+        device.create_channel("lox_manifold_pressure", unit="bar", type=float)
+        device.create_channel("etoh_manifold_pressure", unit="bar", type=float)
+        device.create_channel("n2_outlet_pressure", unit="bar", type=float)
+        device.create_channel("purge_pressure", unit="bar", type=float)
+        device.create_channel("chamber_pressure", unit="bar", type=float)
+        device.create_channel("thrust", unit="N", type=float)
+        outlet = Gauge(config.PRESSURE_NOISE_BAR)
+        purge = Gauge(config.PRESSURE_NOISE_BAR)
+        chamber = Gauge(config.PRESSURE_NOISE_BAR)
+        thrust = Gauge(config.THRUST_NOISE_N)
+        device.create_channel("n2_outlet_valve_state", type=bool)
+        nitrogen = self.simulation.nitrogen
+        device.register_command("n2_outlet_valve_cmd", type=bool, handler=partial(self._set_valve, nitrogen.set_outlet))
+        valves = {
+            f"{fluid}_{valve}_valve": (tank, valve)
+            for fluid, tank in (("lox", self.simulation.lox), ("etoh", self.simulation.etoh))
+            for valve in Valve
+            if valve != Valve.VENT or fluid == "lox"
+        }
+        for name, (tank, valve) in valves.items():
+            device.create_channel(f"{name}_state", type=bool)
+            handler = partial(self._set_valve, partial(tank.set_valve, valve=valve))
+            device.register_command(f"{name}_cmd", type=bool, handler=handler)
 
+        last_sample = self._previous
         while True:
             with self._lock:
                 self._advance()
+                elapsed = self._previous - last_sample
+                last_sample = self._previous
+                demo = self.simulation.engine_demo_active
                 device.push(
                     {
                         "tank_lox_fill_pct": self.lox.fill_pct,
@@ -72,8 +95,14 @@ class KegRunner:
                         "etoh_supply_rate": self.etoh.supply_rate_g_s,
                         "lox_supply_pressure": self.lox.supply_pressure_bar,
                         "etoh_supply_pressure": self.etoh.supply_pressure_bar,
-                        "lox_supply_valve_state": self.simulation.lox.valve_open,
-                        "etoh_supply_valve_state": self.simulation.etoh.valve_open,
+                        "lox_manifold_pressure": self.lox.manifold_pressure_bar,
+                        "etoh_manifold_pressure": self.etoh.manifold_pressure_bar,
+                        "n2_outlet_pressure": outlet.read(nitrogen.pressure_bar, elapsed),
+                        "purge_pressure": purge.read(nitrogen.pressure_bar, elapsed),
+                        "chamber_pressure": chamber.read(config.DEMO_CHAMBER_BAR if demo else 0.0, elapsed),
+                        "thrust": thrust.read(config.DEMO_THRUST_N if demo else 0.0, elapsed),
+                        "n2_outlet_valve_state": nitrogen.opened,
+                        **{f"{name}_state": tank.is_open(valve) for name, (tank, valve) in valves.items()},
                     }
                 )
             time.sleep(config.SAMPLE_INTERVAL_SECONDS)
