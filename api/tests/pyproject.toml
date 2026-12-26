@@ -1,0 +1,13 @@
+[project]
+name = "praxis-api-tests"
+version = "0.1.0"
+description = "Tests that use the API like a device and a browser do"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28",
+    "psycopg[binary]>=3.3.10",
+    "websockets>=17.4",
+]
+
+[tool.uv]
+package = false

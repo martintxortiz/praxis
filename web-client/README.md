@@ -59,7 +59,7 @@ While something is dragged the editor only shows a preview. The document changes
 Follow the steps in order. If you forget one, TypeScript almost always reports it.
 
 - **A kind of widget:** write its definition in `schematic/widgets/`, add it to `registry.ts`, and give it a picture in `panels/asset-preview.tsx`. Loading, saving, undo and resizing follow from the definition. A property that no other widget has also needs a row in `panels/properties-panel.tsx`.
-- **A type of node:** add it to `NodeType` and `ALLOWED_TYPES` in the API, run `api/scripts/write_rules.py`, which writes `lib/rules.ts`, and add it to `NODE_TYPES` in `nodes/node-trees.ts`.
+- **A type of node:** add it to `NodeType` and `Tree::allows` in `api/src/rules.rs`, run `cargo test write_rules -- --ignored` in `api`, which writes `lib/rules.ts`, and add it to `NODE_TYPES` in `nodes/node-trees.ts`.
 - **A type of workspace:** a type of node, and its page in `VIEWS` in `app/dashboard/workspace/[id]/workspace-view.tsx`.
 - **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard/layout.tsx`.
 - **A page for channels:** fill in `app/dashboard/channel/[id]/page.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.

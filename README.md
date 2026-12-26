@@ -5,7 +5,7 @@ Monorepo containing the Praxis web client, the backend API and the device client
 ## Structure
 
 - `/web-client` — Next.js (TypeScript / React) dashboard, workspace explorer, and schematic editor.
-- `/api` — FastAPI + SQLModel (`uv`) backend API (`praxis-api`).
+- `/api` — Rust backend API (`praxis-api`), with axum and sqlx.
 - `/device` — Python client that sends telemetry to the API, with a simulator.
 
 ## Telemetry
@@ -16,7 +16,7 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
                                     +--> TimescaleDB (table `sample`)
 ```
 
-- **Device to API:** one JSON frame for each moment, `{"seq": 1, "time": <Unix ns>, "values": {"tank_p": 3.2}, "channels": {"tank_p": {"unit": "bar", "type": "float"}}}`. `channels` is only there for channels the device just defined. The API answers `{"ack": 1}` once everything up to that frame is stored. Devices keep and resend what was not confirmed. Storing a frame twice has no effect. Times are stored in whole microseconds, with one value of a channel for each. A frame has at most 1,000,000 characters. The API answers an invalid frame with `{"error": "…"}` and skips it, so that the frames after it still arrive. It also answers `{"error": "…"}` when single values are not stored: a value that does not have the type that the device defined, an integer of 2^53 or more, or a live channel that another connected device is already sending. The other values of that frame are stored, and each channel is reported once per connection.
+- **Device to API:** one JSON frame for each moment, `{"seq": 1, "time": <Unix ns>, "values": {"tank_p": 3.2}, "channels": {"tank_p": {"unit": "bar", "type": "float"}}}`. `channels` has the channels that the device just defined. After every connect, the next new frame has all of them, because the API forgets the types when it restarts. The API answers `{"ack": 1}` once everything up to that frame is stored. Devices keep and resend what was not confirmed. Storing a frame twice has no effect. Times are stored in whole microseconds, with one value of a channel for each. A frame has at most 1,000,000 characters. The API answers an invalid frame with `{"error": "…"}` and skips it, so that the frames after it still arrive. It also answers `{"error": "…"}` when single values are not stored: a value that does not have the type that the device defined, an integer of 2^53 or more, or a live channel that another connected device is already sending. The other values of that frame are stored, and each channel is reported once per connection.
 - **API to web client:** the browser sends the channels it shows, and gets only the values that changed with the time they were measured, up to 50 times per second. For a channel that changed more often it also gets the lowest and highest value in between, as `"peaks": {"tank_p": [[<Unix ms>, 9.1]]}`. Charts draw those, so a short peak is visible live.
 - **One address:** the browser only knows the address of the web client. Next.js passes `/api/v1/ws/live`, `/api/v1/commands/{key}` and `/api/v1/channels/{key}/history` on to the API. The API accepts live connections only from pages with the address that the browser connected to.
 - **Missing frames:** a device numbers its frames with `seq`, and connects with `?session=<text>`, which is different every time its program starts. When numbers are missing, the API logs a warning and adds a record to the table `telemetry_gap`: the device, how many frames, and the time before and after them. Devices that send no `session` are not checked.
@@ -28,8 +28,8 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
 - **A red ring** means that the value is stale: there was no new one for 5 seconds, or for the time in "Stale after" in the properties of the widget. The last value stays visible, and the line of a chart is interrupted. The cause does not matter, it can be the sensor, the device, the API or the network. Sending the same value again counts as a new one. Choose a longer time for a channel that is slow on purpose.
 - **Events and alerts:** the API records what happened in the table `event`, with the level `info`, `warning` or `critical`. An alert is an event above `info`. It is active until its cause is gone, and then gets an `ended_at`. The bar at the bottom of the web client has a tab for each system, with the number of active alerts. It lists the newest 100 events. `/ws/live` sends them as `"events"`, with every system as `"systems"`, when a browser connects and after each change. They are kept in memory too, so alerts still arrive when the database does not answer.
 - **Events are channels:** a device defines a `bool` channel with `"event": {"system": "Propulsion", "level": "critical", "text": "…"}` in `channels`. The event lasts for as long as the channel is `true`. Several devices can write to the same system. Archive the channel to remove the event. What happened while a device was offline is added later, with the time of the device.
-- **What Praxis itself raises:** these are in the system `Praxis`, and are not channels. A device that is not connected and a database that is not storing are `critical`. A clock that is off by a second or more is a `warning`. Missing frames and refused values are a `warning` without a duration. Every device that connected before is expected to be connected, also after a restart of the API. Archive a device that is out of service to end its alerts.
-- **HTTP:** `PATCH /nodes` changes several nodes of a tree, all or none. `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. At most 8 history requests run at once, and every request to the database stops after 10 seconds. `GET /health` tells whether telemetry is being stored: `status` is `degraded` when the database refuses it or does not answer. A request has at most 10 MB. A `PATCH` with `expected_updated_at` is refused with 409 when someone else changed the node since.
+- **What Praxis itself raises:** these are in the system `Praxis`, and are not channels. A device that is not connected and a database that is not storing are `critical`. A clock that is off by a second or more is a `warning`. Missing frames and refused values are a `warning` without a duration. Every device that sent data before is expected to be connected, also after a restart of the API. Archive a device that is out of service to end its alerts.
+- **HTTP:** `PATCH /nodes` changes several nodes of a tree, all or none. `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. At most 8 requests for samples run at once, and every query of a request stops after 10 seconds. When a connection to the database breaks without a sign, the API gives up on it after 60 seconds and uses a new one. `GET /health` tells whether telemetry is being stored: `status` is `degraded` when the database refuses it or does not answer. A request has at most 10 MB. A `PATCH` with `expected_updated_at` is refused with 409 when someone else changed the node since.
 
 Run the API as one process, because the live values are kept in memory. Devices are not authenticated yet, so only expose the API to a network you trust.
 
@@ -41,61 +41,69 @@ A command is sent by its name. Users never choose a device: every device that re
 
 - **Device to API:** `{"commands": {"lamp_on_cmd": {"type": "bool"}}}` on every connect. The API adds them to the Channels tree as `COMMAND` nodes.
 - **Sending:** `POST /commands/{key}` with `{"value": true}`. A 4xx means that nothing was sent: unknown command, wrong type, or no device connected. Otherwise `outcome` is `succeeded` when every device confirmed, `failed` when a handler failed or a device is not connected, or `unknown` when there was no answer within 5 seconds or the connection was lost. `problems` lists what went wrong, as `{"device": "Pump A", "text": "not connected"}` for each device that did not confirm.
-- **API to device:** `{"command": {"id": "…", "name": "lamp_on_cmd", "value": true, "priority": "normal", "start_within": 3}}`, answered with `{"result": {"id": "…", "ok": true, "error": null}}`. Commands are never sent again.
+- **API to device:** `{"command": {"id": "…", "name": "lamp_on_cmd", "value": true, "priority": "normal", "start_within": 3, "after": {"messages": 57, "ms": 12}}}`, answered with `{"result": {"id": "…", "ok": true, "error": null}}`. Commands are never sent again.
 - **`succeeded` only means that the handler returned.** What really happened is telemetry, such as `lamp_on_state`.
-- **Late commands never run:** a device refuses a command that could not start within `start_within` seconds, because its handlers were busy.
+- **Late commands never run:** a device refuses a command that could not start within `start_within` seconds, because its handlers were busy or the network was slow. `after` tells how many messages the API had received over this connection, and how many milliseconds before the command the last one arrived. The device knows when it sent that message, so it can count the time without comparing clocks. A device refuses commands without `after`, so update the API before the devices.
 - **Priority:** set it on the command in the Channels tree. `high` goes before waiting `normal` commands. `critical` does not wait: it runs beside the handler that is busy.
 - **History:** every command is stored in the table `command_log`, with one record for each device that should have run it. Commands that no device could get are stored too. `GET /commands?key=&start=&end=&limit=` returns them, newest first. An answer that comes after the 5 seconds still replaces `unknown` there. `sender` stays empty until users can log in.
-- **Without the database:** commands still work, because the API keeps them in memory. Their records are written once the database is back. Stopping the API before that loses those records, but its log has them.
+- **Without the database:** commands still work, because the API keeps them in memory. Their records are written once the database is back. Stopping the API before that loses those records, but its log has the commands. At most 100,000 records wait, and the API logs an error for each one after that.
 - **On screen:** right-click an on/off command in the Channels tree and choose Send command. `x_cmd` is shown next to the channel `x_state` if there is one.
 
 ## Getting Started
 
 ### Backend (`api/`)
 
+It needs [Rust](https://rustup.rs) 1.92 or newer.
+
 1. Configure environment variables:
    ```bash
    cp api/.env.example api/.env
    # Set DATABASE_URL to a PostgreSQL database with the TimescaleDB extension
    ```
-2. Install dependencies and run the API server:
+2. Run the API server:
    ```bash
    cd api
-   uv sync
-   uv run praxis-api
+   cargo run
    ```
-   The API listens on `http://127.0.0.1:8000` (routes under `/api/v1`).
+   The API listens on `http://127.0.0.1:8000` (routes under `/api/v1`). Set `PRAXIS_API_ADDRESS=0.0.0.0:8000` to accept devices from the network.
 
 3. Optional — seed demo nodes while the API is running:
    ```bash
    cd api
-   uv run python scripts/seed_nodes.py
+   uv run --project tests scripts/seed_nodes.py
    ```
 
-4. Run backend tests (they create a temporary database next to yours, and remove it):
+4. Run backend tests. The ones in Python use the API like a device and a browser do. They create temporary databases next to yours, and remove them:
    ```bash
    cd api
-   uv run python -m unittest discover -s tests
+   cargo clippy --all-targets
+   cargo test
+   uv run --project tests --env-file .env python -m unittest discover -s tests
    ```
+
+| File in `api/src` | What it does |
+| --- | --- |
+| `main.rs` | Starts and stops the API, and lists the routes. |
+| `rules.rs`, `protocol.rs` | What is valid, and reading the messages of devices. |
+| `ingest.rs`, `live.rs` | The WebSocket of a device, and the one of a browser. |
+| `hub.rs`, `events.rs`, `catalog.rs` | What is in memory: current values, events, and the commands and devices of the trees. |
+| `recorder.rs`, `tree.rs`, `journal.rs` | Write to the database in the background: samples, new channels, and records of commands and events. |
+| `nodes.rs`, `commands.rs`, `history.rs` | The HTTP requests. |
+| `clock.rs`, `watch.rs` | Measure the clocks of devices, and raise the alerts of Praxis itself. |
 
 ### Database changes
 
-The API brings the database up to date when it starts, with the migrations in `api/src/praxis_api/db/migrations/versions`. To change a table, change its model and generate a migration. Generating needs a database that has all earlier migrations.
+The API brings the database up to date when it starts, with the SQL files in `api/migrations`. To change a table, add a file with the next number and list it in `MIGRATIONS` in `api/src/db.rs`. Never change a migration that already ran somewhere.
 
-```bash
-cd api
-uv run alembic revision --autogenerate --rev-id 0004 -m "add something"
-```
-
-Read the generated file before you start the API. The table `sample` has no model, so write its migrations by hand. Never change a migration that already ran somewhere.
+The table `alembic_version` has the number of the last migration. The earlier Python API used the same table and the same five migrations, so both can open the same database.
 
 ### Rules that the web client and the device share
 
-The API decides which data types, priorities, node types and names are valid. After you change one of them, write the copies for the web client and the device. An API test fails when you forget it.
+The API decides which data types, priorities, node types and names are valid. They are in `api/src/rules.rs`. After you change one of them, write the copies for the web client and the device. An API test fails when you forget it.
 
 ```bash
 cd api
-uv run python scripts/write_rules.py
+cargo test write_rules -- --ignored
 ```
 
 ### Device (`device/`)
@@ -199,7 +207,7 @@ The repository includes a production [docker-compose.yml](docker-compose.yml) an
 
 ### Coolify (Docker Compose)
 
-1. In Coolify, create a **Docker Compose** resource pointing to this repository (`docker-compose.yml`). The stack includes PostgreSQL 17 with TimescaleDB (`db`), the FastAPI backend (`api`), and the Next.js frontend (`web`).
+1. In Coolify, create a **Docker Compose** resource pointing to this repository (`docker-compose.yml`). The stack includes PostgreSQL 17 with TimescaleDB (`db`), the Rust backend (`api`), and the Next.js frontend (`web`).
 2. Assign domains to the exposed services in Coolify:
    - **`web`**: e.g. `https://praxis.example.com:3000`
    - **`api`**: e.g. `https://api.praxis.example.com:8000`. Only devices use this address. Leave it out when they are on the same network.
@@ -207,7 +215,7 @@ The repository includes a production [docker-compose.yml](docker-compose.yml) an
 3. Under **Environment Variables**, set:
    - `POSTGRES_PASSWORD=<strong-password>`
 4. Deploy.
-5. Keep `api` at **1 replica / 1 worker** because live telemetry state is held in memory.
+5. Keep `api` at **1 replica** because live telemetry state is held in memory.
 
 Live values and commands pass through Next.js, so they stop when `web` restarts. To avoid that, let the proxy of Coolify send them to the API directly: give `api` the extra domain `https://praxis.example.com:8000/api/v1`, and make sure that the proxy keeps the path. Coolify removes it by default. The browser keeps the same address, so nothing else changes.
 

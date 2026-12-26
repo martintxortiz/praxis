@@ -1,7 +1,7 @@
 """Seed the Workspaces and Channels trees with demo nodes through the API.
 
-Usage (with the API running):
-    uv run python scripts/seed_nodes.py [base_url]
+Usage (in api, with the API running):
+    uv run --project tests scripts/seed_nodes.py [base_url]
 
 Safe to re-run: nodes that already exist (same name under the same parent) are skipped.
 """

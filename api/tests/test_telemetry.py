@@ -1,25 +1,14 @@
-"""Runs the real API against a temporary database on the server of DATABASE_URL, which needs TimescaleDB."""
-
 import json
-import os
-import socket
-import subprocess
-import sys
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from uuid import uuid4
 
 import httpx
-from dotenv import load_dotenv
-from sqlalchemy import create_engine
-from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from psycopg.errors import UniqueViolation
+from server import ApiTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
-
-load_dotenv()
 
 START = 1_798_000_000_123_456_000
 
@@ -39,55 +28,12 @@ def receive_until(viewer, is_done, seconds: float = 4) -> dict:
     raise AssertionError(f"Only received {seen}")
 
 
-class TelemetryTests(unittest.TestCase):
+class TelemetryTests(ApiTestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        server = make_url(os.environ["DATABASE_URL"])
-        name = f"praxis_test_{uuid4().hex[:8]}"
-        cls.admin = create_engine(server.set(database="postgres"), isolation_level="AUTOCOMMIT")
-        with cls.admin.connect() as connection:
-            connection.exec_driver_sql(f"CREATE DATABASE {name}")
-        cls.addClassCleanup(cls.drop_database, name)
-        url = server.set(database=name)
-        cls.db = create_engine(url, isolation_level="AUTOCOMMIT")
-        cls.sql("CREATE EXTENSION IF NOT EXISTS timescaledb")
-
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
-        cls.api = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "praxis_api.main:app", "--port", str(port), "--log-level", "critical"],
-            env=os.environ | {"DATABASE_URL": url.render_as_string(hide_password=False), "COMMAND_DEVICES": "1000000001, 1000000002"},
-        )
-        cls.addClassCleanup(cls.api.wait)
-        cls.addClassCleanup(cls.api.terminate)
-        cls.ws = f"ws://127.0.0.1:{port}/api/v1/ws"
-        cls.origin = f"http://127.0.0.1:{port}"
-        cls.http = httpx.Client(base_url=f"http://127.0.0.1:{port}/api/v1")
-        for _ in range(100):
-            try:
-                cls.http.get("/health").raise_for_status()
-                return
-            except httpx.TransportError:
-                time.sleep(0.1)
-        raise AssertionError("The API did not start")
-
-    @classmethod
-    def drop_database(cls, name: str) -> None:
-        cls.db.dispose()
-        with cls.admin.connect() as connection:
-            connection.exec_driver_sql(f"DROP DATABASE {name} WITH (FORCE)")
-        cls.admin.dispose()
-
-    @classmethod
-    def sql(cls, statement: str) -> None:
-        with cls.db.connect() as connection:
-            connection.exec_driver_sql(statement)
-
-    @classmethod
-    def query(cls, statement: str) -> list[tuple]:
-        with cls.db.connect() as connection:
-            return [tuple(row) for row in connection.exec_driver_sql(statement)]
+        super().setUpClass()
+        cls.ws = f"ws://{cls.address}/api/v1/ws"
+        cls.origin = f"http://{cls.address}"
 
     def wait_until(self, is_done) -> None:
         """For what the API writes in the background."""
@@ -196,7 +142,7 @@ class TelemetryTests(unittest.TestCase):
             self.send(device, 0, {})
             self.wait_for_ack(device, 0)
         self.assertNotIn(id, devices())
-        with self.assertRaises(IntegrityError):
+        with self.assertRaises(UniqueViolation):
             self.sql(f"INSERT INTO node (id, name, type, content, created_at, updated_at) "
                      f"SELECT gen_random_uuid(), name, type, content, created_at, updated_at FROM node WHERE id = '{node['id']}'")
 
@@ -264,6 +210,8 @@ class TelemetryTests(unittest.TestCase):
                 self.assertIn("error", json.loads(device.recv(timeout=5)), bad)
             device.send(" " * 1_000_001)
             self.assertIn("error", json.loads(device.recv(timeout=5)))
+            device.send(json.dumps({"seq": 0, "time": 1, "values": {"x" * 900_000: 1}}))
+            self.assertLess(len(device.recv(timeout=5)), 1000, "an answer does not repeat all of a long text")
             self.send(device, 0, {"b_ok": 1}, time_ns=2**63 - 1)  # and the connection still works
             self.wait_for_ack(device, 0)
         for path, origin in [("ingest/2000000006", self.origin), ("ingest/simulator", None), ("ingest/123", None), ("live", "http://evil.example"), ("live", None)]:
@@ -296,23 +244,23 @@ class TelemetryTests(unittest.TestCase):
 
     def test_missing_frames_are_recorded(self) -> None:
         def gaps() -> list[tuple]:
-            return self.query("SELECT session, first_seq, frames, after IS NULL FROM telemetry_gap WHERE device = '2000000014' ORDER BY session, first_seq")
+            return self.query("SELECT session, first_seq, frames, after IS NULL FROM telemetry_gap WHERE device = '2000000021' ORDER BY session, first_seq")
 
-        with self.device("2000000014", session="a") as device:
+        with self.device("2000000021", session="a") as device:
             for seq in (0, 1, 5):
                 self.send(device, seq, {"g_a": seq})
             self.wait_for_ack(device, 5)
-        with self.device("2000000014", session="a") as device:
+        with self.device("2000000021", session="a") as device:
             for seq in (4, 5, 6, 10):  # some are sent again, and then the device had to forget some
                 self.send(device, seq, {"g_a": seq})
             self.wait_for_ack(device, 10)
-        with self.device("2000000014", session="b") as device:  # the program started again
+        with self.device("2000000021", session="b") as device:  # the program started again
             self.send(device, 0, {})
             self.wait_for_ack(device, 0)
-        with self.device("2000000014", session="c") as device:
+        with self.device("2000000021", session="c") as device:
             self.send(device, 3, {})
             self.wait_for_ack(device, 3)
-        with self.device("2000000014") as device:  # an older device
+        with self.device("2000000021") as device:  # an older device
             self.send(device, 7, {})
             self.wait_for_ack(device, 7)
         self.assertEqual(gaps(), [("a", 2, 3, False), ("a", 7, 3, False), ("c", 0, 3, True)])
@@ -326,7 +274,7 @@ class TelemetryTests(unittest.TestCase):
             self.send(device, 0, {"r_a": 2, "r_b": "y", "r_c": None})
             self.send(device, 1, {"r_a": 3})
             self.wait_for_ack(device, 1)
-        stored = self.query("SELECT channel, value, text FROM sample WHERE channel LIKE 'r\\_%%' ORDER BY channel, time")
+        stored = self.query("SELECT channel, value, text FROM sample WHERE channel LIKE 'r\\_%' ORDER BY channel, time")
         self.assertEqual(stored, [("r_a", 1, None), ("r_a", 3, None), ("r_b", None, "x"), ("r_c", None, None)])
 
     def test_live_values_continue_while_the_database_fails(self) -> None:
@@ -344,27 +292,27 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(len(self.http.get("/channels/f_a/history").json()), 1)
 
     def test_slow_history_does_not_stop_other_requests(self) -> None:
-        with ThreadPoolExecutor(20) as pool, self.db.connect() as connection:
-            connection.exec_driver_sql("BEGIN")
-            connection.exec_driver_sql("LOCK TABLE sample")  # no history request can finish
+        with ThreadPoolExecutor(20) as pool, self.connect_database() as connection:
+            connection.execute("BEGIN")
+            connection.execute("LOCK TABLE sample")  # no history request can finish
             waiting = [pool.submit(self.http.get, "/channels/slow_a/history") for _ in range(20)]
             time.sleep(1)
             try:
                 self.assertEqual(self.http.get("/nodes", params={"tree": "Devices"}, timeout=3).status_code, 200)
             finally:
-                connection.exec_driver_sql("COMMIT")
+                connection.execute("COMMIT")
             self.assertEqual({request.result().status_code for request in waiting}, {200})
 
     def test_health_shows_when_the_database_does_not_answer(self) -> None:
-        with self.device("2000000016") as device, self.db.connect() as connection:
-            connection.exec_driver_sql("BEGIN")
-            connection.exec_driver_sql("LOCK TABLE sample")
+        with self.device("2000000016") as device, self.connect_database() as connection:
+            connection.execute("BEGIN")
+            connection.execute("LOCK TABLE sample")
             for seq in range(7):  # storing waits for the lock
                 self.send(device, seq, {"stuck_a": seq})
                 time.sleep(1)
             health = self.http.get("/health").json()
             self.assertEqual((health["status"], health["is_storing"]), ("degraded", False))
-            connection.exec_driver_sql("COMMIT")
+            connection.execute("COMMIT")
             self.wait_for_ack(device, 6)
         self.assertEqual(self.http.get("/health").json()["status"], "ok")
 
@@ -379,7 +327,7 @@ class TelemetryTests(unittest.TestCase):
                     break
             else:
                 self.fail("The frame was not stored")
-        self.sql("DELETE FROM node WHERE name LIKE 'w\\_%%'")
+        self.sql("DELETE FROM node WHERE name LIKE 'w\\_%'")
         # Not possible through the API, but nothing in the database prevents it.
         self.sql("INSERT INTO node (id, name, type, content, created_at, updated_at) "
                  "VALUES (gen_random_uuid(), 'broken', 'COMMAND', '{\"key\": [1], \"devices\": null}', now(), now())")
@@ -454,6 +402,10 @@ class TelemetryTests(unittest.TestCase):
                 self.announce(device, c_lamp="bool")  # connecting again must not reset it
                 response = pool.submit(self.command, "c_lamp", True)
                 sent = json.loads(device.recv(timeout=5))["command"]
+                after = sent.pop("after")
+                # The device announced its commands twice, with two messages each. The second time also after two answers.
+                self.assertEqual(after["messages"], 4 if ok else 8)
+                self.assertLess(after["ms"], 1000)
                 self.assertEqual({**sent, "id": ""}, {"id": "", "name": "c_lamp", "value": True, "priority": priority, "start_within": 3})
                 device.send(json.dumps({"result": {"id": "another", "ok": not ok}}))  # not the one that is waited for
                 device.send(json.dumps({"result": {"id": sent["id"], "ok": ok, "error": error}}))
@@ -539,9 +491,9 @@ class TelemetryTests(unittest.TestCase):
 
     def test_the_clock_of_a_device_is_measured(self) -> None:
         def offsets() -> list[float]:
-            return [ms for ms, in self.query("SELECT offset_ms FROM clock_offset WHERE device = '2000000012' ORDER BY measured_at")]
+            return [ms for ms, in self.query("SELECT offset_ms FROM clock_offset WHERE device = '2000000022' ORDER BY measured_at")]
 
-        with self.device("2000000012", live_from=1) as device:
+        with self.device("2000000022", live_from=1) as device:
             self.send(device, 0, {})  # measured while offline, so it says nothing about the clock
             for seq, delay_ms in enumerate([400, 0, 250], start=1):  # the frame with the least delay counts
                 self.send(device, seq, {}, time_ns=time.time_ns() + (3000 - delay_ms) * 10**6)
@@ -549,11 +501,6 @@ class TelemetryTests(unittest.TestCase):
         self.wait_until(offsets)
         self.assertEqual(len(offsets()), 1)
         self.assertAlmostEqual(offsets()[0], 3000, delta=100)
-
-    def test_the_migrations_match_the_models(self) -> None:
-        url = self.db.url.render_as_string(hide_password=False)
-        check = subprocess.run([sys.executable, "-m", "alembic", "check"], env=os.environ | {"DATABASE_URL": url}, capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_only_chosen_devices_take_commands(self) -> None:
         with self.device("2000000008") as device:
@@ -575,6 +522,7 @@ class TelemetryTests(unittest.TestCase):
         def answer(device, ok: bool = True) -> dict:
             command = json.loads(device.recv(timeout=5))["command"]
             device.send(json.dumps({"result": {"id": command["id"], "ok": ok, "error": None if ok else "stuck"}}))
+            del command["after"]  # different for each device
             return command
 
         def devices() -> list[str]:
@@ -642,6 +590,8 @@ class TelemetryTests(unittest.TestCase):
     def test_a_missing_device_is_an_alert_until_it_is_back(self) -> None:
         name = "Device 2000000012"
         lost = f"{name} is not connected"
+        with self.device("2000000024"):  # never sends anything, so it is not in the tree and nobody could archive it
+            pass
         with self.viewer() as viewer:
             with self.device("2000000012", session="a") as device:
                 self.send(device, 0, {"e_a": 1})
@@ -665,6 +615,7 @@ class TelemetryTests(unittest.TestCase):
             self.wait_for_event(viewer, lambda event: event["id"] == again["id"] and event["end"])
         stored = f"SELECT level, ended_at IS NOT NULL FROM event WHERE text = '{lost}'"
         self.wait_until(lambda: self.query(stored) == [("critical", True)] * 2)
+        self.assertEqual(self.query("SELECT text FROM event WHERE key = 'connection:2000000024'"), [])
 
     def test_devices_send_events_as_channels(self) -> None:
         def define(level: str = "critical", text: str = "Too hot") -> dict:
@@ -716,14 +667,29 @@ class TelemetryTests(unittest.TestCase):
         self.wait_until(lambda: stored("x_cold") == [("Propulsion", "warning", True)])
 
     def test_lost_data_and_a_wrong_clock_are_events(self) -> None:
-        with self.viewer() as viewer, self.device("2000000013", session="a") as device:
+        with self.viewer() as viewer, self.device("2000000023", session="a") as device:
             device.send(json.dumps({"seq": 2, "time": START, "values": {"w_a": 1}, "channels": {"w_a": {"type": "float"}}}))
-            missing = self.wait_for_event(viewer, lambda event: event["text"] == "2 frames of Device 2000000013 did not arrive")
+            missing = self.wait_for_event(viewer, lambda event: event["text"] == "2 frames of Device 2000000023 did not arrive")
             self.assertEqual(missing["level"], "warning")
             self.send(device, 3, {"w_a": "text"})
             self.wait_for_event(viewer, lambda event: "sent values that are not stored: w_a" in event["text"])
+            with self.connect_database() as connection:
+                connection.execute("BEGIN")
+                connection.execute("LOCK TABLE sample")  # so that the next frames are stored together
+                for seq in range(4, 24, 2):
+                    self.send(device, seq, {"w_a": 1})
+                time.sleep(0.5)
+                connection.execute("COMMIT")
+            while "error" not in json.loads(device.recv(timeout=5)):
+                pass  # the answer about "text" from above
+            self.wait_for_ack(device, 22)
+            gaps = self.query("SELECT count(*) FROM telemetry_gap WHERE device = '2000000023'")
+            self.assertEqual(gaps, [(10,)])  # the first two frames, and nine in between
+            self.wait_until(lambda: self.query("SELECT count(*) FROM event WHERE text LIKE '%of Device 2000000023 did not arrive'")[0][0] > 1)
+            events = self.query("SELECT count(*) FROM event WHERE text LIKE '%of Device 2000000023 did not arrive'")
+            self.assertLessEqual(events[0][0], 3, "one for each device and batch, and not for each gap")
         with self.viewer() as viewer:  # the clock is only measured when the connection ends or after 5 seconds
-            self.wait_for_event(viewer, lambda event: event["text"] == "The clock of Device 2000000013 is off by more than 1 second")
+            self.wait_for_event(viewer, lambda event: event["text"] == "The clock of Device 2000000023 is off by more than 1 second")
 
     def test_a_silent_device_is_disconnected(self) -> None:
         with self.device("2000000010") as device:

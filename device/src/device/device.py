@@ -65,10 +65,14 @@ class Device:
             raise ValueError(f"{device_id!r} is not a device ID, which has 10 digits")
         self._on_connection_lost = on_connection_lost
         self._types: dict[str, type] = {}
+        self._definitions: dict[str, dict[str, object]] = {}
         self._new_channels: dict[str, dict[str, object]] = {}  # sent along with the next frame
+        self._defined_at = -1  # the number of the last frame that has all definitions
         self._frames: deque[tuple[int, str]] = deque()  # not stored by the API yet
         self._sent = 0  # how many of those were sent over the current connection
         self._next_seq = 0
+        self._messages = 0  # how many were sent over the current connection
+        self._sent_at: deque[float] = deque(maxlen=MAX_FRAMES)  # when the last ones of those were sent, by the monotonic clock
         self._last_time = 0  # Unix nanoseconds of the last push
         self._commands: dict[str, tuple[type, Callable]] = {}
         self._outbox: deque[str] = deque()  # messages about commands, only for the current connection
@@ -103,7 +107,7 @@ class Device:
             if name in self._commands:
                 raise ValueError(f"{name!r} is already a command")
             self._types[name] = type
-            self._new_channels[name] = definition
+            self._definitions[name] = self._new_channels[name] = definition
 
     def register_command(self, name: str, *, type: type[float | int | bool | str], handler: Callable) -> None:
         """Lets Praxis call `handler(value)`. The command fails when it raises, and succeeds when it returns.
@@ -229,12 +233,19 @@ class Device:
                     was_connected = True
                     with self._changed:
                         self._sent = 0
+                        self._messages = 0
+                        self._sent_at.clear()
+                        self._define_again()
                         self._outbox = deque([self._announcement()] if self._commands else [])
                     reader = threading.Thread(target=self._read, args=(socket,), daemon=True)
                     reader.start()
                     try:
                         while True:
-                            socket.send(self._next_message())
+                            message = self._next_message()
+                            with self._changed:
+                                self._messages += 1
+                                self._sent_at.append(time.monotonic())  # before sending, because that can take long
+                            socket.send(message)
                     finally:
                         socket.close()
                         reader.join()  # nothing of this connection may arrive during the next one
@@ -251,6 +262,25 @@ class Device:
                 except Exception:
                     logger.exception("on_connection_lost failed, so the hardware may not be in a safe state")
             time.sleep(RETRY_SECONDS)
+
+    def _define_again(self) -> None:
+        """The API forgets the types of channels when it restarts, so it gets all definitions on every connection."""
+        oldest = self._frames[0][0] if self._frames else self._next_seq
+        if self._defined_at < oldest:  # otherwise a frame that has them is still waiting, and is sent again anyway
+            self._new_channels = dict(self._definitions)
+            self._defined_at = self._next_seq
+
+    def _deadline(self, command: dict) -> float:
+        """When a command must not start anymore, by the monotonic clock of this computer.
+
+        The clocks of the API and the device may differ, and the network can deliver a command late. So the API tells which
+        message was the last one it had received, and how long before the command. Only this device knows when it sent that one.
+        """
+        after = command.get("after", {"messages": 0, "ms": 0})  # an older API does not tell, so its commands never run
+        index = after["messages"] - 1 - (self._messages - len(self._sent_at))
+        if not 0 <= index < len(self._sent_at):
+            return -math.inf
+        return self._sent_at[index] + after["ms"] / 1000 + command["start_within"]
 
     def _next_message(self) -> str:
         with self._changed:
@@ -279,11 +309,14 @@ class Device:
         if "error" in answer:
             logger.error("The API rejected a message: %s", answer["error"])
         elif "command" in answer:
-            command = answer["command"]
-            # Measured from here, because the clocks of the API and the device may differ.
-            deadline = time.monotonic() + command["start_within"]
+            fields = answer["command"]
             with self._changed:
-                self._waiting.append(Command(command["id"], command["name"], command["value"], command["priority"], deadline))
+                command = Command(fields["id"], fields["name"], fields["value"], fields["priority"], self._deadline(fields))
+                if command.deadline > time.monotonic():
+                    self._waiting.append(command)
+                else:
+                    self._outbox.append(_result(command, "The command arrived too late, so it did not run"))
+                    logger.warning("Refused command %s: it arrived too late", command.name)
                 self._changed.notify_all()
         else:
             with self._changed:

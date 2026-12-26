@@ -17,6 +17,9 @@ yarn-error.log*
 .pnpm-debug.log*
 .vercel
 
+# Rust
+target/
+
 # Python / uv
 .venv/
 venv/

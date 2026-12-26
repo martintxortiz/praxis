@@ -1,40 +1,15 @@
 import unittest
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
-from sqlalchemy import event
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
-
-from praxis_api.db.engine import get_session
-from praxis_api.main import app
-from praxis_api.nodes.models import create_roots
+import httpx
+from server import ApiTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
 
 
-class NodesApiTests(unittest.TestCase):
+class NodesApiTests(ApiTestCase):
     def setUp(self) -> None:
-        self.engine = create_engine(
-            "sqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
-
-        @event.listens_for(self.engine, "connect")
-        def _enable_foreign_keys(dbapi_conn, _connection_record):
-            cursor = dbapi_conn.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
-        SQLModel.metadata.create_all(self.engine)
-        with Session(self.engine) as session:
-            create_roots(session)
-
-        def override_session():
-            with Session(self.engine) as session:
-                yield session
-
-        app.dependency_overrides[get_session] = override_session
-        self.client = TestClient(app)
+        self.sql("DELETE FROM node WHERE type <> 'ROOT'")
+        self.client = httpx.Client(base_url=f"http://{self.address}")
+        self.addCleanup(self.client.close)
 
         roots = {
             n["name"]: n
@@ -44,10 +19,6 @@ class NodesApiTests(unittest.TestCase):
         self.workspaces_root = roots["Workspaces"]
         self.channels_root = roots["Channels"]
         self.devices_root = roots["Devices"]
-
-    def tearDown(self) -> None:
-        app.dependency_overrides.clear()
-        self.engine.dispose()
 
     def test_roots_created_for_workspaces_and_channels(self) -> None:
         resp = self.client.get("/api/v1/nodes")

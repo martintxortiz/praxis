@@ -148,7 +148,9 @@ class DeviceTests(unittest.TestCase):
             return [message["result"] for n, message in inbox if n == number and "result" in message]
 
         def send(id: str, name: str, value) -> None:
-            connections[-1].send(json.dumps({"command": {"id": id, "name": name, "value": value, "priority": "normal", "start_within": 10}}))
+            after = {"messages": sum(number == len(connections) for number, _ in inbox), "ms": 0}
+            command = {"id": id, "name": name, "value": value, "priority": "normal", "start_within": 10, "after": after}
+            connections[-1].send(json.dumps({"command": command}))
 
         called: list = []
         release = threading.Event()
@@ -228,12 +230,14 @@ class DeviceTests(unittest.TestCase):
 
     def test_critical_commands_do_not_wait_and_late_ones_never_run(self) -> None:
         inbox: list[dict] = []
+        arrived: list[float] = []
         sockets: list[ServerConnection] = []
 
         def api(socket: ServerConnection) -> None:
             sockets.append(socket)
             with suppress(ConnectionClosed):
                 for message in socket:
+                    arrived.append(time.monotonic())
                     inbox.append(json.loads(message))
 
         def wait_for(is_done) -> None:
@@ -245,8 +249,11 @@ class DeviceTests(unittest.TestCase):
         def results() -> dict:
             return {m["result"]["id"]: m["result"]["ok"] for m in inbox if "result" in m}
 
-        def send(value: str, priority: str, start_within: float = 10) -> None:
+        def send(value: str, priority: str, start_within: float = 10, delay: float = 0) -> None:
             command = {"id": value, "name": "run", "value": value, "priority": priority, "start_within": start_within}
+            messages = len(arrived)
+            command["after"] = {"messages": messages, "ms": int((time.monotonic() - arrived[messages - 1]) * 1000)}
+            time.sleep(delay)
             sockets[0].send(json.dumps({"command": command}))
 
         called: list[str] = []
@@ -273,12 +280,47 @@ class DeviceTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 0.5)
             wait_for(lambda: "late" in results())  # answered while the handler is still busy
             self.assertEqual(called, ["slow", "abort"])
+            send("stalled", "critical", start_within=0.3, delay=0.5)  # the network held it up, and nothing else is running
+            sockets[0].send(json.dumps({"command": {"id": "old", "name": "run", "value": "old", "priority": "critical", "start_within": 10}}))
+            wait_for(lambda: {"stalled", "old"} <= results().keys())
             release.set()
-            wait_for(lambda: len(results()) == 6)
+            wait_for(lambda: len(results()) == 8)
             server.shutdown()
 
         self.assertEqual(called, ["slow", "abort", "h", "n1", "n2"])
-        self.assertEqual(results(), {"slow": True, "abort": True, "late": False, "h": True, "n1": True, "n2": True})
+        self.assertEqual(results(), {"slow": True, "abort": True, "late": False, "h": True, "n1": True, "n2": True, "stalled": False, "old": False})
+
+    def test_every_connection_gets_the_definitions(self) -> None:
+        frames: list[list[dict]] = []  # of each connection
+
+        def api(socket: ServerConnection) -> None:
+            frames.append([])
+            number = len(frames)
+            with suppress(ConnectionClosed):
+                for message in socket:
+                    frames[-1].append(json.loads(message))
+                    if number > 2:  # the first two never confirm anything
+                        socket.send(json.dumps({"ack": frames[-1][-1]["seq"]}))
+                    if len(frames[-1]) >= 4:
+                        return
+
+        with patch("device.device.RETRY_SECONDS", 0.05), patch("device.device.HEARTBEAT_SECONDS", 0.05), serve(api, "127.0.0.1", 0) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
+            device.create_channel("a", type=int)
+            device.create_channel("b")
+            deadline = time.monotonic() + 10
+            while len(frames) < 5:
+                self.assertLess(time.monotonic(), deadline, frames)
+                time.sleep(0.01)
+            server.shutdown()
+
+        definitions = {"a": {"unit": "", "type": "int"}, "b": {"unit": "", "type": "float"}}
+        for number, received in enumerate(frames[1:4], start=2):
+            defined = [frame["seq"] for frame in received if frame["channels"] == definitions]
+            self.assertTrue(defined, f"connection {number} got no definitions")
+        waiting = {frame["seq"] for received in frames[:2] for frame in received if frame["channels"]}
+        self.assertLessEqual(len(waiting), 2, "a connection that confirms nothing must not add the definitions again and again")
 
 
 if __name__ == "__main__":

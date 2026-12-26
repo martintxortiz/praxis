@@ -1,4 +1,4 @@
-// Written by api/scripts/write_rules.py. Do not edit: change the API and run that again.
+// Written by the API. Do not edit: change api/src/rules.rs, then run `cargo test write_rules -- --ignored` in api.
 
 /** The types a node can have in each tree, besides ROOT and GROUP. */
 export const LEAF_TYPES = {

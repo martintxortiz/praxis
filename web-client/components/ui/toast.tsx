@@ -23,7 +23,7 @@ const DISPLAY_MS = 5000;
 
 const manager = Toast.createToastManager<Message>();
 
-/** Shows a short message in the bottom right corner. Can be called from anywhere in the browser. */
+/** Shows a short message at the top center. Can be called from anywhere in the browser. */
 export function showToast({ action, stays, id: givenId, ...message }: ToastOptions) {
   const { type } = message;
   const title = plainText(message);
@@ -47,14 +47,14 @@ export function showToast({ action, stays, id: givenId, ...message }: ToastOptio
 /** Closes a toast that stays, once what it says is no longer true. Without an id it closes all of them. */
 export const closeToast = (id?: string) => manager.close(id);
 
-/** The corner where toasts appear, left of the rail and above the event bar. Needed once, in the layout. */
+/** The top center area where toasts appear, over the header. Needed once, in the layout. */
 export function Toaster() {
   /** Not part of the toast, which may disappear while the user is still reading. */
   const [details, setDetails] = useState<{ readonly message: Message; readonly isOpen: boolean } | null>(null);
   return (
     <Toast.Provider toastManager={manager}>
       <Toast.Portal>
-        <Toast.Viewport className="fixed right-12 bottom-12 z-60 flex w-90 max-w-[calc(100vw-4rem)] flex-col-reverse gap-2 outline-none">
+        <Toast.Viewport className="fixed top-1 left-1/2 z-60 flex w-90 max-w-[calc(100vw-4rem)] -translate-x-1/2 flex-col gap-2 outline-none">
           <ToastList onShowDetails={(message) => setDetails({ message, isOpen: true })} />
         </Toast.Viewport>
       </Toast.Portal>
@@ -69,9 +69,9 @@ function ToastList({ onShowDetails }: { onShowDetails: (message: Message) => voi
     <Toast.Root
       key={toast.id}
       toast={toast}
-      swipeDirection="right"
+      swipeDirection="up"
       className={cn(
-        "translate-x-(--toast-swipe-movement-x) rounded-[2px] bg-surface-dialog text-[13px] text-neutral-100 shadow-lg shadow-black/40 select-none data-[limited]:hidden",
+        "translate-y-(--toast-swipe-movement-y) rounded-[2px] bg-surface-dialog text-[13px] text-neutral-100 shadow-lg shadow-black/40 select-none data-[limited]:hidden",
         FOCUS_RING,
         FADE,
       )}
