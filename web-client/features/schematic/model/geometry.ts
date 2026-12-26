@@ -41,7 +41,8 @@ export const pointInRect = (p: Point, r: Rect) => p.x >= r.x && p.x <= r.x + r.w
 /** Clear of the edge. */
 export const isStrictlyInside = (p: Point, r: Rect) => pointInRect(p, growRect(r, -0.75));
 export const rectsIntersect = (a: Rect, b: Rect) => a.x <= b.x + b.width && a.x + a.width >= b.x && a.y <= b.y + b.height && a.y + a.height >= b.y;
-export const sameRect = (a: Rect, b: Rect) => (["x", "y", "width", "height"] as const).every((key) => Math.abs(a[key] - b[key]) < 0.25);
+export const sameRect = (a: Rect, b: Rect) =>
+  Math.abs(a.x - b.x) < 0.25 && Math.abs(a.y - b.y) < 0.25 && Math.abs(a.width - b.width) < 0.25 && Math.abs(a.height - b.height) < 0.25;
 
 /** Smallest rectangle containing every point. */
 export function boundsOf(points: readonly Point[]): Rect | null {

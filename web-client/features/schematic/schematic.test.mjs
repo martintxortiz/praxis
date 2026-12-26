@@ -427,6 +427,32 @@ test("a dragged connection end finds ports and lines, but not where it would be 
 
 const svg = (body, viewBox = "0 0 40 40") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${body}</svg>`;
 
+test("lines that are kept from the previous layout are the same as new ones", () => {
+  const connections = [
+    line("direct", at("a", "right"), at("b", "left")),
+    line("shaped", at("a", "bottom"), at("b", "bottom"), { waypoints: [{ x: 50, y: 300 }, { x: 650, y: 300 }] }),
+    line("branch", tap("direct", 0.5), at("c", "top")),
+    line("far", at("d", "right"), at("e", "left")),
+  ];
+  const withBlockAt = (x, y, width) =>
+    read([box("a", 0, 0), box("b", 600, 0), box("c", 250, 600), box("d", 0, 2000), box("e", 600, 2000), box("block", x, y, { width })], connections);
+  const places = [
+    [300, 1000, 100],
+    [300, 0, 100],
+    [300, 0, 180],
+    [280, 270, 100],
+    [300, 1000, 100],
+    [300, 1990, 100],
+  ];
+  const layouts = places.map((place) => layoutOf(withBlockAt(...place)).routes);
+  for (const [i, place] of places.entries()) {
+    layoutOf(read([])); // Forgets the kept lines.
+    assert.deepEqual(layouts[i], layoutOf(withBlockAt(...place)).routes, `block at ${place}`);
+  }
+  assert.notDeepEqual(layouts[1].get("direct"), layouts[0].get("direct"));
+  assert.equal(layouts[1].get("far"), layouts[0].get("far"), "a line far away from the change is not worked out again");
+});
+
 test("shapes of an SVG are measured with their transforms", () => {
   const { bounds, shapes } = parseSvg(
     svg('<g transform="translate(10 0) scale(2)" stroke="#000" stroke-width="1"><rect x="1" y="1" width="8" height="4" fill="none"/></g>'),

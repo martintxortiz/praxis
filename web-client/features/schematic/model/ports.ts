@@ -107,10 +107,13 @@ export const endsOf = (connections: readonly Connection[]): ConnectionEnd[] => c
 /** The four default ports of a widget plus any other place where a connection is already attached. */
 export function widgetPorts(placed: PlacedWidget, connections: readonly Connection[]): { end: WidgetEnd; point: Point }[] {
   const ends: WidgetEnd[] = SIDES.map((side) => ({ widgetId: placed.widget.id, side }));
-  for (const end of endsOf(connections)) {
-    if (isTap(end) || end.widgetId !== placed.widget.id || end.t === undefined) continue;
-    const { side, t } = end;
-    if (!ends.some((known) => known.side === side && known.t !== undefined && Math.abs(known.t - t) < 1e-3)) ends.push(end);
+  // Without a list of all ends, because this runs for every selected widget in every frame.
+  for (const connection of connections) {
+    for (const end of [connection.from, connection.to]) {
+      if (isTap(end) || end.widgetId !== placed.widget.id || end.t === undefined) continue;
+      const { side, t } = end;
+      if (!ends.some((known) => known.side === side && known.t !== undefined && Math.abs(known.t - t) < 1e-3)) ends.push(end);
+    }
   }
   return ends.map((end) => ({ end, point: portPoint(placed, end) }));
 }

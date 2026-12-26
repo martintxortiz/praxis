@@ -101,14 +101,19 @@ export function findGridPath(
 function obstacleCosts(axis: Axis, stops: readonly number[], lines: readonly number[], obstacles: readonly Rect[]): Float64Array {
   const costs = new Float64Array(stops.length * lines.length);
   const cross = otherAxis(axis);
+  // Both lists go up, so the steps and lines that an obstacle covers are next to each other.
   const add = (r: Rect, cost: number) => {
     const start = r[axis],
-      end = start + r[LENGTH[axis]];
-    for (const [j, line] of lines.entries()) {
-      if (line <= r[cross] || line >= r[cross] + r[LENGTH[cross]]) continue;
-      for (let i = 0; i + 1 < stops.length && stops[i] < end; i++) {
+      end = start + r[LENGTH[axis]],
+      near = r[cross],
+      far = near + r[LENGTH[cross]];
+    let first = 0;
+    while (first + 1 < stops.length && stops[first + 1] <= start) first++;
+    for (let j = 0; j < lines.length && lines[j] < far; j++) {
+      if (lines[j] <= near) continue;
+      for (let i = first; i + 1 < stops.length && stops[i] < end; i++) {
         const index = j * stops.length + i;
-        if (stops[i + 1] > start && costs[index] < cost) costs[index] = cost;
+        if (costs[index] < cost) costs[index] = cost;
       }
     }
   };
@@ -119,41 +124,46 @@ function obstacleCosts(axis: Axis, stops: readonly number[], lines: readonly num
   return costs;
 }
 
-/** Binary heap: `pop` returns the state with the lowest cost. */
+/** Binary heap: `pop` returns the state with the lowest cost. Two lists of numbers, because an object for each entry is slower. */
 class PriorityQueue {
-  private readonly items: { state: number; cost: number }[] = [];
+  private readonly states: number[] = [];
+  private readonly costs: number[] = [];
 
   get lowestCost() {
-    return this.items.length > 0 ? this.items[0].cost : Infinity;
+    return this.costs.length > 0 ? this.costs[0] : Infinity;
   }
 
   push(state: number, cost: number) {
-    const { items } = this;
-    let i = items.length;
-    items.push({ state, cost });
+    const { states, costs } = this;
+    let i = costs.length;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      if (items[parent].cost <= cost) break;
-      items[i] = items[parent];
+      if (costs[parent] <= cost) break;
+      states[i] = states[parent];
+      costs[i] = costs[parent];
       i = parent;
     }
-    items[i] = { state, cost };
+    states[i] = state;
+    costs[i] = cost;
   }
 
   pop(): number {
-    const { items } = this;
-    const { state } = items[0];
-    const last = items.pop()!;
-    if (items.length === 0) return state;
+    const { states, costs } = this;
+    const lowest = states[0];
+    const state = states.pop()!,
+      cost = costs.pop()!;
+    if (costs.length === 0) return lowest;
     let i = 0;
     for (;;) {
       let child = i * 2 + 1;
-      if (child + 1 < items.length && items[child + 1].cost < items[child].cost) child++;
-      if (child >= items.length || last.cost <= items[child].cost) break;
-      items[i] = items[child];
+      if (child + 1 < costs.length && costs[child + 1] < costs[child]) child++;
+      if (child >= costs.length || cost <= costs[child]) break;
+      states[i] = states[child];
+      costs[i] = costs[child];
       i = child;
     }
-    items[i] = last;
-    return state;
+    states[i] = state;
+    costs[i] = cost;
+    return lowest;
   }
 }

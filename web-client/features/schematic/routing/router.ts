@@ -36,9 +36,12 @@ export const MIN_STUB = 2;
 const ALIGNED = 0.5;
 const SAME_POINT = 0.25;
 const MAX_GRID_OBSTACLES = 32;
-const MAX_KEPT_ROUTES = 2000;
-/** Routes by everything they depend on. While something is dragged, most lines stay the same from one frame to the next. */
-const keptRoutes = new Map<string, readonly Point[]>();
+
+export interface Route {
+  readonly line: readonly Point[];
+  /** A widget outside this area had no influence on the line, and would not have had any with another size either. */
+  readonly reach: Rect;
+}
 
 /** Drops repeated points and points in the middle of a straight line. */
 export function simplify(points: readonly Point[]): Point[] {
@@ -65,13 +68,17 @@ const cornerTowards = (from: RouteEnd, target: Point): Point => {
   return pointOn(axis, target[axis], from.point[otherAxis(axis)]);
 };
 
-export function routeBetween(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]): readonly Point[] {
+export function routeBetween(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]): Route {
   const area = relevantArea(from, to, widgetRects);
+  return { line: lineWithin(area, from, to), reach: area.reach };
+}
+
+function lineWithin(area: Area, from: RouteEnd, to: RouteEnd): readonly Point[] {
   const corners = simpleShapes(from, to).find((shape) => {
     const line = [from.edge, ...shape, to.edge];
     return !area.obstacles.some((r) => lineCrossesRect(line, growRect(r, isRectOf(r, from, to) ? -TOUCH : 1.5)));
   });
-  if (!corners) return routeOnGrid(from, to, area);
+  if (!corners) return searchGrid(from, to, area);
   if (corners.length > 0) return simplify([from.point, ...corners, to.point]);
   // Ports that are a fraction apart still get a level line, not a slanted one.
   const axis = axisOfDirection(from.out);
@@ -102,6 +109,8 @@ function simpleShapes(from: RouteEnd, to: RouteEnd): Point[][] {
 interface Area {
   readonly obstacles: readonly Rect[];
   readonly bounds: Rect;
+  /** The bounds and a little more. No other widget touches it. */
+  readonly reach: Rect;
 }
 
 /** The part of the canvas the route could need: both ends, plus every widget that touches the area found so far. */
@@ -110,11 +119,12 @@ function relevantArea(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]
   if (obstacles.length === 2 && sameRect(obstacles[0], obstacles[1])) obstacles.pop();
   const points = [from.edge, to.edge, step(from.edge, from.out, STUB), step(to.edge, to.out, STUB)];
   let bounds = unionRects([...points.map((p) => ({ ...p, width: 0, height: 0 })), ...obstacles])!;
-  let others = widgetRects.filter((r) => !isRectOf(r, from, to) && !isStrictlyInside(from.edge, r) && !isStrictlyInside(to.edge, r));
+  const isObstacle = (r: Rect) => !isRectOf(r, from, to) && !isStrictlyInside(from.edge, r) && !isStrictlyInside(to.edge, r);
+  let others = widgetRects;
   for (;;) {
     const reach = growRect(bounds, MARGIN + CLEARANCE + 2);
-    const near = others.filter((r) => rectsIntersect(r, reach));
-    if (near.length === 0) return { obstacles, bounds };
+    const near = others.filter((r) => rectsIntersect(r, reach) && isObstacle(r));
+    if (near.length === 0) return { obstacles, bounds, reach };
     obstacles.push(...near);
     bounds = unionRects([bounds, ...near])!;
     others = others.filter((r) => !rectsIntersect(r, reach));
@@ -133,16 +143,6 @@ function stubLength(end: RouteEnd, obstacles: readonly Rect[]): number {
   const gap = Math.min(...gaps);
   if (gap >= STUB * 2) return STUB;
   return gap <= 1 ? 0 : gap / 2;
-}
-
-function routeOnGrid(from: RouteEnd, to: RouteEnd, area: Area): readonly Point[] {
-  const key = JSON.stringify([from, to, area.obstacles]);
-  const kept = keptRoutes.get(key);
-  if (kept) return kept;
-  const route = searchGrid(from, to, area);
-  if (keptRoutes.size >= MAX_KEPT_ROUTES) keptRoutes.clear();
-  keptRoutes.set(key, route);
-  return route;
 }
 
 function searchGrid(from: RouteEnd, to: RouteEnd, { obstacles, bounds }: Area): Point[] {
@@ -212,5 +212,5 @@ export function routeToPoint(from: RouteEnd, target: Point, widgetRects: readonl
   }
   const axis = axisOf(edge, target);
   const [before, after] = axis === "x" ? (["left", "right"] as const) : (["top", "bottom"] as const);
-  return routeBetween(from, freeEnd(target, target[axis] >= edge[axis] ? before : after), widgetRects);
+  return routeBetween(from, freeEnd(target, target[axis] >= edge[axis] ? before : after), widgetRects).line;
 }
