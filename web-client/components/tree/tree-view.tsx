@@ -3,18 +3,20 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { AddAlt, CollapseAll, SettingsAdjust } from "@carbon/icons-react";
 import Link from "next/link";
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
-import { TreeBranch, treeIndent } from "@/components/ui/tree-row";
+import { rowsHeight, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { toggled } from "@/lib/values";
 import { RowContent, rowClass, type RowLook } from "./row";
-import { ROOT, ancestorsOf, flatten, rowAfterKey, searchTree, type Drop, type Tree, type TreeNode } from "./tree";
+import { ROOT, ancestorsOf, flatten, isWithin, rowAfterKey, rowsOf, searchTree, type Drop, type Tree, type TreeNode, type TreeRow } from "./tree";
 import { TreeMenu, type CopiedField, type TreeActions } from "./tree-menu";
 import { withDrop, withOpened, type TreePrefs } from "./tree-prefs";
+import { useRowsInView } from "./use-rows-in-view";
 import { useTreeDrag } from "./use-tree-drag";
 import type { SetTreePrefs } from "./use-tree-prefs";
 import { useTreeSelection } from "./use-tree-selection";
@@ -61,10 +63,10 @@ export function TreeView({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const isSearching = query.trim() !== "";
-  const { shown, visible, closedIds } = useMemo(() => {
+  const { rows, visible, closedIds } = useMemo(() => {
     const closedIds = new Set(isSearching ? [] : prefs.collapsed);
-    const shown = searchTree(tree.roots, query, label);
-    return { shown, visible: flatten(shown, (id) => !closedIds.has(id)), closedIds };
+    const rows = rowsOf(searchTree(tree.roots, query, label), (id) => !closedIds.has(id));
+    return { rows, visible: rows.map((row) => row.node), closedIds };
   }, [tree, query, isSearching, prefs.collapsed, label]);
   const isOpen = (id: string) => !closedIds.has(id);
 
@@ -75,6 +77,10 @@ export function TreeView({
   /** The tree is one tab stop: the row that had the focus last, otherwise the open item. The arrow keys do the rest. */
   const isVisible = (id?: string) => visible.some((node) => node.id === id);
   const tabStopId = [focusedId, activeId].find(isVisible) ?? visible[0]?.id;
+
+  /** Only the rows in view are rendered, and the tab stop, because the browser takes the focus away from a row that is removed. */
+  const { scrollRef, first, end } = useRowsInView(rows.length);
+  const shown = rows.map((row, index) => ({ row, index })).filter(({ row, index }) => (index >= first && index < end) || row.node.id === tabStopId);
 
   const selection = useTreeSelection(visible);
   const drag = useTreeDrag({
@@ -150,18 +156,18 @@ export function TreeView({
     } else {
       const next = rowAfterKey(visible, rowId, e.key);
       if (!next) return;
-      e.currentTarget.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(next.id)}"]`)?.focus();
+      flushSync(() => setFocusedId(next.id)); // Renders the row if it was out of view.
+      containerRef.current?.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(next.id)}"]`)?.focus();
       if (e.shiftKey) selection.selectRange(next.id, false, rowId);
       else selection.select(hrefOf || next.isGroup ? [] : [next.id], next.id);
     }
     e.preventDefault();
   };
 
-  const renderRow = (node: TreeNode, depth: number, hasFolderBeside: boolean, position: { index: number; count: number }): ReactNode => {
+  const renderRow = ({ node, depth, position, siblingCount, hasFolderBeside }: TreeRow, index: number) => {
     const { id, isGroup, children } = node;
     const isPending = pendingIds.has(id);
     const isActive = Boolean(hrefOf) && activeId === id;
-    const isDragged = drag.draggedIds.has(id);
     const dropAt = drag.target?.id === id ? drag.target.position : null;
     const look: RowLook = {
       isSelected: selection.selectedIds.has(id),
@@ -176,13 +182,13 @@ export function TreeView({
       role: "treeitem",
       tabIndex: id === tabStopId ? 0 : -1,
       "aria-level": depth + 1,
-      "aria-posinset": position.index + 1,
-      "aria-setsize": position.count,
+      "aria-posinset": position,
+      "aria-setsize": siblingCount,
       "aria-selected": look.isSelected,
       "aria-busy": isPending,
       draggable: !isPending && (!isSearching || (!isGroup && Boolean(onDragOut))),
-      style: { paddingLeft: treeIndent(depth) },
-      className: cn(rowClass(look), !isGroup && isDragged && "opacity-40"),
+      style: { position: "absolute" as const, top: rowsHeight(index), paddingLeft: treeIndent(depth) },
+      className: cn(rowClass(look), isWithin(tree, id, drag.draggedIds) && "opacity-40"),
       children: <RowContent node={node} look={look} depth={depth} isOpen={isOpen(id)} isPending={isPending} hasFolderBeside={hasFolderBeside} />,
       onClick: (e: React.MouseEvent) => {
         if (!selection.clickWithKeys(id, e)) clickRow(node);
@@ -190,6 +196,7 @@ export function TreeView({
       onDragStart: (e: React.DragEvent) => {
         const ids = selection.selectedIds.has(id) ? selection.selectedIds : new Set([id]);
         drag.start(ids);
+        setFocusedId(id); // Keeps the row when the tree scrolls, because the browser only reports the end of the drag to a row that exists.
         e.dataTransfer.setData("text/plain", [...ids].join());
         e.dataTransfer.effectAllowed = onDragOut?.(ids, e.dataTransfer) ? "copyMove" : "move";
       },
@@ -204,18 +211,21 @@ export function TreeView({
         <button key={id} type="button" {...row} />
       );
     }
-    return (
-      <div key={id} className={cn("flex flex-col gap-px", isDragged && "opacity-40")}>
-        <button type="button" aria-expanded={children.length > 0 ? isOpen(id) : undefined} {...row} />
-        {children.length > 0 && isOpen(id) && <TreeBranch indent={treeIndent(depth)}>{renderRows(children, depth + 1)}</TreeBranch>}
-      </div>
-    );
+    return <button key={id} type="button" aria-expanded={children.length > 0 ? isOpen(id) : undefined} {...row} />;
   };
 
-  const renderRows = (nodes: readonly TreeNode[], depth = 0): ReactNode => {
-    const hasFolder = nodes.some((node) => node.isGroup);
-    return nodes.map((node, index) => renderRow(node, depth, hasFolder, { index, count: nodes.length }));
-  };
+  /** A line beside the contents of an open folder, which shows how far the folder reaches. */
+  const renderBranch = ({ node, depth, contentCount }: TreeRow, index: number) =>
+    contentCount > 0 &&
+    index < end &&
+    index + contentCount >= first && (
+      <span
+        key={`branch ${node.id}`}
+        aria-hidden="true"
+        className={cn("pointer-events-none absolute w-px bg-line-subtle", isWithin(tree, node.id, drag.draggedIds) && "opacity-40")}
+        style={{ left: treeIndent(depth) + 8, top: rowsHeight(index + 1), height: `calc(${rowsHeight(contentCount)} - 1px)` }}
+      />
+    );
 
   return (
     <>
@@ -245,17 +255,21 @@ export function TreeView({
           }}
           className="flex min-h-0 flex-1 flex-col"
         >
-          {shown.length > 0 ? (
-            <ScrollArea className="px-1 pb-1">
+          {rows.length > 0 ? (
+            <ScrollArea ref={scrollRef} className="px-1 pb-1">
               <div
                 role="tree"
                 aria-label={label}
                 aria-multiselectable
                 onFocus={(e) => setFocusedId(rowIdOf(e.target))}
-                className="flex flex-col gap-px"
+                className="relative"
+                style={{ height: rowsHeight(rows.length) }}
               >
-                {renderRows(shown)}
-                {drag.target?.id === ROOT && <div aria-hidden="true" className="pointer-events-none mx-1.5 mt-0.5 h-0.5 rounded-full bg-accent" />}
+                {rows.map(renderBranch)}
+                {shown.map(({ row, index }) => renderRow(row, index))}
+                {drag.target?.id === ROOT && (
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-x-1.5 top-full mt-0.5 h-0.5 rounded-full bg-accent" />
+                )}
               </div>
             </ScrollArea>
           ) : (

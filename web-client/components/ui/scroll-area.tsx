@@ -1,13 +1,13 @@
 "use client";
 
 import { ScrollArea as BaseScrollArea } from "@base-ui/react/scroll-area";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { cn } from "@/lib/cn";
 
 /** Fills the rest of its container, and scrolls with the scrollbar of the browser, like the pages, dialogs and text areas. */
-export const ScrollArea = ({ children, className }: { children: ReactNode; className?: string }) => (
+export const ScrollArea = ({ children, className, ref }: { children: ReactNode; className?: string; ref?: Ref<HTMLDivElement> }) => (
   // Not a tab stop of its own: there is always a control inside, and moving the focus to one scrolls to it.
-  <div tabIndex={-1} className={cn("min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none", className)}>
+  <div ref={ref} tabIndex={-1} className={cn("min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none", className)}>
     {children}
   </div>
 );

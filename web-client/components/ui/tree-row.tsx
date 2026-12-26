@@ -9,6 +9,13 @@ export const TREE_ROW = cn(
   FOCUS_RING,
 );
 
+/** Height of `TREE_ROW`, which is `h-6.5`. There is one pixel between rows. */
+const ROW_REM = 1.625;
+/** How far `count` rows reach, for rows that are placed one by one. */
+export const rowsHeight = (count: number) => `calc(${count} * (${ROW_REM}rem + 1px))`;
+/** The same for one row, in pixels. */
+export const rowHeight = () => ROW_REM * parseFloat(getComputedStyle(document.documentElement).fontSize) + 1;
+
 const INDENT = 23;
 
 export const treeIndent = (depth: number, base = 6) => base + depth * INDENT;

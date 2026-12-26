@@ -60,7 +60,8 @@ export function ancestorsOf(tree: Tree, id: string): TreeNode[] {
 }
 
 /** True when the node is one of `ids`, or inside one of them. */
-const isWithin = (tree: Tree, id: string, ids: ReadonlySet<string>) => ids.has(id) || ancestorsOf(tree, id).some((ancestor) => ids.has(ancestor.id));
+export const isWithin = (tree: Tree, id: string, ids: ReadonlySet<string>) =>
+  ids.has(id) || ancestorsOf(tree, id).some((ancestor) => ids.has(ancestor.id));
 
 /** The nodes with these ids from top to bottom, without those inside another one of them: they come along with it. */
 export const topmost = (tree: Tree, ids: ReadonlySet<string>): TreeNode[] =>
@@ -69,6 +70,28 @@ export const topmost = (tree: Tree, ids: ReadonlySet<string>): TreeNode[] =>
 /** Every node from top to bottom, skipping what is inside closed folders. */
 export const flatten = (nodes: readonly TreeNode[], isOpen: (id: string) => boolean = () => true): TreeNode[] =>
   nodes.flatMap((node) => [node, ...(isOpen(node.id) ? flatten(node.children, isOpen) : [])]);
+
+export interface TreeRow {
+  readonly node: TreeNode;
+  readonly depth: number;
+  /** Its place in its folder, starting at 1. */
+  readonly position: number;
+  /** How many items its folder has. */
+  readonly siblingCount: number;
+  /** Whether its folder has other folders in it. */
+  readonly hasFolderBeside: boolean;
+  /** How many of the rows below it are inside it. */
+  readonly contentCount: number;
+}
+
+/** The rows of the tree from top to bottom, skipping what is inside closed folders. */
+export function rowsOf(nodes: readonly TreeNode[], isOpen: (id: string) => boolean, depth = 0): TreeRow[] {
+  const hasFolderBeside = nodes.some((node) => node.isGroup);
+  return nodes.flatMap((node, index) => {
+    const contents = isOpen(node.id) ? rowsOf(node.children, isOpen, depth + 1) : [];
+    return [{ node, depth, position: index + 1, siblingCount: nodes.length, hasFolderBeside, contentCount: contents.length }, ...contents];
+  });
+}
 
 /** The nodes that match, with the folders they are in. A search with a "/" also looks at whole paths. */
 export function searchTree(nodes: readonly TreeNode[], query: string, rootLabel = ""): readonly TreeNode[] {

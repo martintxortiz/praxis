@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readTreePrefs, withDrop } from "./tree-prefs.ts";
-import { ROOT, buildTree, dropPosition, flatten, resolveDrop, rowAfterKey, searchTree, topmost } from "./tree.ts";
+import { ROOT, buildTree, dropPosition, flatten, resolveDrop, rowAfterKey, rowsOf, searchTree, topmost } from "./tree.ts";
 
 const item = (id, parentId = ROOT, isGroup = false, key = "") => ({ id, parentId, name: id, key, isGroup });
 const ITEMS = [
@@ -30,6 +30,26 @@ test("items are listed under their folders, in the saved order first", () => {
     flatten(tree.roots, (id) => id !== "tanks").map((node) => node.id),
     ["tanks", "loose"],
   );
+});
+
+test("every row knows its place, and how many rows below it are inside it", () => {
+  const rows = (isOpen) =>
+    rowsOf(tree.roots, isOpen).map((row) => [row.node.id, row.depth, row.position, row.siblingCount, row.hasFolderBeside, row.contentCount]);
+  assert.deepEqual(rows(() => true), [
+    ["tanks", 0, 1, 2, true, 4],
+    ["lox", 1, 1, 3, true, 0],
+    ["ch4", 1, 2, 3, true, 0],
+    ["inner", 1, 3, 3, true, 1],
+    ["deep", 2, 1, 1, false, 0],
+    ["loose", 0, 2, 2, true, 0],
+  ]);
+  assert.deepEqual(rows((id) => id !== "inner").map(([id, , , , , contentCount]) => [id, contentCount]), [
+    ["tanks", 3],
+    ["lox", 0],
+    ["ch4", 0],
+    ["inner", 0],
+    ["loose", 0],
+  ]);
 });
 
 test("searching keeps the folders of what matches", () => {
