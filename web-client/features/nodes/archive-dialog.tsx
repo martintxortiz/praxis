@@ -3,7 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useState, useTransition, type FormEvent } from "react";
 import type { TreeNode } from "@/components/tree/tree";
-import { DialogError, DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
+import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
 import { CheckboxControl } from "@/components/ui/form-controls";
 import { DIALOG_FIELD } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
@@ -38,7 +38,7 @@ export function ArchiveDialog({
         if (problem) setError(problem);
         else onOpenChange(false);
       } else if (problem) {
-        showToast({ type: "error", text: `Couldn’t archive ${single ? single.name : `${nodes.length} items`}. ${problem}` });
+        showToast({ type: "error", title: `Couldn’t archive ${single ? single.name : `${nodes.length} items`}`, text: problem });
       }
     });
   };
@@ -61,9 +61,8 @@ export function ArchiveDialog({
               <span className="text-neutral-100">Also archive everything inside</span>
             </label>
           )}
-          <DialogError message={error} />
         </div>
-        <DialogFooter submitLabel="Archive" pending={isPending} autoFocusSubmit />
+        <DialogFooter submitLabel="Archive" message={error} pending={isPending} autoFocusSubmit />
       </form>
     </ModalDialog>
   );

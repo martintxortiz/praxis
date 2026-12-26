@@ -33,7 +33,18 @@ test("a saved schematic loads and saves back to the same content", () => {
   const content = {
     components: [
       box("tank", 0, 0, { fillColor: "#112233", label: "LOX", showLabel: true }),
-      { kind: "asset", asset: "flow-valve", id: "valve", x: 200, y: 0, width: 40, height: 40, rotation: 90, command: "valve_cmd", channel: "valve_state" },
+      {
+        kind: "asset",
+        asset: "flow-valve",
+        id: "valve",
+        x: 200,
+        y: 0,
+        width: 40,
+        height: 40,
+        rotation: 90,
+        command: "valve_cmd",
+        channel: "valve_state",
+      },
       { id: "value", channel: "p_lox", title: "Pressure", x: 0, y: 200, borderWidth: 3 },
       { kind: "label", label: "Title", id: "label", x: 0, y: 300 },
     ],
@@ -134,15 +145,23 @@ test("an edit changes only the items that have the property, and nothing when th
 });
 
 test("pressing a control of a widget turns that control on, inside the widget's own area", () => {
-  for (const [kind, count] of [["sequence", 3], ["label", 0]]) {
+  for (const [kind, count] of [
+    ["sequence", 3],
+    ["label", 0],
+  ]) {
     const widget = createWidget(kind, { x: 0, y: 0 });
     const controls = controlsOf({ widget, rect: rectOf(widget) });
     assert.equal(controls.length, count);
     controls.forEach(({ change, rect }, index) => {
       const pressed = { ...widget, ...change };
-      assert.deepEqual(controlsOf({ widget: pressed, rect: rectOf(pressed) }).map(({ isOn }) => isOn), controls.map((_, i) => i === index));
+      assert.deepEqual(
+        controlsOf({ widget: pressed, rect: rectOf(pressed) }).map(({ isOn }) => isOn),
+        controls.map((_, i) => i === index),
+      );
       const outer = rectOf(widget);
-      assert.ok(rect.x >= outer.x && rect.x + rect.width <= outer.x + outer.width && rect.y >= outer.y && rect.y + rect.height <= outer.y + outer.height);
+      assert.ok(
+        rect.x >= outer.x && rect.x + rect.width <= outer.x + outer.width && rect.y >= outer.y && rect.y + rect.height <= outer.y + outer.height,
+      );
     });
   }
 });
@@ -158,7 +177,10 @@ test("a control that sends a command only shows the state that is reported, and 
     const controls = () => controlsOf({ widget, rect: rectOf(widget) });
     const before = controls().map(({ isOn }) => isOn);
     view.pressControl(widget.id, controls()[index]);
-    assert.deepEqual(controls().map(({ isOn }) => isOn), before);
+    assert.deepEqual(
+      controls().map(({ isOn }) => isOn),
+      before,
+    );
     return { shown: before, sent: sent.pop() };
   };
   const command = "lamp_on_cmd";

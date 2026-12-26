@@ -37,10 +37,21 @@ class Device:
     The connection is kept open in the background. Values are kept until the API has stored them, also while it is offline.
     """
 
-    def __init__(self, device_id: int, url: str = "ws://127.0.0.1:8000/api/v1/ws/ingest"):
-        """`device_id` is shown next to the device in Praxis."""
+    def __init__(
+        self,
+        device_id: int,
+        url: str = "ws://127.0.0.1:8000/api/v1/ws/ingest",
+        *,
+        on_connection_lost: Callable[[], None] | None = None,
+    ):
+        """`device_id` is shown next to the device in Praxis.
+
+        `on_connection_lost` is called when nobody can send commands anymore, to put the hardware in a safe state. The device
+        only connects again once it has returned, so that no new command can arrive in the meantime.
+        """
         if not re.fullmatch(r"[1-9][0-9]{9}", str(device_id)):
             raise ValueError(f"{device_id!r} is not a device ID, which has 10 digits")
+        self._on_connection_lost = on_connection_lost
         self._types: dict[str, type] = {}
         self._new_channels: dict[str, dict[str, str]] = {}  # sent along with the next frame
         self._frames: deque[tuple[int, str]] = deque()  # not stored by the API yet
@@ -155,6 +166,7 @@ class Device:
 
     def _run(self, url: str) -> None:
         while True:
+            was_connected = False
             try:
                 # Values from before this connection are stored, but not shown as live.
                 with connect(
@@ -165,6 +177,7 @@ class Device:
                     close_timeout=1,
                 ) as socket:
                     logger.info("Connected")
+                    was_connected = True
                     with self._changed:
                         self._sent = 0
                         self._outbox = deque([self._announcement()] if self._commands else [])
@@ -183,6 +196,11 @@ class Device:
                     logger.warning("Dropped command %s: its connection was lost before it started", command.name)
                 self._waiting.clear()
                 self._outbox = deque()
+            if was_connected and self._on_connection_lost:
+                try:
+                    self._on_connection_lost()
+                except Exception:
+                    logger.exception("on_connection_lost failed, so the hardware may not be in a safe state")
             time.sleep(RETRY_SECONDS)
 
     def _next_message(self) -> str:

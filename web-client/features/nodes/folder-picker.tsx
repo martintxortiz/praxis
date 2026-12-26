@@ -141,7 +141,7 @@ export function FolderPicker({
           className={BARE_INPUT}
         />
       </label>
-      <ScrollArea className="rounded-[2px] bg-field" contentClassName="p-1">
+      <ScrollArea className="rounded-[2px] bg-field p-1">
         {hasMatches ? (
           <div role="tree" aria-label="Save in" aria-required onKeyDown={handleKey}>
             {renderFolder(shownRoot, 0)}

@@ -54,7 +54,8 @@ export interface NodeChanges {
 }
 
 export const fetchNode = async (id: string) => readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`));
-export const patchNode = async (id: string, changes: NodeChanges) => readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`, "PATCH", changes));
+export const patchNode = async (id: string, changes: NodeChanges) =>
+  readStoredNode(await request(`/nodes/${encodeURIComponent(id)}`, "PATCH", changes));
 export const postNode = async (node: NodeChanges & { readonly type: string }) => readStoredNode(await request("/nodes", "POST", node));
 
 export async function fetchNodes<T extends TreeName>(tree: T): Promise<Result<Node<T>[]>> {

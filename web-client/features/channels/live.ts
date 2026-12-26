@@ -1,5 +1,5 @@
 import { isFiniteNumber, isRecord, parseJson } from "../../lib/values.ts";
-import type { TelemetrySource, TelemetryValue } from "./telemetry.ts";
+import type { TelemetryValue } from "./telemetry.ts";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
@@ -43,18 +43,8 @@ export function createLiveSource(initialUrl = "") {
   function setUrl(nextUrl: string) {
     if (!nextUrl || nextUrl === url) return;
     url = nextUrl;
-    clearTimeout(silenceTimer);
-    clearTimeout(retryTimer);
-    if (socket) {
-      const previous = socket;
-      socket = null;
-      previous.close();
-      const lost = [...values.keys()];
-      values.clear();
-      for (const channel of lost) notify(channel);
-    }
-    state = "connecting";
-    notifyState();
+    close("connecting");
+    notifyState(); // The address changed, also when the state did not.
     if (isStarted) connect();
   }
 
@@ -98,18 +88,23 @@ export function createLiveSource(initialUrl = "") {
     silenceTimer = setTimeout(disconnect, SILENCE_MS);
   }
 
-  /** Does not wait for the browser to report the socket as closed, because that can take minutes on a dead connection. */
   function disconnect() {
-    clearTimeout(silenceTimer);
     wasLost = true;
+    close("disconnected");
+    retryTimer = setTimeout(connect, RETRY_MS);
+  }
+
+  /** Does not wait for the browser to report the socket as closed, because that can take minutes on a dead connection. */
+  function close(next: ConnectionState) {
+    clearTimeout(silenceTimer);
+    clearTimeout(retryTimer);
     const closed = socket;
     socket = null;
     closed?.close();
     const lost = [...values.keys()];
     values.clear();
-    setState("disconnected");
+    setState(next);
     for (const channel of lost) notify(channel);
-    retryTimer = setTimeout(connect, RETRY_MS);
   }
 
   function receive(data: unknown) {
@@ -156,10 +151,12 @@ export function createLiveSource(initialUrl = "") {
     return () => void set.delete(listener);
   };
 
-  const source: TelemetrySource = {
-    latest: (channel) => values.get(channel),
-    time: (channel) => times.get(channel),
-    subscribe(channel, listener) {
+  return {
+    latest: (channel: string) => values.get(channel),
+    /** When the latest value was measured, in Unix milliseconds by the clock of the device. */
+    time: (channel: string) => times.get(channel),
+    /** Calls `listener` whenever the channel has a new value. Returns the function that stops it. */
+    subscribe(channel: string, listener: () => void) {
       const channelListeners = listeners.get(channel) ?? new Set();
       if (channelListeners.size === 0) queueChoice();
       listeners.set(channel, channelListeners.add(listener));
@@ -172,10 +169,6 @@ export function createLiveSource(initialUrl = "") {
         queueChoice();
       };
     },
-  };
-
-  return {
-    ...source,
     get url() {
       return url;
     },

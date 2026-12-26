@@ -1,7 +1,7 @@
 /** Class names shared by several controls, so they keep the same look. */
 
 /** Outline of the control that has the keyboard focus. */
-export const FOCUS_RING = "focus-visible:outline-1 focus-visible:outline-neutral-400";
+export const FOCUS_RING = "focus-visible:outline-1 focus-visible:outline-accent";
 
 export const FADE = "transition-opacity duration-100 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0";
 
@@ -19,7 +19,7 @@ export const DIALOG_FIELD = "rounded-[2px] bg-field hover:bg-field-hover disable
 /** Text field. Add one of the backgrounds above, and a height. */
 export const INPUT = `${FOCUS_RING} w-full min-w-0 px-2 text-[13px] text-neutral-100 placeholder:text-neutral-400 disabled:cursor-not-allowed disabled:opacity-60`;
 /** Text field that shares its box with something else, such as a unit. The box shows the focus instead of the input. */
-export const INPUT_BOX = "flex h-7 min-w-0 items-center has-[input:focus]:outline-1 has-[input:focus]:outline-neutral-400";
+export const INPUT_BOX = "flex h-7 min-w-0 items-center has-[input:focus]:outline-1 has-[input:focus]:outline-accent";
 export const BARE_INPUT = "w-full min-w-0 bg-transparent text-[13px] text-neutral-100 outline-none placeholder:text-neutral-400";
 
 export const BUTTON = `${FOCUS_RING} inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] bg-surface-raised px-3 text-[13px] whitespace-nowrap text-neutral-200 hover:bg-surface-raised-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-surface-raised`;

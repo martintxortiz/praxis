@@ -1,12 +1,15 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type FormEvent } from "react";
 import type { TreeNode } from "@/components/tree/tree";
-import { DialogError, DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
+import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
 import { FieldRow, SelectControl } from "@/components/ui/form-controls";
 import { DIALOG_FIELD, INPUT, SECTION_HEADER } from "@/components/ui/styles";
-import { showToast } from "@/components/ui/toast";
+import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { CONNECTION_LOST } from "@/lib/result";
+import { itemPath } from "@/lib/routes";
 import { createNode, moveNodes, updateNode } from "./actions";
 import { FolderPicker, hasFolder, type RootFolder } from "./folder-picker";
 import { hasUnit, isChannelKey, isChannelType, toChannelKey, type DataType, type Node, type NodeType, type Priority, type TreeName } from "./node";
@@ -14,6 +17,23 @@ import { DATA_TYPE_OPTIONS, NODE_TREES, NODE_TYPES, PRIORITY_OPTIONS, typeOption
 
 const TEXT_FIELD = cn(DIALOG_FIELD, INPUT);
 const HEADING = cn(SECTION_HEADER, "bg-surface-section");
+
+/** Only after an edit: a new item shows up in the tree, but a new description, unit or priority shows nowhere. */
+export function updatedToast(treeName: TreeName, type: NodeType, name: string): ToastOptions {
+  const { itemName } = NODE_TREES[treeName];
+  const kind = type === "COMMAND" || type === "GROUP" ? NODE_TYPES[type].label : itemName[0].toUpperCase() + itemName.slice(1);
+  return { type: "success", text: `${kind} ${name} updated.` };
+}
+export const notSavedToast = (verb: "save" | "create", name: string, error: string): ToastOptions => ({
+  type: "error",
+  title: `Couldn’t ${verb} ${name}`,
+  text: error,
+});
+export const notGroupedToast = (name: string, error: string): ToastOptions => ({
+  type: "error",
+  title: `${name} was created, but not everything was moved into it`,
+  text: error,
+});
 
 /** Creates a node, edits an existing one, or puts existing ones in a new group. */
 export function NodeDialog({
@@ -38,6 +58,8 @@ export function NodeDialog({
   onSaved: (parentId: string, createdId?: string) => void;
 }) {
   const id = useId();
+  const router = useRouter();
+  const { tab, hasPages } = NODE_TREES[treeName];
   const options = typeOptions(treeName);
   const [type, setType] = useState<NodeType>(grouped ? "GROUP" : edited && edited.type !== "ROOT" ? edited.type : options[0].value);
   // Null until the user chooses, so that the suggestion follows the type.
@@ -73,15 +95,21 @@ export function NodeDialog({
       const result = await saving.catch(() => CONNECTION_LOST);
       if (!result.ok) {
         if (isOpenRef.current) setError(result.error);
-        else showToast({ type: "error", text: `Couldn’t ${edited ? "save" : "create"} ${name}. ${result.error}` });
+        else showToast(notSavedToast(edited ? "save" : "create", name, result.error));
         return;
       }
       if (grouped && result.value) {
-        const moved = await moveNodes(grouped.map((node) => node.id), result.value).catch(() => CONNECTION_LOST);
+        const moved = await moveNodes(
+          grouped.map((node) => node.id),
+          result.value,
+        ).catch(() => CONNECTION_LOST);
         // The group exists by now, so trying again here would make a second one.
-        if (!moved.ok) showToast({ type: "error", text: `${name} was created, but not everything was moved into it. ${moved.error}` });
+        if (!moved.ok) showToast(notGroupedToast(name, moved.error));
       }
+      if (edited) showToast(updatedToast(treeName, type, name));
       onSaved(parentId, result.value);
+      // Whoever closed the dialog in the meantime went on with something else.
+      if (result.value && type !== "GROUP" && hasPages && isOpenRef.current) router.push(itemPath(tab, result.value));
       if (isOpenRef.current) onOpenChange(false); // Otherwise this could close a dialog that was opened later.
     });
   };
@@ -181,12 +209,9 @@ export function NodeDialog({
           <FieldRow label="Save in" isRequired className="min-h-28 flex-1 [contain:size]">
             <FolderPicker root={root} value={parentId} excludedIds={excludedIds} onChange={setParentId} />
           </FieldRow>
-          <DialogError message={error} />
         </div>
-        <DialogFooter submitLabel={edited ? "Save" : "Create"} disabled={!canSave} pending={isPending} />
+        <DialogFooter submitLabel={edited ? "Save" : "Create"} message={error} disabled={!canSave} pending={isPending} />
       </form>
     </ModalDialog>
   );
 }
-
-const CONNECTION_LOST = { ok: false, error: "Couldn’t reach the server." } as const;

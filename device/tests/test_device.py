@@ -156,6 +156,31 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in results(2)], ["7"], "results of a lost connection are not sent later")
         self.assertEqual(called, [True, False, True], "a command that waited while the connection was lost does not run")
 
+    def test_a_lost_connection_is_handled_before_the_next_one(self) -> None:
+        events: list[str] = []
+        done = threading.Event()
+
+        def api(socket: ServerConnection) -> None:
+            events.append("connected")
+            if events.count("connected") == 3:
+                done.set()
+            socket.recv(timeout=5)  # returning closes the connection
+
+        def make_safe() -> None:
+            events.append("lost")
+            time.sleep(0.2)
+            events.append("safe")
+            raise RuntimeError("must not stop the device from connecting again")
+
+        with patch("device.device.RETRY_SECONDS", 0.05), serve(api, "127.0.0.1", 0) as server:
+            url = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
+            Device(2000000001, NOWHERE, on_connection_lost=lambda: events.append("never connected"))
+            Device(2000000001, url, on_connection_lost=make_safe)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.assertTrue(done.wait(10), events)
+            self.assertEqual(events[:7], ["connected", "lost", "safe", "connected", "lost", "safe", "connected"])
+            server.shutdown()
+
     def test_critical_commands_do_not_wait_and_late_ones_never_run(self) -> None:
         inbox: list[dict] = []
         sockets: list[ServerConnection] = []

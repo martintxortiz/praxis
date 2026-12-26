@@ -1,41 +1,50 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore, useTransition } from "react";
-import { ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
-import { BUTTON } from "@/components/ui/styles";
+import { useCallback, useId, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
+import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
+import { FieldRow, SelectControl } from "@/components/ui/form-controls";
+import type { Message } from "@/components/ui/message";
+import { DIALOG_FIELD, INPUT } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
-import { outcomeToasts, sendCommand, type CommandOutcome } from "./commands";
+import type { DataType } from "@/features/nodes/node";
+import { cn } from "@/lib/cn";
+import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue, sendCommand } from "./commands";
 import { formatTelemetry, telemetry } from "./telemetry";
 
-const OUTCOMES: Record<CommandOutcome["outcome"], { readonly text: string; readonly className: string }> = {
-  succeeded: { text: "Confirmed", className: "text-connected" },
-  failed: { text: "Failed", className: "text-danger" },
-  unknown: { text: "Unknown, it may have been executed", className: "text-connecting" },
-  rejected: { text: "Not sent", className: "text-danger" },
-};
-
-/** Sends an on/off command. Shows how the request ended apart from the state that is measured. */
+/** Sends a value with a command. Shows how the request ended apart from the state that is measured. */
 export function CommandDialog({
   isOpen,
   onOpenChange,
   commandKey,
+  dataType,
   stateKey,
+  send = sendCommand,
 }: {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   commandKey: string;
+  /** What the command takes. */
+  dataType: DataType;
   /** The channel that measures what the command changes, if there is one. */
   stateKey?: string;
+  /** Only replaced on the test page. */
+  send?: typeof sendCommand;
 }) {
-  const [last, setLast] = useState<(CommandOutcome & { readonly value: boolean }) | null>(null);
+  const id = useId();
+  // Nothing is chosen at first, so that nobody sends a value they did not pick.
+  const [text, setText] = useState("");
+  const [message, setMessage] = useState<Message | null>(null);
   const [isPending, startSending] = useTransition();
   const isOpenRef = useIsOpenRef(isOpen);
+  const value = parseCommandValue(dataType, text);
 
-  const send = (value: boolean) => {
-    setLast(null);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (value === undefined || isPending) return;
+    setMessage(null);
     startSending(async () => {
-      const result = await sendCommand(commandKey, value);
-      if (isOpenRef.current) return setLast({ ...result, value });
+      const result = await send(commandKey, value);
+      if (isOpenRef.current) return setMessage(describeOutcome(commandKey, value, result));
       const { success, problem } = outcomeToasts(commandKey, value, result);
       if (success) showToast(success);
       if (problem) showToast(problem);
@@ -43,43 +52,90 @@ export function CommandDialog({
   };
 
   return (
-    <ModalDialog open={isOpen} onOpenChange={onOpenChange} title={<span className="font-mono">{commandKey}</span>} size="sm">
-      <div className="flex flex-col gap-3 px-2 pt-2">
-        <div className="grid grid-cols-2 gap-2">
-          {[false, true].map((value) => (
-            <button key={String(value)} type="button" disabled={isPending} onClick={() => send(value)} className={BUTTON}>
-              Send {formatTelemetry(value)}
-            </button>
-          ))}
-        </div>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-          <dt className="text-neutral-400">Request</dt>
-          <dd role="status" className="break-words">
-            {isPending && "Waiting for an answer…"}
-            {!isPending && !last && "--"}
-            {!isPending && last && (
-              <>
-                {formatTelemetry(last.value)}: <span className={OUTCOMES[last.outcome].className}>{OUTCOMES[last.outcome].text}</span>
-                {last.devices > 1 && `, by ${last.confirmed} of ${last.devices} devices`}
-                {last.error && <span className="block text-neutral-400">{last.error}</span>}
-              </>
-            )}
-          </dd>
+    <ModalDialog
+      open={isOpen}
+      onOpenChange={onOpenChange}
+      title={
+        <>
+          Send <span className="font-bold">{commandKey}</span>
+        </>
+      }
+      size="sm"
+    >
+      <form onSubmit={submit}>
+        <div className="flex flex-col gap-2 pt-2">
+          <FieldRow label="Value" id={id} isRequired>
+            <ValueControl id={id} dataType={dataType} text={text} onChange={setText} />
+          </FieldRow>
           {stateKey && (
-            <>
-              <dt className="font-mono text-neutral-400">{stateKey}</dt>
-              <dd className="font-mono">
+            <FieldRow label="State">
+              <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2 font-mono">
+                <span className="truncate text-neutral-300">{stateKey}</span>
                 <LiveValue channel={stateKey} />
-              </dd>
-            </>
+              </div>
+            </FieldRow>
           )}
-        </dl>
-      </div>
+        </div>
+        {/* Not "Cancel", because closing the dialog does not stop a command that was sent. */}
+        <DialogFooter submitLabel="Send" closeLabel="Close" message={message} disabled={value === undefined} pending={isPending} />
+      </form>
     </ModalDialog>
+  );
+}
+
+const SWITCH_OPTIONS = [true, false].map((value) => ({ value: String(value), label: formatCommandValue(value) }));
+
+const TYPED: Record<Exclude<DataType, "bool">, { readonly placeholder: string; readonly inputMode: "decimal" | "text" }> = {
+  float: { placeholder: "Number", inputMode: "decimal" },
+  int: { placeholder: "Whole number", inputMode: "text" }, // Number keyboards of phones may have no minus.
+  str: { placeholder: "Text", inputMode: "text" },
+};
+
+/** Chooses or types a value of any type. `parseCommandValue` turns the text into the value. */
+function ValueControl({ id, dataType, text, onChange }: { id: string; dataType: DataType; text: string; onChange: (text: string) => void }) {
+  if (dataType === "bool") {
+    return (
+      <SelectControl
+        id={id}
+        label="Value"
+        options={SWITCH_OPTIONS}
+        value={text || undefined}
+        placeholder="Choose a value"
+        autoFocus
+        surface={DIALOG_FIELD}
+        onChange={onChange}
+      />
+    );
+  }
+  return (
+    <input
+      id={id}
+      type="text"
+      required
+      maxLength={1024} // The most that the API accepts.
+      data-autofocus
+      autoComplete="off"
+      spellCheck={false}
+      {...TYPED[dataType]}
+      value={text}
+      aria-invalid={text !== "" && parseCommandValue(dataType, text) === undefined}
+      onChange={(e) => onChange(e.target.value)}
+      className={cn(DIALOG_FIELD, INPUT, "h-7 font-mono placeholder:font-sans aria-invalid:text-danger")}
+    />
   );
 }
 
 function LiveValue({ channel }: { channel: string }) {
   const subscribe = useCallback((listener: () => void) => telemetry.subscribe(channel, listener), [channel]);
-  return formatTelemetry(useSyncExternalStore(subscribe, () => telemetry.latest(channel), () => undefined));
+  return (
+    <span className="truncate">
+      {formatTelemetry(
+        useSyncExternalStore(
+          subscribe,
+          () => telemetry.latest(channel),
+          () => undefined,
+        ),
+      )}
+    </span>
+  );
 }

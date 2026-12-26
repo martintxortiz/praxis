@@ -5,6 +5,7 @@ from sqlmodel import Session, col, select
 
 from praxis_api.db.engine import engine
 from praxis_api.nodes.models import DataType, Node, NodeType, Tree, find_device
+from praxis_api.telemetry.catalog import catalog
 from praxis_api.telemetry.hub import DeviceLink, hub
 from praxis_api.telemetry.models import Announcement, ChannelDefinition, Frame
 
@@ -111,6 +112,11 @@ class Recorder:
                 columns = tuple(list(column) for column in zip(*rows, strict=True))
                 session.connection().exec_driver_sql(INSERT_SAMPLES, columns)
             session.commit()
+            # When this fails, the whole batch is stored again, which is harmless. Then only `is_stale` still knows of the change.
+            if has_changed_tree or catalog.is_stale:
+                catalog.is_stale = True
+                catalog.refresh(session)
+                has_changed_tree = True
         # Devices that do not send types leave them open until there is a value, so those channels are looked at again.
         self._registered |= devices.keys() & types.keys()
         self._registered_devices |= new_devices

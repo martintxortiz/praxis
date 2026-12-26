@@ -62,9 +62,6 @@ ALLOWED_TYPES: dict[Tree, set[NodeType]] = {
     Tree.DEVICES: {NodeType.GROUP, NodeType.DEVICE},
 }
 
-# The ID of a device is stored as `key` in its content, like the key of a channel.
-CREATE_DEVICE_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS node_device_id ON node ((content->>'key')) WHERE type = 'DEVICE'"
-
 
 def new_device_id() -> str:
     """10 digits, which JavaScript can still count exactly. Those that start with a 1 are never given out: the simulator has one."""

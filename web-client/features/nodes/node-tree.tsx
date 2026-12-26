@@ -1,31 +1,31 @@
 "use client";
 
-import { ErrorFilled, Renew } from "@carbon/icons-react";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useTransition } from "react";
 import { ROOT, buildTree, topmost, type Drop, type TreeItem, type TreeNode } from "@/components/tree/tree";
 import { withOpened, type TreePrefs } from "@/components/tree/tree-prefs";
 import { TreeView } from "@/components/tree/tree-view";
 import { useTreePrefs } from "@/components/tree/use-tree-prefs";
-import { Loading } from "@/components/ui/loading";
-import { BUTTON } from "@/components/ui/styles";
-import { showToast } from "@/components/ui/toast";
+import { useDialog } from "@/components/ui/dialog";
+import { LoadError } from "@/components/ui/load-error";
+import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { CommandDialog } from "@/features/channels/command-dialog";
 import { channelDrag } from "@/features/channels/drag";
-import { cn } from "@/lib/cn";
+import { CONNECTION_LOST } from "@/lib/result";
 import { HOME, itemPath, parseItemPath } from "@/lib/routes";
 import { ArchiveDialog } from "./archive-dialog";
 import { archiveNodes, moveNodes } from "./actions";
-import { canSend, channelKey, isLeaf, planArchive, readbackKey, type Node, type TreeName } from "./node";
+import { canSend, channelKey, isLeaf, planArchive, readbackKey, type DataType, type Node, type TreeName } from "./node";
 import { NodeDialog } from "./node-dialog";
 import { DATA_TYPE_LOOKS, NODE_TREES, NODE_TYPES } from "./node-trees";
 import { useNodesContext } from "./nodes-context";
 
-/** Which dialog is open. It stays set while the dialog fades out, so that its text does not change. */
 type OpenDialog =
   | { readonly kind: "node"; readonly edited?: Node; readonly grouped?: readonly TreeNode[]; readonly parentId?: string }
   | { readonly kind: "archive"; readonly nodes: readonly TreeNode[] }
-  | { readonly kind: "command"; readonly command: Node };
+  | { readonly kind: "command"; readonly command: Node; readonly dataType: DataType };
+
+export const notMovedToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t move ${what}`, text: error });
 
 export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName; nodes: readonly Node[] | null; initialPrefs: TreePrefs }) {
   const { tab, hasPages, isMono } = NODE_TREES[treeName];
@@ -34,7 +34,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
   const activeId = activePath?.tab === tab ? activePath.id : undefined;
   const { pendingIds, whilePending } = useNodesContext();
   const [prefs, setPrefs] = useTreePrefs(tab, initialPrefs);
-  const [dialog, setDialog] = useState<{ readonly content: OpenDialog; readonly isOpen: boolean; readonly key: number } | null>(null);
+  const { dialog, open, dialogProps } = useDialog<OpenDialog>();
   const [, startMove] = useTransition();
   /** Shows moved nodes in their new place until the server has answered. */
   const [current, moveInAdvance] = useOptimistic(
@@ -69,13 +69,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
     return buildTree(items, prefs.order);
   }, [current, root?.id, prefs.order, isMono]);
 
-  if (!current) return <LoadError treeName={treeName} />;
-
-  const open = (content: OpenDialog) => setDialog((previous) => ({ content, isOpen: true, key: (previous?.key ?? 0) + 1 }));
-  const dialogProps = {
-    isOpen: dialog?.isOpen ?? false,
-    onOpenChange: (isOpen: boolean) => setDialog((previous) => previous && { ...previous, isOpen }),
-  };
+  if (!current) return <LoadError what={treeName.toLowerCase()} />;
 
   const move = ({ movedIds, parentId }: Drop) => {
     const newParentId = parentId === ROOT ? root?.id : parentId;
@@ -84,8 +78,8 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
       moveInAdvance({ movedIds, parentId: newParentId });
       const result = await moveNodes(movedIds, newParentId).catch(() => CONNECTION_LOST);
       if (result.ok) return;
-      const what = movedIds.length === 1 ? tree.byId.get(movedIds[0])?.name : `all ${movedIds.length} items`;
-      showToast({ type: "error", text: `Couldn’t move ${what}. ${result.error}` });
+      const single = movedIds.length === 1 ? tree.byId.get(movedIds[0])?.name : undefined;
+      showToast(notMovedToast(single ?? `all ${movedIds.length} items`, result.error));
     });
   };
 
@@ -120,7 +114,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
         onCreate={(parentId) => open({ kind: "node", parentId })}
         onSend={({ id }) => {
           const command = current.find((node) => node.id === id);
-          if (command) open({ kind: "command", command });
+          if (command && canSend(command)) open({ kind: "command", command, dataType: command.dataType });
         }}
         onEdit={({ id }) => open({ kind: "node", edited: current.find((node) => node.id === id) })}
         onGroup={(targets) => {
@@ -156,6 +150,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
           key={dialog.key}
           {...dialogProps}
           commandKey={dialog.content.command.key}
+          dataType={dialog.content.dataType}
           stateKey={readbackKey(current, dialog.content.command)}
         />
       )}
@@ -163,29 +158,5 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
         <ArchiveDialog key={dialog.key} {...dialogProps} itemName={NODE_TREES[treeName].itemName} nodes={dialog.content.nodes} onConfirm={archive} />
       )}
     </>
-  );
-}
-
-const CONNECTION_LOST = { ok: false, error: "Couldn’t reach the server." } as const;
-
-function LoadError({ treeName }: { treeName: TreeName }) {
-  const router = useRouter();
-  const [isLoading, startLoading] = useTransition();
-  if (isLoading) return <Loading label={`Loading ${treeName.toLowerCase()}`} />;
-  return (
-    <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-      <div className="flex size-8 items-center justify-center rounded-[2px] bg-danger text-white">
-        <ErrorFilled size={16} aria-hidden="true" />
-      </div>
-      <p className="text-[13px] font-medium text-neutral-200">Couldn’t load {treeName.toLowerCase()}</p>
-      <button
-        type="button"
-        onClick={() => startLoading(() => router.refresh())}
-        className={cn(BUTTON, "gap-1.5")}
-      >
-        <Renew size={16} aria-hidden="true" className="shrink-0" />
-        Retry
-      </button>
-    </div>
   );
 }

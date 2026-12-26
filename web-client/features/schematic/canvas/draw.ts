@@ -51,7 +51,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     if (label) painter.badge(label);
   }
   const focused = view.focused?.();
-  if (focused) painter.strokeRect(growRect(focused, FOCUS_DISTANCE / scale), 0, FOCUS_WIDTH / scale, WHITE);
+  if (focused) painter.strokeRect(growRect(focused, FOCUS_DISTANCE / scale), 0, FOCUS_WIDTH / scale, COLORS.accent);
   if (!editor.getState().isEditing) return;
   if (!view.isPanning) drawSelection(painter, view);
   drawGuides(painter, view);

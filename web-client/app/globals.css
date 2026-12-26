@@ -29,7 +29,7 @@ body {
   font-family: var(--font-sans);
 }
 
-/* For what cannot be a ScrollArea, such as text areas. */
+/* Every scrollbar, except in drop-down lists. Those use PopupScrollArea. */
 @layer base {
   * {
     scrollbar-width: thin;

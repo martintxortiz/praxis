@@ -59,11 +59,27 @@ test("a line that another one branches from is kept, and the user is told why", 
   select(editor, "main");
   editor.deleteSelected();
   assert.ok(idsIn(editor).includes("main"));
-  assert.match(takeToasts().join(), /taps into it/);
+  assert.match(takeToasts().join(), /branch from it/);
   select(editor, "main", "branch");
   editor.deleteSelected();
   assert.deepEqual(idsIn(editor), ["a", "b", "c"]);
   assert.deepEqual(takeToasts(), []);
+});
+
+test("a line can be deleted together with everything that branches from it, as one step", () => {
+  const editor = open({
+    components: [...CONTENT.components, box("d", 600, 150)],
+    connections: [...CONTENT.connections, { id: "twig", from: tap("branch", 0.5), to: at("d", "left") }],
+  });
+  select(editor, "main");
+  editor.deleteSelected();
+  const { label, run } = toasts.at(-1).action;
+  assert.equal(label, "Delete 3 lines");
+  takeToasts();
+  run();
+  assert.deepEqual([idsIn(editor), takeToasts()], [["a", "b", "c", "d"], []]);
+  editor.undo();
+  assert.deepEqual(idsIn(editor), ["a", "b", "c", "d", "main", "branch", "twig"]);
 });
 
 test("deleting a widget joins the lines that met at its connection", () => {

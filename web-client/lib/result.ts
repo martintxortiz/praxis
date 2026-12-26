@@ -9,3 +9,6 @@ interface Failure {
 
 export const success = <T>(value: T): Result<T> => ({ ok: true, value });
 export const failure = (error: string, status?: number): Failure => ({ ok: false, error, status });
+
+/** For a request from the browser that got no usable answer. */
+export const CONNECTION_LOST = failure("Couldn’t reach the server.");

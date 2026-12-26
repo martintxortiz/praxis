@@ -56,7 +56,11 @@ export function RowContent({
       )}
       <span className="flex shrink-0 items-center gap-0.5 empty:hidden">
         {node.isGroup && node.children.length > 0 ? (
-          <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0", isOpen && "rotate-90", isHighlighted(look) ? "text-white" : "text-neutral-500")} />
+          <ChevronRight
+            size={16}
+            aria-hidden="true"
+            className={cn("shrink-0", isOpen && "rotate-90", isHighlighted(look) ? "text-white" : "text-neutral-500")}
+          />
         ) : (
           hasFolderBeside && <span aria-hidden="true" className="w-4 shrink-0" />
         )}

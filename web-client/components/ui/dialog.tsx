@@ -1,10 +1,11 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { Close, ErrorFilled } from "@carbon/icons-react";
+import { Close } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconButton } from "./icon-button";
+import { MessageDetails, MessageIcon, MessageText, type Message } from "./message";
 import { cn } from "@/lib/cn";
 import { BUTTON, FADE, FOCUS_RING } from "./styles";
 
@@ -50,6 +51,20 @@ export function ModalDialog({
   );
 }
 
+/** For a component that opens one of several dialogs. `dialog` stays set while it fades out, so that its text does not change. */
+export function useDialog<T>() {
+  const [dialog, setDialog] = useState<{ readonly content: T; readonly isOpen: boolean; readonly key: number } | null>(null);
+  return {
+    /** The key is new every time, so that a dialog always starts empty. */
+    dialog,
+    open: (content: T) => setDialog((previous) => ({ content, isOpen: true, key: (previous?.key ?? 0) + 1 })),
+    dialogProps: {
+      isOpen: dialog?.isOpen ?? false,
+      onOpenChange: (isOpen: boolean) => setDialog((previous) => previous && { ...previous, isOpen }),
+    },
+  };
+}
+
 /** Whether the dialog is still open, to read after waiting for an answer. What arrives after it was closed needs a toast instead. */
 export function useIsOpenRef(isOpen: boolean) {
   const ref = useRef(isOpen);
@@ -62,31 +77,52 @@ export function useIsOpenRef(isOpen: boolean) {
   return ref;
 }
 
-export function DialogError({ message }: { message: string | null | undefined }) {
-  if (!message) return null;
+/** Everything a toast is about, for when it does not fit in there. */
+export function MessageDialog({ message, isOpen, onOpenChange }: { message: Message; isOpen: boolean; onOpenChange: (isOpen: boolean) => void }) {
   return (
-    <div role="alert" className="flex shrink-0 items-center gap-2 text-[13px] text-danger">
-      <ErrorFilled size={16} className="shrink-0" />
-      <span>{message}</span>
-    </div>
+    <ModalDialog open={isOpen} onOpenChange={onOpenChange} title={message.title ?? "Details"} size="sm">
+      <div className="flex flex-col gap-3 px-2 pt-2 pb-1 leading-5 break-words select-text">
+        <p>{message.text}</p>
+        {message.details && <MessageDetails details={message.details} />}
+      </div>
+    </ModalDialog>
   );
 }
 
+const DialogMessage = ({ message }: { message: Message }) => (
+  <div role="alert" className="col-span-2 flex items-start gap-2 px-2 pb-2 leading-5">
+    <MessageIcon type={message.type} />
+    <div className="flex min-w-0 flex-1 flex-col gap-2 break-words">
+      <p>
+        <MessageText {...message} />
+      </p>
+      {message.details && <MessageDetails details={message.details} />}
+    </div>
+  </div>
+);
+
+/** The bottom of every dialog that does something: how it went, and the buttons. */
 export function DialogFooter({
   submitLabel,
+  closeLabel = "Cancel",
+  message,
   disabled,
   pending,
   autoFocusSubmit,
 }: {
   submitLabel: string;
+  closeLabel?: string;
+  /** How it went. Text alone is an error. */
+  message?: Message | string | null;
   disabled?: boolean;
   pending?: boolean;
   autoFocusSubmit?: boolean;
 }) {
   return (
     <div className="grid shrink-0 grid-cols-2 gap-2 pt-4">
+      {message && <DialogMessage message={typeof message === "string" ? { type: "error", text: message } : message} />}
       <Dialog.Close type="button" className={BUTTON}>
-        Cancel
+        {closeLabel}
       </Dialog.Close>
       <button
         type="submit"

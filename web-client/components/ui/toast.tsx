@@ -1,18 +1,16 @@
 "use client";
 
 import { Toast } from "@base-ui/react/toast";
-import { CheckmarkFilled, Close, ErrorFilled, InformationFilled, WarningAltFilled, type CarbonIconType } from "@carbon/icons-react";
-import { CircularDots } from "loading-dev";
+import { Close } from "@carbon/icons-react";
+import { useState } from "react";
 import { cn } from "@/lib/cn";
+import { MessageDialog } from "./dialog";
 import { IconButton } from "./icon-button";
+import { MessageIcon, MessageText, plainText, useIsCut, type Message } from "./message";
 import { BUTTON, FADE, FOCUS_RING } from "./styles";
 
-/** "loading" stays until it is replaced or closed. */
-type ToastType = "info" | "success" | "warning" | "error" | "loading";
-
-export interface ToastOptions {
-  readonly type: ToastType;
-  readonly text: string;
+/** One of type "loading" stays until it is replaced or closed. */
+export interface ToastOptions extends Message {
   /** Button next to the text. The toast closes when it is pressed. */
   readonly action?: { readonly label: string; readonly run: () => void };
   /** Stays until the user closes it, instead of disappearing by itself. */
@@ -21,23 +19,19 @@ export interface ToastOptions {
   readonly id?: string;
 }
 
-const STYLES: Record<Exclude<ToastType, "loading">, { readonly icon: CarbonIconType; readonly className: string }> = {
-  info: { icon: InformationFilled, className: "text-neutral-400" },
-  success: { icon: CheckmarkFilled, className: "text-connected" },
-  warning: { icon: WarningAltFilled, className: "text-connecting" },
-  error: { icon: ErrorFilled, className: "text-danger" },
-};
 const DISPLAY_MS = 5000;
 
-const manager = Toast.createToastManager();
+const manager = Toast.createToastManager<Message>();
 
 /** Shows a short message in the bottom right corner. Can be called from anywhere in the browser. */
-export function showToast({ type, text, action, stays, id: givenId }: ToastOptions) {
+export function showToast({ action, stays, id: givenId, ...message }: ToastOptions) {
+  const { type } = message;
+  const title = plainText(message);
   // Everything is given each time, because a replaced toast keeps what is left out.
   const id = manager.add({
-    id: givenId ?? text,
-    type,
-    title: text,
+    id: givenId ?? title,
+    title, // What screen readers say.
+    data: message,
     timeout: stays || type === "loading" ? 0 : DISPLAY_MS,
     priority: type === "error" ? "high" : "low",
     actionProps: action && {
@@ -50,57 +44,62 @@ export function showToast({ type, text, action, stays, id: givenId }: ToastOptio
   });
 }
 
-/** Closes a toast that stays, once what it says is no longer true. */
-export const closeToast = (id: string) => manager.close(id);
+/** Closes a toast that stays, once what it says is no longer true. Without an id it closes all of them. */
+export const closeToast = (id?: string) => manager.close(id);
 
 /** The corner where toasts appear, left of the rail. Needed once, in the layout. */
 export function Toaster() {
+  /** Not part of the toast, which may disappear while the user is still reading. */
+  const [details, setDetails] = useState<{ readonly message: Message; readonly isOpen: boolean } | null>(null);
   return (
     <Toast.Provider toastManager={manager}>
       <Toast.Portal>
         <Toast.Viewport className="fixed right-12 bottom-3 z-60 flex w-90 max-w-[calc(100vw-4rem)] flex-col-reverse gap-2 outline-none">
-          <ToastList />
+          <ToastList onShowDetails={(message) => setDetails({ message, isOpen: true })} />
         </Toast.Viewport>
       </Toast.Portal>
+      {details && <MessageDialog {...details} onOpenChange={(isOpen) => setDetails({ ...details, isOpen })} />}
     </Toast.Provider>
   );
 }
 
-function ToastList() {
-  const { toasts } = Toast.useToastManager();
-  return toasts.map((toast) => {
-    const type = toast.type as ToastType;
-    return (
-      <Toast.Root
-        key={toast.id}
-        toast={toast}
-        swipeDirection="right"
-        className={cn(
-          "translate-x-(--toast-swipe-movement-x) rounded-[2px] bg-surface-dialog text-[13px] text-neutral-100 shadow-lg shadow-black/40 select-none data-[limited]:hidden",
-          FOCUS_RING,
-          FADE,
-        )}
-      >
-        <Toast.Content className="flex items-start gap-1 p-1 pl-2.5">
-          <ToastIcon type={type} />
-          <Toast.Title render={<p />} className="min-w-0 flex-1 py-1 leading-5 font-normal break-words" />
-          <Toast.Action className={BUTTON} />
-          <Toast.Close render={<IconButton icon={Close} label="Dismiss" className="hover:bg-surface-control" />} />
-        </Toast.Content>
-      </Toast.Root>
-    );
-  });
+function ToastList({ onShowDetails }: { onShowDetails: (message: Message) => void }) {
+  const { toasts } = Toast.useToastManager<Message>();
+  return toasts.map((toast) => (
+    <Toast.Root
+      key={toast.id}
+      toast={toast}
+      swipeDirection="right"
+      className={cn(
+        "translate-x-(--toast-swipe-movement-x) rounded-[2px] bg-surface-dialog text-[13px] text-neutral-100 shadow-lg shadow-black/40 select-none data-[limited]:hidden",
+        FOCUS_RING,
+        FADE,
+      )}
+    >
+      <Toast.Content className="flex items-start gap-1 p-1 pl-2.5">
+        {toast.data && <ToastMessage message={toast.data} onShowDetails={onShowDetails} />}
+        <Toast.Action className={BUTTON} />
+        <Toast.Close render={<IconButton icon={Close} label="Dismiss" className="hover:bg-surface-control" />} />
+      </Toast.Content>
+    </Toast.Root>
+  ));
 }
 
-function ToastIcon({ type }: { type: ToastType }) {
-  const position = "mt-1.5 mr-1 shrink-0";
-  if (type === "loading") {
-    return (
-      <span aria-hidden="true" className={cn(position, "text-neutral-400")}>
-        <CircularDots size={16} />
-      </span>
-    );
-  }
-  const { icon: Icon, className } = STYLES[type];
-  return <Icon size={16} aria-hidden="true" className={cn(position, className)} />;
+function ToastMessage({ message, onShowDetails }: { message: Message; onShowDetails: (message: Message) => void }) {
+  const [textRef, isCut] = useIsCut();
+  return (
+    <>
+      <div className="flex min-w-0 flex-1 items-start gap-2 py-1 leading-5">
+        <MessageIcon type={message.type} />
+        <Toast.Title key={plainText(message)} ref={textRef} render={<p />} className="line-clamp-4 min-w-0 flex-1 font-normal break-words">
+          <MessageText {...message} />
+        </Toast.Title>
+      </div>
+      {(isCut || message.details) && (
+        <button type="button" onClick={() => onShowDetails(message)} className={BUTTON}>
+          Details
+        </button>
+      )}
+    </>
+  );
 }

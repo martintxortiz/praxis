@@ -38,7 +38,9 @@ export function SearchHeader({
           className="w-full min-w-0 truncate bg-transparent text-[13px] text-current outline-none placeholder:text-current"
         />
       </label>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/panel:opacity-100 pointer-coarse:opacity-100">{children}</div>
+      <div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/panel:opacity-100 pointer-coarse:opacity-100">
+        {children}
+      </div>
     </div>
   );
 }

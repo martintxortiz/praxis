@@ -8,7 +8,7 @@ import { Select } from "@base-ui/react/select";
 import { Checkmark, ChevronDown, Search, Subtract } from "@carbon/icons-react";
 import type { ComponentType, ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { ScrollArea } from "./scroll-area";
+import { PopupScrollArea } from "./scroll-area";
 import { BARE_INPUT, FOCUS_RING, PANEL_FIELD, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 
 /**
@@ -106,13 +106,31 @@ const SELECT_TRIGGER = cn(
   "flex h-7 w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-2 text-[13px] text-neutral-100 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-60",
 );
 
+/** The icon of an option in front of its label. `iconClassName` is for icons without a color of their own. */
+const WithIcon = ({
+  option,
+  iconClassName = "shrink-0 text-neutral-400",
+  children,
+}: {
+  option: Option<string> | null | undefined;
+  iconClassName?: string;
+  children: ReactNode;
+}) => (
+  <span className="flex min-w-0 items-center gap-2">
+    {option?.icon && <option.icon size={16} className={option.iconClassName ? cn("shrink-0", option.iconClassName) : iconClassName} />}
+    {children}
+  </span>
+);
+
 /** Drop-down list. */
 export function SelectControl<T extends string>({
   id,
   label,
   options,
   value,
+  placeholder = "Mixed",
   disabled,
+  autoFocus,
   surface = PANEL_FIELD,
   onChange,
 }: {
@@ -120,19 +138,21 @@ export function SelectControl<T extends string>({
   label: string;
   options: readonly Option<T>[];
   value: T | undefined;
+  /** Shown without a value. */
+  placeholder?: string;
   disabled?: boolean;
+  /** Gets the focus first when its dialog opens. */
+  autoFocus?: boolean;
   surface?: string;
   onChange: (value: T) => void;
 }) {
   const active = options.find((option) => option.value === value);
-  const ActiveIcon = active?.icon;
   return (
     <Select.Root items={options} value={value ?? null} disabled={disabled} onValueChange={(next) => next !== null && onChange(next)}>
-      <Select.Trigger id={id} aria-label={label} className={cn(SELECT_TRIGGER, surface)}>
-        <span className="flex min-w-0 items-center gap-2">
-          {ActiveIcon && <ActiveIcon size={16} className={cn("shrink-0", active?.iconClassName ?? "text-neutral-400")} />}
-          <Select.Value placeholder="Mixed" className={cn("truncate", active?.labelClassName)} />
-        </span>
+      <Select.Trigger id={id} aria-label={label} data-autofocus={autoFocus || undefined} className={cn(SELECT_TRIGGER, surface)}>
+        <WithIcon option={active}>
+          <Select.Value placeholder={placeholder} className={cn("truncate", active?.labelClassName)} />
+        </WithIcon>
         <Select.Icon className="shrink-0 text-neutral-400">
           <ChevronDown size={16} />
         </Select.Icon>
@@ -140,21 +160,20 @@ export function SelectControl<T extends string>({
       <Select.Portal>
         <Select.Positioner align="end" alignItemWithTrigger={false} className="z-50 outline-none" sideOffset={4}>
           <Select.Popup className={cn(POPUP, "max-h-60 min-w-[var(--anchor-width)]")}>
-            <ScrollArea>
+            <PopupScrollArea>
               <Select.List className="flex flex-col gap-px">
                 {options.map((option) => (
                   <Select.Item key={option.value} value={option.value} className={cn(POPUP_ITEM, "justify-between pr-1")}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      {option.icon && <option.icon size={16} className={option.iconClassName ? cn("shrink-0", option.iconClassName) : POPUP_ICON} />}
+                    <WithIcon option={option} iconClassName={POPUP_ICON}>
                       <Select.ItemText className={cn("truncate", option.labelClassName)}>{option.label}</Select.ItemText>
-                    </span>
+                    </WithIcon>
                     <Select.ItemIndicator className="shrink-0 text-neutral-100">
                       <Checkmark size={16} />
                     </Select.ItemIndicator>
                   </Select.Item>
                 ))}
               </Select.List>
-            </ScrollArea>
+            </PopupScrollArea>
           </Select.Popup>
         </Select.Positioner>
       </Select.Portal>
@@ -186,10 +205,9 @@ export function SearchSelectControl<T extends string>({
       autoHighlight
     >
       <Combobox.Trigger id={id} aria-label={label} className={cn(SELECT_TRIGGER, PANEL_FIELD)}>
-        <span className="flex min-w-0 items-center gap-2">
-          {active?.icon && <active.icon size={16} className={cn("shrink-0", active.iconClassName ?? "text-neutral-400")} />}
+        <WithIcon option={active}>
           <span className={cn("truncate", active?.labelClassName)}>{active?.label ?? "Mixed"}</span>
-        </span>
+        </WithIcon>
         <ChevronDown size={16} className="shrink-0 text-neutral-400" />
       </Combobox.Trigger>
       <Combobox.Portal>
@@ -197,30 +215,25 @@ export function SearchSelectControl<T extends string>({
           <Combobox.Popup aria-label={label} className={cn(POPUP, "max-h-60 w-[var(--anchor-width)] min-w-48")}>
             <div className="flex h-7 shrink-0 items-center gap-2 px-2 text-neutral-400">
               <Search size={16} aria-hidden="true" className="shrink-0" />
-              <Combobox.Input
-                aria-label={`Search ${label.toLowerCase()}`}
-                placeholder="Search"
-                className={BARE_INPUT}
-              />
+              <Combobox.Input aria-label={`Search ${label.toLowerCase()}`} placeholder="Search" className={BARE_INPUT} />
             </div>
             <Combobox.Empty>
               <div className="px-2 py-1 text-neutral-400">No matches</div>
             </Combobox.Empty>
-            <ScrollArea>
+            <PopupScrollArea>
               <Combobox.List className="flex flex-col gap-px outline-none">
                 {(option: Option<T>) => (
                   <Combobox.Item key={option.value} value={option} className={cn(POPUP_ITEM, "shrink-0 justify-between pr-1")}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      {option.icon && <option.icon size={16} className={option.iconClassName ? cn("shrink-0", option.iconClassName) : POPUP_ICON} />}
+                    <WithIcon option={option} iconClassName={POPUP_ICON}>
                       <span className={cn("truncate", option.labelClassName)}>{option.label}</span>
-                    </span>
+                    </WithIcon>
                     <Combobox.ItemIndicator className="shrink-0 text-neutral-100">
                       <Checkmark size={16} />
                     </Combobox.ItemIndicator>
                   </Combobox.Item>
                 )}
               </Combobox.List>
-            </ScrollArea>
+            </PopupScrollArea>
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>

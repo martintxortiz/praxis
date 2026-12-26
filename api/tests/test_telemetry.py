@@ -83,6 +83,23 @@ class TelemetryTests(unittest.TestCase):
         with cls.db.connect() as connection:
             connection.exec_driver_sql(statement)
 
+    @classmethod
+    def query(cls, statement: str) -> list[tuple]:
+        with cls.db.connect() as connection:
+            return [tuple(row) for row in connection.exec_driver_sql(statement)]
+
+    def wait_until(self, is_done) -> None:
+        """For what the API writes in the background."""
+        deadline = time.monotonic() + 5
+        while not is_done():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+    def sent(self, key: str) -> list[tuple]:
+        """What was recorded about a command, newest first."""
+        records = self.http.get("/commands", params={"key": key}).raise_for_status().json()
+        return [(r["device"], r["value"], r["priority"], r["outcome"], r["error"], r["answered_at"] is not None) for r in records]
+
     def device(self, name: str, live_from: int = 0):
         return connect(f"{self.ws}/ingest/{name}?live_from={live_from}")
 
@@ -269,9 +286,14 @@ class TelemetryTests(unittest.TestCase):
                 self.assertEqual({**sent, "id": ""}, {"id": "", "name": "c_lamp", "value": True, "priority": priority, "start_within": 3})
                 device.send(json.dumps({"result": {"id": "another", "ok": not ok}}))  # not the one that is waited for
                 device.send(json.dumps({"result": {"id": sent["id"], "ok": ok, "error": error}}))
-                error = error and f"Device 1000000001: {error}."
-                expected = {"id": sent["id"], "outcome": outcome, "devices": 1, "confirmed": int(ok), "error": error}
+                problems = [{"device": "Device 1000000001", "text": error}] if error else []
+                expected = {"id": sent["id"], "outcome": outcome, "devices": 1, "confirmed": int(ok), "problems": problems}
                 self.assertEqual(response.result().json(), expected)
+            records = [
+                ("1000000001", True, "critical", "failed", "stuck", True),
+                ("1000000001", True, "normal", "succeeded", None, True),
+            ]
+            self.wait_until(lambda: self.sent("c_lamp") == records)
 
             for wrong in (1, "true", 1.5, None):
                 self.assertEqual(self.command("c_lamp", wrong).status_code, 422, wrong)
@@ -291,6 +313,9 @@ class TelemetryTests(unittest.TestCase):
             offline = self.command("c_lost", True)
             self.assertEqual(offline.status_code, 409)
             self.assertIn("not connected", offline.json()["detail"])
+            lost = ("1000000001", True, "normal", "unknown", "the connection was lost before it answered", False)
+            refused = ("1000000001", True, "normal", "failed", "not connected", False)
+            self.wait_until(lambda: self.sent("c_lost") == [refused, lost])
 
             with self.device("1000000001") as device:
                 self.announce(device, c_lost="bool")  # fails when anything but the confirmation arrives
@@ -301,9 +326,62 @@ class TelemetryTests(unittest.TestCase):
                     self.send(device, seq, {})
                     time.sleep(0.8)
                 self.assertEqual(response.result().json()["outcome"], "unknown")
-                device.send(json.dumps({"result": {"id": late["id"], "ok": True}}))  # too late, which is harmless
+                self.wait_until(lambda: self.sent("c_lost")[0] == ("1000000001", False, "normal", "unknown", "did not answer in time", False))
+                for ok in (True, False):  # too late for whoever sent it, but the first answer is still recorded
+                    device.send(json.dumps({"result": {"id": late["id"], "ok": ok}}))
                 self.send(device, 8, {})
                 self.wait_for_ack(device, 8)
+                self.wait_until(lambda: self.sent("c_lost")[0] == ("1000000001", False, "normal", "succeeded", None, True))
+
+    def test_commands_work_while_the_database_fails(self) -> None:
+        with self.device("1000000001") as device, ThreadPoolExecutor() as pool:
+            self.announce(device, c_urgent="bool")
+            self.sql("ALTER TABLE node RENAME TO node_away")
+            self.sql("ALTER TABLE command_log RENAME TO command_log_away")
+            try:
+                response = pool.submit(self.command, "c_urgent", True)
+                id = json.loads(device.recv(timeout=5))["command"]["id"]
+                device.send(json.dumps({"result": {"id": id, "ok": True}}))
+                self.assertEqual(response.result().json()["outcome"], "succeeded")
+            finally:
+                self.sql("ALTER TABLE command_log_away RENAME TO command_log")
+                self.sql("ALTER TABLE node_away RENAME TO node")
+            self.wait_until(lambda: self.sent("c_urgent") == [("1000000001", True, "normal", "succeeded", None, True)])
+
+    def test_commands_follow_changes_of_the_tree(self) -> None:
+        with self.device("1000000001") as device:
+            self.announce(device, c_moved="bool")
+            root = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["type"] == "ROOT")
+            folder = self.http.post("/nodes", json={"name": "Old", "type": "GROUP", "parent_id": root["id"]}).raise_for_status().json()
+            node = next(n for n in self.http.get("/nodes", params={"type": "COMMAND"}).json() if n["name"] == "c_moved")
+            self.http.patch(f"/nodes/{node['id']}", json={"parent_id": folder["id"]}).raise_for_status()
+            self.assertEqual(self.command("c_moved", 1).status_code, 422)  # it exists, but takes another type
+            self.http.patch(f"/nodes/{folder['id']}", json={"archived": True}).raise_for_status()
+            self.assertEqual(self.command("c_moved", 1).status_code, 404)
+            self.http.patch(f"/nodes/{folder['id']}", json={"archived": False}).raise_for_status()
+            broken = node["content"] | {"devices": [["1"]]}  # must only break itself
+            self.http.patch(f"/nodes/{node['id']}", json={"content": broken}).raise_for_status()
+            self.assertEqual(self.command("c_moved", 1).status_code, 404)
+            self.http.patch(f"/nodes/{node['id']}", json={"content": node["content"]}).raise_for_status()
+            self.assertEqual(self.command("c_moved", 1).status_code, 422)
+
+    def test_the_clock_of_a_device_is_measured(self) -> None:
+        def offsets() -> list[float]:
+            return [ms for ms, in self.query("SELECT offset_ms FROM clock_offset WHERE device = '2000000012' ORDER BY measured_at")]
+
+        with self.device("2000000012", live_from=1) as device:
+            self.send(device, 0, {})  # measured while offline, so it says nothing about the clock
+            for seq, delay_ms in enumerate([400, 0, 250], start=1):  # the frame with the least delay counts
+                self.send(device, seq, {}, time_ns=time.time_ns() + (3000 - delay_ms) * 10**6)
+            self.wait_for_ack(device, 3)
+        self.wait_until(offsets)
+        self.assertEqual(len(offsets()), 1)
+        self.assertAlmostEqual(offsets()[0], 3000, delta=100)
+
+    def test_the_migrations_match_the_models(self) -> None:
+        url = self.db.url.render_as_string(hide_password=False)
+        check = subprocess.run([sys.executable, "-m", "alembic", "check"], env=os.environ | {"DATABASE_URL": url}, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_only_chosen_devices_take_commands(self) -> None:
         with self.device("2000000008") as device:
@@ -346,7 +424,7 @@ class TelemetryTests(unittest.TestCase):
             answer(first)  # a device that is offline does not stop the others, but is reported
             result = response.result().json()
             self.assertEqual((result["outcome"], result["devices"], result["confirmed"]), ("failed", 2, 1))
-            self.assertEqual(result["error"], "Device 1000000002 is not connected.")
+            self.assertEqual(result["problems"], [{"device": "Device 1000000002", "text": "not connected"}])
 
             with self.device("1000000002") as second:
                 self.announce(second, c_other="bool")  # its code changed
@@ -354,7 +432,7 @@ class TelemetryTests(unittest.TestCase):
             response = pool.submit(self.command, "c_abort", True)
             answer(first)
             result = response.result().json()
-            self.assertEqual((result["outcome"], result["devices"], result["error"]), ("succeeded", 1, None))
+            self.assertEqual((result["outcome"], result["devices"], result["problems"]), ("succeeded", 1, []))
 
     def test_channels_get_their_type_from_the_device(self) -> None:
         def types() -> dict:

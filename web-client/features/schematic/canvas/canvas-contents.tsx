@@ -95,18 +95,16 @@ function Items({ view, document }: { view: CanvasView; document: SchematicDocume
     ].slice(0, MAX_LISTED);
   }, [document]);
 
-  const entries = items.map(
-    ({ id, label }): Entry => ({
-      id,
-      label,
-      isPressed: selectedIds.has(id),
-      rectOf: () => editor.layout.placed.get(id)?.rect ?? boundsOf(editor.layout.routes.get(id) ?? []),
-      press: (isAdding) => {
-        editor.select(isAdding ? toggled(editor.getState().selectedIds, id) : new Set([id]), { openProperties: true });
-        if (!isAdding) view.focusCanvas();
-      },
-    }),
-  );
+  const entries = items.map(({ id, label }): Entry => ({
+    id,
+    label,
+    isPressed: selectedIds.has(id),
+    rectOf: () => editor.layout.placed.get(id)?.rect ?? boundsOf(editor.layout.routes.get(id) ?? []),
+    press: (isAdding) => {
+      editor.select(isAdding ? toggled(editor.getState().selectedIds, id) : new Set([id]), { openProperties: true });
+      if (!isAdding) view.focusCanvas();
+    },
+  }));
   return <EntryList label="Items" entries={entries} view={view} />;
 }
 

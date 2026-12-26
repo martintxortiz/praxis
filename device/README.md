@@ -17,6 +17,20 @@ while True:
 - `type` is `float`, `int`, `bool` or `str`. Pushing another type, or a channel that was not created, raises an error.
 - `push` never waits. Without a connection, values are kept in memory (up to 100,000 pushes) and sent later.
 
+## Losing the connection
+
+```python
+def make_safe() -> None:
+    close_valves()
+
+device = Device(2945858385, on_connection_lost=make_safe)
+```
+
+- `on_connection_lost` is called when the connection to Praxis is lost, because nobody can send an abort anymore. This also happens when the API restarts.
+- A connection that breaks without a message is noticed within about 10 seconds. Hardware that needs a faster reaction has to protect itself.
+- The device connects again once the function has returned, so no new command arrives in the meantime. A command handler that was already busy keeps running beside it.
+- It is not called when there never was a connection. Start the hardware in a safe state.
+
 ## Commands
 
 ```python

@@ -6,23 +6,29 @@ from fastapi import APIRouter, FastAPI
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
-from praxis_api.db.engine import create_db_and_tables, engine
+from praxis_api.db.engine import engine, migrate_database
 from praxis_api.nodes.models import create_roots
 from praxis_api.nodes.router import devices_router, nodes_router
+from praxis_api.telemetry.catalog import catalog
 from praxis_api.telemetry.commands import commands_router
+from praxis_api.telemetry.journal import journal
 from praxis_api.telemetry.recorder import recorder
 from praxis_api.telemetry.router import telemetry_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    create_db_and_tables()
+    migrate_database()
     with Session(engine) as session:
         create_roots(session)
+        catalog.refresh(session)
     recording = asyncio.create_task(recorder.run())
+    journaling = asyncio.create_task(journal.run())
     yield
     # Frames that are still queued were not confirmed, so their devices send them again.
     recording.cancel()
+    await journal.finish()
+    journaling.cancel()
 
 
 class Health(BaseModel):

@@ -7,7 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
-import { showToast } from "@/components/ui/toast";
+import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { FOCUS_RING } from "@/components/ui/styles";
 import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
@@ -35,13 +35,7 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
   const folderNames = [...findAssets(symbols).keys()];
   const hasOpenFolder = folderNames.some((name) => !closedFolders.has(name));
 
-  const importFiles = async (files: FileList) => {
-    const { count, unreadable } = await importSymbols([...files]);
-    if (count === 0) return showToast({ type: "error", text: "No valid SVG or JSON symbols found." });
-    const text = `Imported ${count} symbol${count === 1 ? "" : "s"}.`;
-    if (unreadable.length === 0) return showToast({ type: "success", text });
-    showToast({ type: "warning", text: `${text} ${unreadable.length === 1 ? unreadable[0] : `${unreadable.length} files`} had no valid symbols.` });
-  };
+  const importFiles = async (files: FileList) => showToast(importToast(await importSymbols([...files])));
 
   return (
     <div
@@ -89,7 +83,7 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
           No matches
         </div>
       ) : (
-        <ScrollArea contentClassName="px-1 pb-1">
+        <ScrollArea className="px-1 pb-1">
           <div className="flex flex-col gap-px">
             {[...folders].map(([name, assets]) => {
               const isOpen = isSearching || !closedFolders.has(name);
@@ -185,8 +179,21 @@ function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; 
 const exportSymbols = (filename: string, symbols: readonly SchematicSymbol[]) =>
   downloadText(`${filename}.json`, saveSymbolFile(symbols), "application/json");
 
-/** Adds the symbols found in SVG and JSON files to the library. Returns how many there were, and the names of files without any. */
-async function importSymbols(files: readonly File[]): Promise<{ count: number; unreadable: readonly string[] }> {
+interface ImportResult {
+  readonly count: number;
+  /** Names of the files without any symbols. */
+  readonly unreadable: readonly string[];
+}
+
+export function importToast({ count, unreadable }: ImportResult): ToastOptions {
+  if (count === 0) return { type: "error", text: "No valid SVG or JSON symbols found." };
+  const text = `Imported ${count} symbol${count === 1 ? "" : "s"}.`;
+  if (unreadable.length === 0) return { type: "success", text };
+  return { type: "warning", text: `${text} ${unreadable.length === 1 ? unreadable[0] : `${unreadable.length} files`} had no valid symbols.` };
+}
+
+/** Adds the symbols found in SVG and JSON files to the library. */
+async function importSymbols(files: readonly File[]): Promise<ImportResult> {
   const takenIds = new Set(symbolLibrary.list().map((symbol) => symbol.id));
   const imported: SchematicSymbol[] = [];
   const unreadable: string[] = [];

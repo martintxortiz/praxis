@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canSend, channelKey, hasUnit, isChannelKey, planArchive, readNodes, readbackKey, toChannelKey } from "./node.ts";
+import { canSend, channelKey, hasUnit, isChannelKey, isSwitch, planArchive, readNodes, readbackKey, toChannelKey } from "./node.ts";
 
 const raw = (id, parentId, type, content = {}) => ({ id, parent_id: parentId, type, name: id, content });
 const NODES = readNodes(
-  [raw("root", null, "ROOT"), raw("a", "root", "GROUP"), raw("b", "a", "GROUP"), raw("c", "b", "DATA", { key: "p_c", unit: "bar" }), raw("d", "a", "COMMAND")],
+  [
+    raw("root", null, "ROOT"),
+    raw("a", "root", "GROUP"),
+    raw("b", "a", "GROUP"),
+    raw("c", "b", "DATA", { key: "p_c", unit: "bar" }),
+    raw("d", "a", "COMMAND"),
+  ],
   "Channels",
 );
 
 test("nodes from the API are only accepted when all of them are valid", () => {
   assert.equal(NODES.length, 5);
   assert.deepEqual(NODES.map(channelKey), ["root", "a", "b", "p_c", "d"]);
-  assert.deepEqual(NODES.map((node) => node.unit), ["", "", "", "bar", ""]);
+  assert.deepEqual(
+    NODES.map((node) => node.unit),
+    ["", "", "", "bar", ""],
+  );
   assert.equal(readNodes([raw("x", null, "SCHEMATIC")], "Channels"), null);
   assert.equal(readNodes([raw("x", null, "DATA"), raw("x", null, "DATA")], "Channels"), null);
   assert.equal(readNodes([raw("x", 4, "DATA")], "Channels"), null);
@@ -31,11 +40,17 @@ test("channel keys only have letters, numbers and underscores", () => {
 });
 
 test("only channels that measure numbers have a unit", () => {
-  assert.deepEqual(["DATA", "VIRTUAL", "COMMAND", "GROUP", "SCHEMATIC"].filter((type) => hasUnit(type, "float")), ["DATA", "VIRTUAL"]);
-  assert.deepEqual(["float", "int", "bool", "str"].filter((dataType) => hasUnit("DATA", dataType)), ["float", "int"]);
+  assert.deepEqual(
+    ["DATA", "VIRTUAL", "COMMAND", "GROUP", "SCHEMATIC"].filter((type) => hasUnit(type, "float")),
+    ["DATA", "VIRTUAL"],
+  );
+  assert.deepEqual(
+    ["float", "int", "bool", "str"].filter((dataType) => hasUnit("DATA", dataType)),
+    ["float", "int"],
+  );
 });
 
-test("on/off commands can be sent, also before a device has them, next to the channel that measures them", () => {
+test("commands with a type can be sent, also before a device has them, next to the channel that measures them", () => {
   const nodes = readNodes(
     [
       raw("a", null, "COMMAND", { key: "lamp_on_cmd", type: "bool", devices: ["1000000001"], priority: "critical" }),
@@ -45,12 +60,28 @@ test("on/off commands can be sent, also before a device has them, next to the ch
     ],
     "Channels",
   );
-  assert.deepEqual(nodes.filter(canSend).map(channelKey), ["lamp_on_cmd", "by_hand_cmd"]);
-  assert.deepEqual(nodes.map((node) => node.hasDevice), [true, false, false, false]);
-  assert.deepEqual(nodes.map((node) => node.priority), ["critical", "normal", "normal", "normal"]);
-  assert.deepEqual(nodes.map((node) => node.dataType), ["bool", "bool", "float", "bool"]);
-  assert.deepEqual(NODES.map((node) => node.dataType), [null, null, null, null, null]);
-  assert.deepEqual(nodes.map((node) => readbackKey(nodes, node)), ["lamp_on_state", undefined, undefined, undefined]);
+  assert.deepEqual(nodes.filter(canSend).map(channelKey), ["lamp_on_cmd", "speed_cmd", "by_hand_cmd"]);
+  assert.deepEqual(nodes.filter(isSwitch).map(channelKey), ["lamp_on_cmd", "by_hand_cmd"]);
+  assert.deepEqual(
+    nodes.map((node) => node.hasDevice),
+    [true, false, false, false],
+  );
+  assert.deepEqual(
+    nodes.map((node) => node.priority),
+    ["critical", "normal", "normal", "normal"],
+  );
+  assert.deepEqual(
+    nodes.map((node) => node.dataType),
+    ["bool", "bool", "float", "bool"],
+  );
+  assert.deepEqual(
+    NODES.map((node) => node.dataType),
+    [null, null, null, null, null],
+  );
+  assert.deepEqual(
+    nodes.map((node) => readbackKey(nodes, node)),
+    ["lamp_on_state", undefined, undefined, undefined],
+  );
 });
 
 test("archiving a folder with its contents starts at the bottom", () => {

@@ -7,17 +7,8 @@ import type { Metadata } from "next";
 import { SIDEBAR_SCRIPT } from "@/features/shell/sidebar-storage";
 import "./globals.css";
 
-const isDev = process.env.NODE_ENV === "development";
-
-export const metadata: Metadata = {
-  icons: {
-    icon: {
-      url: isDev ? "/dev-icon.ico" : "/favicon.ico",
-      type: "image/x-icon",
-      sizes: "any",
-    },
-  },
-};
+// Another icon in development, to tell its tabs apart.
+export const metadata: Metadata = { icons: process.env.NODE_ENV === "development" ? "/dev-icon.ico" : "/favicon.ico" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

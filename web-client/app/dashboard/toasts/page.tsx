@@ -1,46 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { notFound } from "next/navigation";
 import { PageFrame } from "@/components/page-frame";
-import { BUTTON } from "@/components/ui/styles";
-import { showToast, type ToastOptions } from "@/components/ui/toast";
+import { Loading } from "@/components/ui/loading";
 
-const EXAMPLES: Record<string, ToastOptions> = {
-  Info: { type: "info", text: "There are no copied schematic parts to paste." },
-  Success: { type: "success", text: "Schematic saved." },
-  Warning: { type: "warning", text: "2 items could not be read and were left out." },
-  Error: { type: "error", text: "Couldn’t reach the Praxis API." },
-  Loading: { type: "loading", text: "Sending lamp_on_cmd TRUE…" },
-  "With action": {
-    type: "info",
-    text: "Turn on edit mode to paste.",
-    action: { label: "Edit and Paste", run: () => showToast({ type: "success", text: "Action pressed." }) },
-  },
-  "Stays until closed": {
-    id: "toast-test",
-    type: "error",
-    text: "Couldn’t save schematic.",
-    stays: true,
-    action: { label: "Retry", run: () => showToast({ id: "toast-test", type: "success", text: "Schematic saved." }) },
-  },
-  "Long text": {
-    type: "warning",
-    text: "Can’t remove a line while another connection taps into it. Detach or select the branched line too.",
-  },
-};
+/** Only in the browser, because it uses the schematic editor. */
+const Gallery = dynamic(() => import("./gallery").then((m) => m.Gallery), { ssr: false, loading: () => <Loading label="Loading test page" /> });
 
-/** Shows every kind of toast, to try them out during development. */
+/** Shows every toast and error on demand, to try them out during development. */
 export default function ToastTestPage() {
   if (process.env.NODE_ENV === "production") notFound();
   return (
     <PageFrame>
-      <div className="m-auto flex w-48 flex-col gap-2">
-        {Object.entries(EXAMPLES).map(([name, toast]) => (
-          <button key={name} type="button" onClick={() => showToast(toast)} className={BUTTON}>
-            {name}
-          </button>
-        ))}
-      </div>
+      <Gallery />
     </PageFrame>
   );
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { DialogError, DialogFooter, ModalDialog } from "@/components/ui/dialog";
+import { DialogFooter, ModalDialog } from "@/components/ui/dialog";
 import { CheckboxControl, SelectControl, type Option } from "@/components/ui/form-controls";
 import { DIALOG_FIELD, INPUT } from "@/components/ui/styles";
-import { showToast } from "@/components/ui/toast";
+import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { symbolLibrary } from "../symbols/library";
 import { createSymbol, readSymbol, type SYMBOL_ALIGNMENTS, type SchematicSymbol } from "../symbols/symbol";
@@ -21,10 +21,15 @@ const ALIGNMENTS: readonly Option<Alignment>[] = [
 
 const TEXT_FIELD = cn(DIALOG_FIELD, INPUT);
 
+export const SYMBOLS_NOT_STORED: ToastOptions = {
+  type: "warning",
+  text: "The browser could not store your symbols. Export them, or they are gone after a reload.",
+  stays: true,
+};
+
 /** Adds symbols to the library, and warns when the browser could not store them. */
 export function saveSymbols(symbols: readonly SchematicSymbol[]) {
-  if (symbolLibrary.save(symbols)) return;
-  showToast({ type: "warning", text: "The browser could not store your symbols. Export them, or they are gone after a reload.", stays: true });
+  if (!symbolLibrary.save(symbols)) showToast(SYMBOLS_NOT_STORED);
 }
 
 /** Adds a symbol to the library, or edits one. */
@@ -38,7 +43,10 @@ export function SymbolDialog({
   onOpenChange: (isOpen: boolean) => void;
 }) {
   return (
-    <ModalDialog open={isOpen} onOpenChange={onOpenChange} title={
+    <ModalDialog
+      open={isOpen}
+      onOpenChange={onOpenChange}
+      title={
         symbol ? (
           <>
             Edit <span className="font-bold">{symbol.name}</span>
@@ -46,7 +54,8 @@ export function SymbolDialog({
         ) : (
           "Create new symbol"
         )
-      }>
+      }
+    >
       {isOpen && <SymbolForm edited={symbol} onDone={() => onOpenChange(false)} />}
     </ModalDialog>
   );
@@ -88,87 +97,85 @@ function SymbolForm({ edited, onDone }: { edited?: SchematicSymbol; onDone: () =
   return (
     <form onSubmit={submit} onChange={() => setError(null)} className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-2 pt-2">
-      <div className="flex items-center gap-3">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-[2px] border border-line bg-surface">
-          {preview ? <SymbolPreview symbol={preview} className="size-12" /> : <span className="text-[11px] text-neutral-400">No SVG</span>}
+        <div className="flex items-center gap-3">
+          <div className="flex size-16 shrink-0 items-center justify-center rounded-[2px] border border-line bg-surface">
+            {preview ? <SymbolPreview symbol={preview} className="size-12" /> : <span className="text-[11px] text-neutral-400">No SVG</span>}
+          </div>
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+            <Labelled label="Name">
+              <input
+                type="text"
+                required
+                data-autofocus
+                autoComplete="off"
+                value={form.name}
+                onChange={(e) => change({ name: e.target.value })}
+                placeholder="Relief Valve"
+                className={cn(TEXT_FIELD, "h-7")}
+              />
+            </Labelled>
+            <Labelled label="Folder">
+              <input
+                type="text"
+                required
+                autoComplete="off"
+                value={form.folder}
+                onChange={(e) => change({ folder: e.target.value })}
+                placeholder="Valves"
+                className={cn(TEXT_FIELD, "h-7")}
+              />
+            </Labelled>
+          </div>
         </div>
-        <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
-          <Labelled label="Name">
-            <input
-              type="text"
-              required
-              data-autofocus
-              autoComplete="off"
-              value={form.name}
-              onChange={(e) => change({ name: e.target.value })}
-              placeholder="Relief Valve"
-              className={cn(TEXT_FIELD, "h-7")}
-            />
-          </Labelled>
-          <Labelled label="Folder">
-            <input
-              type="text"
-              required
-              autoComplete="off"
-              value={form.folder}
-              onChange={(e) => change({ folder: e.target.value })}
-              placeholder="Valves"
-              className={cn(TEXT_FIELD, "h-7")}
-            />
-          </Labelled>
-        </div>
-      </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] gap-2">
-        <Labelled label="Alignment" id={alignmentId}>
-          <SelectControl
-            id={alignmentId}
-            label="Alignment"
-            options={ALIGNMENTS}
-            value={form.alignment}
-            surface={DIALOG_FIELD}
-            onChange={(alignment) => change({ alignment })}
+        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] gap-2">
+          <Labelled label="Alignment" id={alignmentId}>
+            <SelectControl
+              id={alignmentId}
+              label="Alignment"
+              options={ALIGNMENTS}
+              value={form.alignment}
+              surface={DIALOG_FIELD}
+              onChange={(alignment) => change({ alignment })}
+            />
+          </Labelled>
+          {(["originX", "originY"] as const).map((key) => (
+            <Labelled key={key} label={key === "originX" ? "Origin X" : "Origin Y"}>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={form[key]}
+                onChange={(e) => change({ [key]: e.target.value })}
+                placeholder="Auto"
+                className={cn(TEXT_FIELD, "h-7 font-mono")}
+              />
+            </Labelled>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-x-4 gap-y-2 text-neutral-300">
+          <label className="flex cursor-pointer items-center gap-2 select-none">
+            <CheckboxControl value={form.circularPorts} surface={DIALOG_FIELD} onChange={(circularPorts) => change({ circularPorts })} />
+            Circular port perimeter
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 select-none">
+            <CheckboxControl value={isValve} surface={DIALOG_FIELD} onChange={(isValve) => change({ isValve })} />
+            Clickable open/closed state (view mode)
+          </label>
+        </div>
+
+        <Labelled label="SVG markup" className="min-h-0 flex-1">
+          <textarea
+            value={form.svg}
+            required
+            onChange={(e) => change({ svg: e.target.value })}
+            placeholder='<svg viewBox="0 0 64 64">...</svg>'
+            spellCheck={false}
+            className={cn(TEXT_FIELD, "min-h-32 flex-1 resize-none py-2 font-mono text-xs")}
           />
         </Labelled>
-        {(["originX", "originY"] as const).map((key) => (
-          <Labelled key={key} label={key === "originX" ? "Origin X" : "Origin Y"}>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={form[key]}
-              onChange={(e) => change({ [key]: e.target.value })}
-              placeholder="Auto"
-              className={cn(TEXT_FIELD, "h-7 font-mono")}
-            />
-          </Labelled>
-        ))}
       </div>
-
-      <div className="flex flex-wrap gap-x-4 gap-y-2 text-neutral-300">
-        <label className="flex cursor-pointer items-center gap-2 select-none">
-          <CheckboxControl value={form.circularPorts} surface={DIALOG_FIELD} onChange={(circularPorts) => change({ circularPorts })} />
-          Circular port perimeter
-        </label>
-        <label className="flex cursor-pointer items-center gap-2 select-none">
-          <CheckboxControl value={isValve} surface={DIALOG_FIELD} onChange={(isValve) => change({ isValve })} />
-          Clickable open/closed state (view mode)
-        </label>
-      </div>
-
-      <Labelled label="SVG markup" className="min-h-0 flex-1">
-        <textarea
-          value={form.svg}
-          required
-          onChange={(e) => change({ svg: e.target.value })}
-          placeholder='<svg viewBox="0 0 64 64">...</svg>'
-          spellCheck={false}
-          className={cn(TEXT_FIELD, "min-h-32 flex-1 resize-none py-2 font-mono text-xs")}
-        />
-      </Labelled>
-
-      <DialogError message={error} />
-      </div>
-      <DialogFooter submitLabel={edited ? "Save" : "Create"} disabled={!preview} />
+      <DialogFooter submitLabel={edited ? "Save" : "Create"} message={error} disabled={!preview} />
     </form>
   );
 }

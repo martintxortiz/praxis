@@ -1,9 +1,11 @@
 import os
 from collections.abc import Generator
 
+from alembic import command
+from alembic.config import Config
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, create_engine
 
 load_dotenv()
 
@@ -28,16 +30,11 @@ def _database_url() -> str | URL:
 engine = create_engine(_database_url(), pool_pre_ping=True)
 
 
-def create_db_and_tables() -> None:
-    # Import models here so they register on SQLModel.metadata before create_all()
-    from praxis_api.nodes.models import CREATE_DEVICE_INDEX
-    from praxis_api.telemetry.models import CREATE_SAMPLE_TABLE
-
-    SQLModel.metadata.create_all(engine)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS timescaledb")
-        connection.exec_driver_sql(CREATE_SAMPLE_TABLE)
-        connection.exec_driver_sql(CREATE_DEVICE_INDEX)
+def migrate_database() -> None:
+    """Runs the migrations that this database does not have yet. All of them succeed, or none."""
+    config = Config()
+    config.set_main_option("script_location", "praxis_api:db/migrations")
+    command.upgrade(config, "head")
 
 
 def get_session() -> Generator[Session, None, None]:

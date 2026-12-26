@@ -21,6 +21,7 @@ from praxis_api.nodes.models import (
     lineage,
     new_device_id,
 )
+from praxis_api.telemetry.catalog import CATALOG_TYPES, catalog
 from praxis_api.telemetry.hub import hub
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -42,6 +43,8 @@ def _check_priority(type: NodeType, content: dict[str, Any]) -> None:
 def _save(session: Session, node: Node) -> None:
     session.add(node)
     session.commit()
+    if node.type in CATALOG_TYPES:
+        catalog.refresh(session)
     if node.type == NodeType.DEVICE:
         hub.tree_version += 1  # every open browser loads the trees again
 

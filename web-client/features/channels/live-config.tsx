@@ -1,11 +1,10 @@
 import "server-only";
 import { connection } from "next/server";
 import { ConfigureTelemetry } from "./configure-telemetry";
-import { collectServerWsCandidates } from "./ws-url";
+import { configuredUrls } from "./ws-url";
 
-/** Reads live WebSocket endpoint configuration at request time so container env vars take effect without rebuilding. */
+/** Reads the address of the API when a page is requested, so that changing it does not need a new build. */
 export async function LiveTelemetryConfig() {
   await connection();
-  const candidates = collectServerWsCandidates(process.env, process.env.NEXT_PUBLIC_PRAXIS_WS_URL);
-  return <ConfigureTelemetry candidates={candidates} />;
+  return <ConfigureTelemetry urls={configuredUrls(process.env)} />;
 }

@@ -1,5 +1,5 @@
 import type { ToastOptions } from "../../../components/ui/toast.tsx";
-import type { Connection, ConnectionEnd } from "../model/connection.ts";
+import { hangsFrom, type Connection, type ConnectionEnd } from "../model/connection.ts";
 import {
   cloneDocument,
   copySelection,
@@ -25,7 +25,7 @@ import { boundsOf, unionRects, type Point, type Rect } from "../model/geometry.t
 import { placeWidgets, type Layout, type PlacedWidget } from "../model/ports.ts";
 import { anchorJunctions, moveAnchors, type JunctionAnchors } from "../routing/junctions.ts";
 import { applyAnchors, resolveRoutes } from "../routing/routes.ts";
-import { failure, type Result } from "../../../lib/result.ts";
+import { CONNECTION_LOST, type Result } from "../../../lib/result.ts";
 import { rectOf, type Widget } from "../widgets/registry.ts";
 import { decodeBlueprint, encodeBlueprint, isBlueprint, writeClipboard } from "./blueprint.ts";
 import { createHistory, record, redo, undo, type History } from "./history.ts";
@@ -63,6 +63,8 @@ const NOTHING: ReadonlySet<string> = new Set();
 const SAVE_DELAY_MS = 250;
 const PASTE_STEP = 20;
 
+export const NOTHING_TO_PASTE: ToastOptions = { type: "info", text: "There are no copied schematic parts to paste." };
+
 export type ConfirmPaste = (paste: () => Promise<void>) => void;
 
 /** Shared by all schematics, so that parts can be copied from one to another. `text` is the same on the system clipboard. */
@@ -94,11 +96,18 @@ export class SchematicEditor {
     this.updatedAt = updatedAt;
     this.history = createHistory(document);
     this.saver = new Saver(
-      (version) => save(saveDocument(version)).catch(() => failure("Couldn’t save schematic.")),
+      (version) => save(saveDocument(version)).catch(() => CONNECTION_LOST),
       (result) => {
         if (result.ok) this.updatedAt = result.value;
         if (!result.ok) {
-          notify({ id: this.saveToastId, type: "error", text: result.error, stays: true, action: { label: "Retry", run: () => this.retrySave() } });
+          notify({
+            id: this.saveToastId,
+            type: "error",
+            title: "Couldn’t save the schematic",
+            text: result.error,
+            stays: true,
+            action: { label: "Retry", run: () => this.retrySave() },
+          });
         } else if (this.current.saveError) {
           notify({ id: this.saveToastId, type: "success", text: "Schematic saved." });
         }
@@ -194,7 +203,10 @@ export class SchematicEditor {
     this.update({ document });
     this.select(NOTHING);
     if (!this.current.isEditing) return;
-    this.notify({ type: "warning", text: "This schematic was changed elsewhere. The newer version is shown now, and earlier steps cannot be undone." });
+    this.notify({
+      type: "warning",
+      text: "This schematic was changed elsewhere. The newer version is shown now, and earlier steps cannot be undone.",
+    });
   }
 
   showPreview(document: SchematicDocument, anchors?: JunctionAnchors) {
@@ -303,7 +315,13 @@ export class SchematicEditor {
     this.commit(document);
     this.select(blockedIds);
     if (blockedIds.size === 0) return;
-    this.notify({ type: "warning", text: "Can’t remove a line while another connection taps into it. Detach or select the branched line too." });
+    const { connections } = document;
+    const withBranches = connections.filter(({ id }) => [...blockedIds].some((blockedId) => hangsFrom(id, blockedId, connections)));
+    this.notify({
+      type: "warning",
+      text: "Not deleted, because other lines branch from it.",
+      action: { label: `Delete ${withBranches.length} lines`, run: () => this.remove(idsOf(withBranches)) },
+    });
   }
 
   private stepHistory(next: History<SchematicDocument> | null) {
@@ -390,10 +408,11 @@ export class SchematicEditor {
       const what = clipboard ? "Pasted the last copy from this window, because the" : "The";
       this.notify({ type: "warning", text: `${what} browser blocked access to the clipboard. Paste with the keyboard instead.` });
     } else if (!clipboard) {
-      this.notify({ type: "info", text: "There are no copied schematic parts to paste." });
+      this.notify(NOTHING_TO_PASTE);
     }
     this.paste(at);
-    if (skipped > 0) this.notify({ type: "warning", text: `${countItems(skipped)} could not be read and ${skipped === 1 ? "was" : "were"} left out.` });
+    if (skipped > 0)
+      this.notify({ type: "warning", text: `${countItems(skipped)} could not be read and ${skipped === 1 ? "was" : "were"} left out.` });
   }
 
   duplicateSelected() {

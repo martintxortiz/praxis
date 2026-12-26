@@ -16,7 +16,7 @@ type WidgetFrom<K extends string, F extends FieldSet> = WidgetBase & { readonly 
 type FieldPatch<F extends FieldSet> = Partial<ValuesOf<F>>;
 
 /** A part of a widget that can be pressed while the workspace is not being edited, with the mouse or the keyboard. */
-export type WidgetControl<Patch> = {
+type WidgetControl<Patch> = {
   readonly label: string;
   /** Undefined when it is not known. */
   readonly isOn: boolean | undefined;

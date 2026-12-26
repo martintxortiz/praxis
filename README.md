@@ -21,6 +21,7 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> web client
 - **Devices:** create one in the Devices tree. It gets an ID of 10 digits that never changes, which it connects with. Its name can be changed at any time. A device that connects with an ID that does not exist yet is added to the tree. `GET /devices` and `GET /devices/{device_id}` return the ID and name.
 - **Channels:** devices define them, with their name and unit. New ones are added to the Channels tree in a folder named after the device. Users can move, describe and archive them, but not rename them.
 - **Data types:** every channel is `float`, `int`, `bool` or `str`. Users choose it when they create a channel and cannot change it after. The type that a device defines wins. For devices that do not send one it is guessed from the first value.
+- **Clocks:** samples have the time of the device, and commands have the time of the API. The API measures how far the clock of each device is ahead, and stores it in the table `clock_offset` on every connection and when it changes by 100 ms or more. Subtract `offset_ms` from the time of a sample to compare it with a command. The API logs a warning when a clock is off by a second or more. The offset includes the delay of the network.
 - **`--` on screen** means there is no live value. Values are cleared when the device or the API is gone for more than 5 seconds.
 - **HTTP:** `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. `GET /health` tells whether telemetry is being stored.
 
@@ -33,11 +34,13 @@ Only the simulator, which has the reserved device ID `1000000001`, can take comm
 A command is sent by its name. Users never choose a device: every device that registered the command gets it, all at the same time. Hardware can be replaced without changing schematics. Archive the old device, or its commands report that it is not connected.
 
 - **Device to API:** `{"commands": {"lamp_on_cmd": {"type": "bool"}}}` on every connect. The API adds them to the Channels tree as `COMMAND` nodes.
-- **Sending:** `POST /commands/{key}` with `{"value": true}`. A 4xx means that nothing was sent: unknown command, wrong type, or no device connected. Otherwise `outcome` is `succeeded` when every device confirmed, `failed` when a handler failed or a device is not connected, or `unknown` when there was no answer within 5 seconds or the connection was lost. `error` names the devices.
+- **Sending:** `POST /commands/{key}` with `{"value": true}`. A 4xx means that nothing was sent: unknown command, wrong type, or no device connected. Otherwise `outcome` is `succeeded` when every device confirmed, `failed` when a handler failed or a device is not connected, or `unknown` when there was no answer within 5 seconds or the connection was lost. `problems` lists what went wrong, as `{"device": "Pump A", "text": "not connected"}` for each device that did not confirm.
 - **API to device:** `{"command": {"id": "…", "name": "lamp_on_cmd", "value": true, "priority": "normal", "start_within": 3}}`, answered with `{"result": {"id": "…", "ok": true, "error": null}}`. Commands are never sent again.
 - **`succeeded` only means that the handler returned.** What really happened is telemetry, such as `lamp_on_state`.
 - **Late commands never run:** a device refuses a command that could not start within `start_within` seconds, because its handlers were busy.
 - **Priority:** set it on the command in the Channels tree. `high` goes before waiting `normal` commands. `critical` does not wait: it runs beside the handler that is busy.
+- **History:** every command is stored in the table `command_log`, with one record for each device that should have run it. Commands that no device could get are stored too. `GET /commands?key=&start=&end=&limit=` returns them, newest first. An answer that comes after the 5 seconds still replaces `unknown` there. `sender` stays empty until users can log in.
+- **Without the database:** commands still work, because the API keeps them in memory. Their records are written once the database is back. Stopping the API before that loses those records, but its log has them.
 - **On screen:** right-click an on/off command in the Channels tree and choose Send command. `x_cmd` is shown next to the channel `x_state` if there is one.
 
 ## Getting Started
@@ -69,6 +72,17 @@ A command is sent by its name. Users never choose a device: every device that re
    cd api
    uv run python -m unittest discover -s tests
    ```
+
+### Database changes
+
+The API brings the database up to date when it starts, with the migrations in `api/src/praxis_api/db/migrations/versions`. To change a table, change its model and generate a migration. Generating needs a database that has all earlier migrations.
+
+```bash
+cd api
+uv run alembic revision --autogenerate --rev-id 0003 -m "add something"
+```
+
+Read the generated file before you start the API. The table `sample` has no model, so write its migrations by hand. Never change a migration that already ran somewhere.
 
 ### Device (`device/`)
 
@@ -113,6 +127,23 @@ The repository includes a production [docker-compose.yml](docker-compose.yml) an
    - Optional: `PRAXIS_WS_URL=wss://api.praxis.example.com/api/v1/ws/live` (or `NEXT_PUBLIC_PRAXIS_WS_URL`) — read at runtime, so no build-time flag or build cache clear is required. When unset, `web` automatically derives `wss://api.<domain>/api/v1/ws/live` (or uses Coolify's `api` service URL if injected).
 4. Deploy.
 5. Keep `api` at **1 replica / 1 worker** because live telemetry state is held in memory.
+
+### Backups
+
+The `backup` service dumps the database to the `backups` volume once a day, and keeps the newest 7 dumps. Set `BACKUP_KEEP` to keep another number. It skips a backup when the disk has less free space than the size of the database, and logs an error. **The volume is on the same server, so copy the dumps to another place too.**
+
+To restore a dump, stop `api` and restore into a new, empty database:
+
+```bash
+docker compose stop api
+docker compose exec backup psql -c "CREATE DATABASE restored"
+docker compose exec backup psql -d restored -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
+docker compose exec backup psql -d restored -c "SELECT timescaledb_pre_restore()"
+docker compose exec backup pg_restore --no-owner -d restored /backups/praxis-<time>.dump
+docker compose exec backup psql -d restored -c "SELECT timescaledb_post_restore()"
+```
+
+Check the data, then set `POSTGRES_DB=restored` and deploy again.
 
 ### Local Docker Compose
 

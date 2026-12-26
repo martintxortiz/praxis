@@ -34,7 +34,7 @@ npm run build   # also checks the types
 - **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
 - **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. Without a connection, `latest` returns nothing.
 - **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
-- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: next to the form it belongs to, or with `showToast` (`components/ui/toast.tsx`). Try the toasts at `/dashboard/toasts`, in development only.
+- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: in a dialog with the `message` of `DialogFooter`, which has a fixed place so that nothing moves, or with `showToast`. Both show a `Message` (`components/ui/message.tsx`), with a "Details" button when it does not fit. Try every toast and error at `/dashboard/toasts`, in development only. Add new ones there too (`app/dashboard/toasts/gallery.tsx`).
 
 Data from outside (the API, browser storage, a drop, a file) is `unknown` until a function in the code has checked it.
 
@@ -61,7 +61,6 @@ Follow the steps in order. If you forget one, TypeScript almost always reports i
 - **A type of node:** add it to `LEAF_TYPES` in `nodes/node.ts` and to `NODE_TYPES` in `nodes/node-trees.ts`. The API has to know it too.
 - **A type of workspace:** a type of node, and its page in `VIEWS` in `app/dashboard/workspace/[id]/workspace-view.tsx`.
 - **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard/layout.tsx`.
-- **Another source of telemetry:** write a `TelemetrySource`, and use it instead of `createLiveSource()` in `channels/telemetry.ts`.
 - **A page for channels:** fill in `app/dashboard/channel/[id]/page.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.
 
 ## Tests

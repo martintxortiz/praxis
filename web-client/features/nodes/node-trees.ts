@@ -40,11 +40,7 @@ export const DATA_TYPE_LOOKS: Record<DataType, { readonly label: string; readonl
 
 export const DATA_TYPE_OPTIONS = DATA_TYPES.map((type) => ({ value: type, ...DATA_TYPE_LOOKS[type] }));
 
-const PRIORITY_BARS = [
-  "M1 8h4v4H1Z",
-  ["M6 5h4v7H6ZM7 6v5h2V6Z", "M6 5h4v7H6Z"],
-  ["M11 2h4v10h-4ZM12 3v8h2V3Z", "M11 2h4v10h-4Z"],
-] as const;
+const PRIORITY_BARS = ["M1 8h4v4H1Z", ["M6 5h4v7H6ZM7 6v5h2V6Z", "M6 5h4v7H6Z"], ["M11 2h4v10h-4ZM12 3v8h2V3Z", "M11 2h4v10h-4Z"]] as const;
 
 /** Stepped priority bars on a 16×16 grid, aligned to the text baseline so they sit level with the label. */
 function priorityIcon(filled: 1 | 2 | 3): Icon {

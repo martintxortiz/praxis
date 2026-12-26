@@ -14,7 +14,7 @@ export const DATA_TYPES = ["float", "int", "bool", "str"] as const;
 export type DataType = (typeof DATA_TYPES)[number];
 
 /** Which command goes first when several wait for the same device. Critical ones do not wait at all. */
-export const PRIORITIES = ["normal", "high", "critical"] as const;
+const PRIORITIES = ["normal", "high", "critical"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 export type TreeName = keyof typeof LEAF_TYPES;
@@ -70,11 +70,10 @@ export const isLeaf = <T extends TreeName>(node: Node<T>): node is Leaf<T> => no
 /** What identifies a channel: its key, or its id for channels that were made without one. */
 export const channelKey = (channel: Pick<Node, "id" | "key">) => channel.key || channel.id;
 
-/**
- * Whether the user can choose and send this command. A command without a device counts too: the API refuses it and says why.
- * ponytail: only on/off, other types need an input for their value.
- */
-export const canSend = (node: Node) => node.type === "COMMAND" && node.dataType === "bool";
+/** Whether the user can send this command. One without a device counts too: the API refuses it and says why. */
+export const canSend = (node: Node): node is Node & { readonly dataType: DataType } => node.type === "COMMAND" && node.dataType !== null;
+/** Whether a control on a schematic can send it, which are all on/off. */
+export const isSwitch = (node: Node) => canSend(node) && node.dataType === "bool";
 
 /**
  * The channel that measures what a command changes, such as `lamp_on_state` for `lamp_on_cmd`.

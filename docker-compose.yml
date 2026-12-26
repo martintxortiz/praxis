@@ -17,6 +17,26 @@ services:
       retries: 10
       start_period: 20s
 
+  # Dumps the database once a day. The volume is on the same server, so copy the dumps somewhere else too.
+  backup:
+    build:
+      context: ./db
+      dockerfile: Dockerfile
+    entrypoint: ["/usr/local/bin/db-backup.sh"]
+    command: []
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-praxis}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-praxis}
+      PGDATABASE: ${POSTGRES_DB:-praxis}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+    volumes:
+      - backups:/backups
+
   api:
     build:
       context: ./api
@@ -70,3 +90,4 @@ services:
 
 volumes:
   timescaledb_data:
+  backups:

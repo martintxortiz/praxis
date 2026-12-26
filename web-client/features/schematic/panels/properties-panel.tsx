@@ -7,7 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PANEL_FIELD, SECTION_HEADER } from "@/components/ui/styles";
 import { channelUnits } from "@/features/channels/units";
-import { canSend, channelKey, isLeaf, readbackKey, type Node } from "@/features/nodes/node";
+import { channelKey, isLeaf, isSwitch, readbackKey, type Node } from "@/features/nodes/node";
 import { NODE_TYPES } from "@/features/nodes/node-trees";
 import { useNodes } from "@/features/nodes/nodes-context";
 import { cn } from "@/lib/cn";
@@ -64,7 +64,7 @@ const Panel = memo(function Panel({ editor, document, selectedIds }: { editor: S
           </div>
         )}
       </div>
-      <ScrollArea contentClassName="px-3 pb-3">
+      <ScrollArea className="px-3 pb-3">
         {/* The key discards half-typed values when something else is selected. */}
         <Properties key={[...selectedIds].join()} editor={editor} items={items} />
       </ScrollArea>
@@ -261,7 +261,7 @@ function CommandRows({ editor, widgets }: { editor: SchematicEditor; widgets: re
   const choose = (command: string) => editor.edit({ command, channel: readbackKey(channels, { key: command }) ?? "" });
   return (
     <>
-      <ChannelSelect label="Command" channels={channels.filter(canSend)} values={widgets.map((widget) => widget.command)} onChange={choose} />
+      <ChannelSelect label="Command" channels={channels.filter(isSwitch)} values={widgets.map((widget) => widget.command)} onChange={choose} />
       <ChannelSelect
         label="State"
         channels={channels.filter((channel) => channel.type !== "COMMAND" && channel.dataType === "bool")}

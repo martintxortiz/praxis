@@ -7,7 +7,7 @@ import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "r
 import { IconButton } from "@/components/ui/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
-import { showToast } from "@/components/ui/toast";
+import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { toggled } from "@/lib/values";
@@ -20,6 +20,7 @@ import type { SetTreePrefs } from "./use-tree-prefs";
 import { useTreeSelection } from "./use-tree-selection";
 
 const NOTHING: ReadonlySet<string> = new Set();
+export const COPY_BLOCKED: ToastOptions = { type: "error", text: "Couldn’t copy, because the browser blocked access to the clipboard." };
 
 /** Searchable tree with folders, multiple selection, drag and drop, and a context menu. */
 export function TreeView({
@@ -101,7 +102,7 @@ export function TreeView({
     try {
       await navigator.clipboard.writeText(lines.join("\n")); // Without HTTPS there is no clipboard, which also ends up below.
     } catch {
-      showToast({ type: "error", text: "Couldn’t copy, because the browser blocked access to the clipboard." });
+      showToast(COPY_BLOCKED);
     }
   };
   /** The selection if the row is part of it, otherwise only the row. */
@@ -245,7 +246,7 @@ export function TreeView({
           className="flex min-h-0 flex-1 flex-col"
         >
           {shown.length > 0 ? (
-            <ScrollArea contentClassName="px-1 pb-1">
+            <ScrollArea className="px-1 pb-1">
               <div
                 role="tree"
                 aria-label={label}
@@ -263,7 +264,9 @@ export function TreeView({
             </div>
           )}
         </ContextMenu.Trigger>
-        {menu && <TreeMenu nodes={menu.nodes} onCopy={copy} onCreate={onCreate} onSend={onSend} onEdit={onEdit} onGroup={onGroup} onArchive={onArchive} />}
+        {menu && (
+          <TreeMenu nodes={menu.nodes} onCopy={copy} onCreate={onCreate} onSend={onSend} onEdit={onEdit} onGroup={onGroup} onArchive={onArchive} />
+        )}
       </ContextMenu.Root>
     </>
   );

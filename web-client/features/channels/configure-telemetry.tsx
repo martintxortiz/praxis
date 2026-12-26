@@ -2,17 +2,10 @@
 
 import { useEffect } from "react";
 import { telemetry } from "./telemetry";
-import { resolveLiveWsUrl, type ServerWsCandidate } from "./ws-url";
+import { liveUrl } from "./ws-url";
 
-/** Applies the runtime live telemetry URL resolved from server env and the browser's own origin. */
-export function ConfigureTelemetry({ candidates }: { readonly candidates: readonly ServerWsCandidate[] }) {
-  useEffect(() => {
-    const url = resolveLiveWsUrl({
-      candidates,
-      requestHost: window.location.host,
-      requestProtocol: window.location.protocol,
-    });
-    telemetry.setUrl(url);
-  }, [candidates]);
+/** Connects the live values. In the browser, because only that knows which address the user opened. */
+export function ConfigureTelemetry({ urls }: { urls: readonly string[] }) {
+  useEffect(() => telemetry.setUrl(liveUrl(urls, window.location)), [urls]);
   return null;
 }

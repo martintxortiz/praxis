@@ -89,7 +89,11 @@ export async function updateNode(id: string, input: NodeForm): Promise<Result> {
     ...(hasNewPriority && { priority }),
     description: description || undefined,
   };
-  const changes = { name: isChannelType(type) && isText(content.key) ? content.key : name, parent_id: parentId, content: hasNewContent ? newContent : undefined };
+  const changes = {
+    name: isChannelType(type) && isText(content.key) ? content.key : name,
+    parent_id: parentId,
+    content: hasNewContent ? newContent : undefined,
+  };
   return patchNodes([[id, changes]]);
 }
 
