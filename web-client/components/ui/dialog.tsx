@@ -6,6 +6,7 @@ import { CircularDots } from "loading-dev";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconButton } from "./icon-button";
 import { MessageDetails, MessageIcon, MessageText, type Message } from "./message";
+import { OverflowText } from "./overflow-text";
 import { cn } from "@/lib/cn";
 import { BUTTON, FADE, FOCUS_RING } from "./styles";
 
@@ -41,7 +42,9 @@ export function ModalDialog({
           )}
         >
           <div className="flex h-10 shrink-0 items-center justify-between pl-2">
-            <Dialog.Title className="truncate text-[15px] font-normal text-neutral-100">{title}</Dialog.Title>
+            <Dialog.Title className="min-w-0 text-[15px] font-normal text-neutral-100">
+              <OverflowText>{title}</OverflowText>
+            </Dialog.Title>
             <Dialog.Close render={<IconButton icon={Close} label="Close" className="hover:bg-surface-control" />} />
           </div>
           {children}

@@ -3,6 +3,7 @@
 import { Add, ChevronRight, TrashCan, View, ViewOff } from "@carbon/icons-react";
 import { Suspense, useState } from "react";
 import { IconButton } from "@/components/ui/icon-button";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { FOCUS_RING, SECTION_HEADER } from "@/components/ui/styles";
 import { channelKey } from "@/features/nodes/node";
 import { useNodes } from "@/features/nodes/nodes-context";
@@ -94,7 +95,7 @@ function CurveSection({
         >
           <ChevronRight size={16} className={cn("shrink-0 text-neutral-400", isOpen && "rotate-90")} />
           <span aria-hidden="true" className="h-0.5 w-3 shrink-0 bg-neutral-500" style={{ backgroundColor: color }} />
-          <span className={cn("truncate", !isVisible && "text-neutral-500")}>{name}</span>
+          <OverflowText className={cn(!isVisible && "text-neutral-500")}>{name}</OverflowText>
         </button>
         <IconButton
           icon={isVisible ? View : ViewOff}

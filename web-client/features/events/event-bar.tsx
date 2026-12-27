@@ -2,6 +2,7 @@
 
 import { CircleSolid, DiamondSolid, TriangleSolid, type CarbonIconType } from "@carbon/icons-react";
 import { Suspense, useState, useSyncExternalStore } from "react";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { ResizablePanel, type PanelSize } from "@/components/ui/resizable-panel";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BUTTON, FOCUS_RING } from "@/components/ui/styles";
@@ -134,15 +135,17 @@ function EventTable({ events }: { events: readonly LiveEvent[] }) {
                 <span className="truncate">{end === null ? "Active" : formatAgo(now - end)}</span>
               </div>
             </td>
-            <td title={text} className={CELL}>
-              {text}
+            <td className="overflow-hidden px-2 text-left">
+              <OverflowText>{text}</OverflowText>
             </td>
-            <td className={CELL}>
+            <td className="overflow-hidden px-2 text-left">
               {/* The names come from the database, and an alert never waits for that. */}
               {device && (
-                <Suspense fallback={device}>
-                  <DeviceName id={device} />
-                </Suspense>
+                <OverflowText>
+                  <Suspense fallback={device}>
+                    <DeviceName id={device} />
+                  </Suspense>
+                </OverflowText>
               )}
             </td>
             <td className={CELL}>

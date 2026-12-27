@@ -5,6 +5,7 @@ import { Add, ChevronRight, CollapseAll, Download, Edit, Folder, Reset, TrashCan
 import { useRef, useState, useSyncExternalStore } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
@@ -100,7 +101,7 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
                       <ChevronRight size={16} className={cn("shrink-0 text-neutral-500", isOpen && "rotate-90")} />
                       <Folder size={16} className="shrink-0 text-neutral-400" />
                     </span>
-                    <span className="truncate">{name}</span>
+                    <OverflowText>{name}</OverflowText>
                   </button>
                   {isOpen && (
                     <TreeBranch indent={INDENT}>
@@ -133,7 +134,6 @@ function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; 
   const tile = (
     <button
       type="button"
-      title={name}
       draggable
       onClick={onAdd}
       onDragStart={(e) => {
@@ -145,7 +145,7 @@ function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; 
         FOCUS_RING,
       )}
     >
-      <span className="w-full truncate text-center text-[11px] leading-tight">{name}</span>
+      <OverflowText className="w-full text-center text-[11px] leading-tight">{name}</OverflowText>
       <span className="flex h-7 items-center justify-center">
         <AssetPreview asset={asset} />
       </span>

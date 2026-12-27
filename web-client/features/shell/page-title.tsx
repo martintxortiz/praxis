@@ -3,6 +3,7 @@
 import type { CarbonIconType } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
 import { usePathname } from "next/navigation";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { isLeaf, type TreeName } from "@/features/nodes/node";
 import { NODE_TREES, NODE_TYPES } from "@/features/nodes/node-trees";
 import { useNodes, useNodesContext } from "@/features/nodes/nodes-context";
@@ -44,7 +45,9 @@ function Title({ name, icon: Icon, isMono, isPending }: { name?: string; icon?: 
           ) : (
             Icon && <Icon size={16} aria-hidden="true" className="shrink-0 text-neutral-400" />
           )}
-          <h1 className={cn("truncate text-[13px] text-neutral-200", isMono && "font-mono")}>{name}</h1>
+          <h1 className={cn("min-w-0 text-[13px] text-neutral-200", isMono && "font-mono")}>
+            <OverflowText>{name}</OverflowText>
+          </h1>
         </div>
       )}
     </>

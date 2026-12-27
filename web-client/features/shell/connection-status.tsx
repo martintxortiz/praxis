@@ -4,6 +4,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Wikis } from "@carbon/icons-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/icon-button";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { FADE, POPUP } from "@/components/ui/styles";
 import type { ConnectionState } from "@/features/channels/live";
 import { telemetry } from "@/features/channels/telemetry";
@@ -54,8 +55,8 @@ export function ConnectionStatus() {
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex min-h-8 items-center justify-between gap-2 px-2.5">
-    <dt title={label} className="min-w-0 truncate text-neutral-300">
-      {label}
+    <dt className="min-w-0 text-neutral-300">
+      <OverflowText>{label}</OverflowText>
     </dt>
     <dd className="shrink-0 text-neutral-400 tabular-nums">{children}</dd>
   </div>

@@ -8,6 +8,7 @@ import { Select } from "@base-ui/react/select";
 import { Checkmark, ChevronDown, Search, Subtract } from "@carbon/icons-react";
 import type { ComponentType, ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import { OverflowText } from "./overflow-text";
 import { PopupScrollArea } from "./scroll-area";
 import { BARE_INPUT, FOCUS_RING, PANEL_FIELD, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 
@@ -48,7 +49,7 @@ export function FieldRow({
   return (
     <div className={cn("grid grid-cols-[max(6rem,30%)_minmax(0,1fr)] items-start gap-2 pl-2 text-[13px]", className)}>
       <Label htmlFor={id} className="flex h-7 min-w-0 items-center justify-between text-neutral-300">
-        <span className="truncate">{label}</span>
+        <OverflowText>{label}</OverflowText>
         {isRequired && (
           <span aria-hidden="true" className="text-accent">
             *
@@ -151,7 +152,9 @@ export function SelectControl<T extends string>({
     <Select.Root items={options} value={value ?? null} disabled={disabled} onValueChange={(next) => next !== null && onChange(next)}>
       <Select.Trigger id={id} aria-label={label} data-autofocus={autoFocus || undefined} className={cn(SELECT_TRIGGER, surface)}>
         <WithIcon option={active}>
-          <Select.Value placeholder={placeholder} className={cn("truncate", active?.labelClassName)} />
+          <Select.Value className={cn("min-w-0", active?.labelClassName)}>
+            <OverflowText>{active?.label ?? placeholder}</OverflowText>
+          </Select.Value>
         </WithIcon>
         <Select.Icon className="shrink-0 text-neutral-400">
           <ChevronDown size={16} />
@@ -165,7 +168,9 @@ export function SelectControl<T extends string>({
                 {options.map((option) => (
                   <Select.Item key={option.value} value={option.value} className={cn(POPUP_ITEM, "justify-between pr-1")}>
                     <WithIcon option={option} iconClassName={POPUP_ICON}>
-                      <Select.ItemText className={cn("truncate", option.labelClassName)}>{option.label}</Select.ItemText>
+                      <Select.ItemText className={cn("min-w-0", option.labelClassName)}>
+                        <OverflowText>{option.label}</OverflowText>
+                      </Select.ItemText>
                     </WithIcon>
                     <Select.ItemIndicator className="shrink-0 text-neutral-100">
                       <Checkmark size={16} />
@@ -210,7 +215,7 @@ export function SearchSelectControl<T extends string>({
     >
       <Combobox.Trigger id={id} aria-label={label} className={cn(SELECT_TRIGGER, PANEL_FIELD)}>
         <WithIcon option={active}>
-          <span className={cn("truncate", active?.labelClassName)}>{active?.label ?? "Mixed"}</span>
+          <OverflowText className={active?.labelClassName}>{active?.label ?? "Mixed"}</OverflowText>
         </WithIcon>
         <ChevronDown size={16} className="shrink-0 text-neutral-400" />
       </Combobox.Trigger>
@@ -229,7 +234,7 @@ export function SearchSelectControl<T extends string>({
                 {(option: Option<T>) => (
                   <Combobox.Item key={option.value} value={option} className={cn(POPUP_ITEM, "shrink-0 justify-between pr-1")}>
                     <WithIcon option={option} iconClassName={POPUP_ICON}>
-                      <span className={cn("truncate", option.labelClassName)}>{option.label}</span>
+                      <OverflowText className={option.labelClassName}>{option.label}</OverflowText>
                     </WithIcon>
                     <Combobox.ItemIndicator className="shrink-0 text-neutral-100">
                       <Checkmark size={16} />

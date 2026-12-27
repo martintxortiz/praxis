@@ -4,6 +4,7 @@ import { useCallback, useId, useState, useSyncExternalStore, useTransition, type
 import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
 import { FieldRow, SelectControl } from "@/components/ui/form-controls";
 import type { Message } from "@/components/ui/message";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { DIALOG_FIELD, INPUT } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
 import type { DataType } from "@/features/nodes/node";
@@ -71,7 +72,7 @@ export function CommandDialog({
           {stateKey && (
             <FieldRow label="State">
               <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2 font-mono">
-                <span className="truncate text-neutral-300">{stateKey}</span>
+                <OverflowText className="text-neutral-300">{stateKey}</OverflowText>
                 <LiveValue channel={stateKey} />
               </div>
             </FieldRow>
@@ -139,8 +140,8 @@ function LiveValue({ channel }: { channel: string }) {
     () => false,
   );
   return (
-    <span className={cn("truncate", isStale && "outline-2 outline-offset-3 outline-danger outline-dotted")}>
-      {formatTelemetry(value)}
+    <span className={cn("min-w-0", isStale && "outline-2 outline-offset-3 outline-danger outline-dotted")}>
+      <OverflowText>{formatTelemetry(value)}</OverflowText>
       {isStale && <span className="sr-only"> (stale)</span>}
     </span>
   );

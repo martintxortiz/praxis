@@ -1,5 +1,6 @@
 import { ChevronRight, Folder } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { TREE_ROW, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import type { DropTarget, TreeNode } from "./tree";
@@ -75,7 +76,7 @@ export function RowContent({
           </span>
         )}
       </span>
-      <span className={cn("truncate", node.isMono && "font-mono")}>{node.name}</span>
+      <OverflowText className={node.isMono ? "font-mono" : undefined}>{node.name}</OverflowText>
       {node.showsKey && <span className="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{node.key}</span>}
     </>
   );

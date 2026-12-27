@@ -3,6 +3,7 @@
 import { ChevronRight, Folder, Search } from "@carbon/icons-react";
 import { useState, type KeyboardEvent } from "react";
 import { flatten, rowAfterKey, searchTree, type TreeNode } from "@/components/tree/tree";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BARE_INPUT, DIALOG_FIELD, INPUT_BOX } from "@/components/ui/styles";
 import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
@@ -114,7 +115,7 @@ export function FolderPicker({
             )}
             <Folder size={16} className={cn("shrink-0", isHighlighted ? "text-white" : "text-neutral-400")} />
           </span>
-          <span className="truncate">{folder.name}</span>
+          <OverflowText>{folder.name}</OverflowText>
         </div>
         {isOpen && folder.children.length > 0 && (
           <TreeBranch indent={indent}>{folder.children.map((child, i) => renderFolder(child, depth + 1, i, folder.children.length))}</TreeBranch>

@@ -3,6 +3,7 @@
 import { ArrowLeft, ArrowsHorizontal, Reset, RotateClockwise, RotateCounterclockwise } from "@carbon/icons-react";
 import { Suspense, memo, useDeferredValue, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/icon-button";
+import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PANEL_FIELD, SECTION_HEADER } from "@/components/ui/styles";
 import { channelUnits } from "@/features/channels/units";
@@ -54,7 +55,9 @@ const Panel = memo(function Panel({ editor, document, selectedIds }: { editor: S
     <>
       <div className="flex shrink-0 items-center gap-1 px-1 pt-1 pb-px">
         <IconButton icon={ArrowLeft} label="Back to assets" onClick={() => editor.closeProperties()} />
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-neutral-200">{titleOf(items)}</h2>
+        <h2 className="min-w-0 flex-1 text-[13px] font-medium text-neutral-200">
+          <OverflowText>{titleOf(items)}</OverflowText>
+        </h2>
         {widgets.length === 0 && (
           <div className="flex shrink-0 items-center gap-0.5">
             <IconButton icon={ArrowsHorizontal} label="Reverse direction" onClick={() => editor.reverseSelected()} />
