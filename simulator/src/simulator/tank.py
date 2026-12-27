@@ -12,6 +12,7 @@ from simulator.fluid import (
     BAR_TO_PA,
     KELVIN_OFFSET,
     PA_TO_BAR,
+    STANDARD_GRAVITY_M_S2,
     UNIVERSAL_GAS_CONSTANT,
     Fluid,
 )
@@ -35,6 +36,7 @@ class Tank:
     name: str
     volume_m3: float
     fluid: Fluid
+    height_m: float = 0.6
     max_working_pressure_bar: float = 10.0
     proof_pressure_bar: float = 15.0
     effective_bulk_modulus_pa: float = 1.2e8
@@ -51,6 +53,8 @@ class Tank:
             raise ValueError("Tank name must be non-empty.")
         if not math.isfinite(self.volume_m3) or self.volume_m3 <= 0.0:
             raise ValueError("Tank volume must be positive and finite.")
+        if not math.isfinite(self.height_m) or self.height_m <= 0.0:
+            raise ValueError("Tank height must be positive and finite.")
         if not math.isfinite(self.max_working_pressure_bar) or self.max_working_pressure_bar <= 0.0:
             raise ValueError("Max working pressure must be positive and finite.")
         if not math.isfinite(self.proof_pressure_bar) or self.proof_pressure_bar < self.max_working_pressure_bar:
@@ -151,44 +155,61 @@ class Tank:
         return added
 
     def vent(self, vent_valve: Valve, delta_seconds: float) -> float:
-        """Release ullage gas or overflow liquid through an open vent valve.
+        """Move gas through the vent at the top, or liquid when the tank is full.
 
-        Returns the vented mass flow rate in kg/s.
+        Returns the mass flow rate out of the tank in kg/s. It is negative when a tank below ambient pressure draws in air.
         """
         eff_area = vent_valve.effective_area_m2
-        if eff_area <= 0.0 or self.pressure_pa <= self.ambient_pressure_pa:
+        if eff_area <= 0.0 or delta_seconds <= 0.0:
             return 0.0
 
-        delta_p = self.pressure_pa - self.ambient_pressure_pa
-
-        # If trapped ullage gas remains, vent gas from the top of the tank.
-        if self.ullage_gas_moles > 1e-9 and self.ullage_volume_m3 > 1e-7:
-            gas_density = (
-                self.pressure_pa * self.ullage_molar_mass_kg_mol / (UNIVERSAL_GAS_CONSTANT * self.temperature_k)
-            )
-            gas_mass_flow = eff_area * math.sqrt(2.0 * gas_density * delta_p)
-            moles_to_vent = (gas_mass_flow * delta_seconds) / self.ullage_molar_mass_kg_mol
-
-            # Cap venting to prevent pressure dropping below ambient in one substep.
-            ambient_moles = (
-                self.ambient_pressure_pa * self.ullage_volume_m3 / (UNIVERSAL_GAS_CONSTANT * self.temperature_k)
-            )
-            removable_moles = max(0.0, self.ullage_gas_moles - ambient_moles)
-            actual_moles = min(moles_to_vent, removable_moles)
-            self.ullage_gas_moles -= actual_moles
-            self._recompute_pressure()
-            return (actual_moles * self.ullage_molar_mass_kg_mol) / delta_seconds if delta_seconds > 0.0 else 0.0
+        is_full = self.ullage_gas_moles <= 1e-9 or self.ullage_volume_m3 <= 1e-7
+        if self.pressure_pa <= self.ambient_pressure_pa or not is_full:
+            return self._exchange_gas(eff_area, delta_seconds)
 
         # Once liquid fills the tank, bleed any trace gas bubble and relieve hydrostatic pressure.
         self.ullage_gas_moles = 0.0
-        liquid_mass_flow = eff_area * math.sqrt(2.0 * self.fluid.density_kg_m3 * delta_p)
-        mass_to_bleed = liquid_mass_flow * delta_seconds
-        stiffness = self.pressure_stiffness_pa_per_kg()
-        max_relief_mass = delta_p / stiffness
-        actual_mass = min(mass_to_bleed, max_relief_mass, self.liquid_mass_kg)
-        self.liquid_mass_kg -= actual_mass
+        return self._release_liquid(eff_area, self.pressure_pa - self.ambient_pressure_pa, delta_seconds)
+
+    def drain(self, drain_valve: Valve, delta_seconds: float) -> float:
+        """Release liquid through the drain at the bottom, driven by tank pressure and the weight of the liquid.
+
+        Returns the mass flow rate out of the tank in kg/s. A sealed tank stops draining once its vacuum holds the liquid up.
+        """
+        eff_area = drain_valve.effective_area_m2
+        if eff_area <= 0.0 or delta_seconds <= 0.0:
+            return 0.0
+        if self.liquid_mass_kg <= 0.0:
+            return self._exchange_gas(eff_area, delta_seconds)
+
+        head = self.fluid.density_kg_m3 * STANDARD_GRAVITY_M_S2 * self.height_m * self.fill_fraction
+        return self._release_liquid(eff_area, self.pressure_pa + head - self.ambient_pressure_pa, delta_seconds)
+
+    def _release_liquid(self, eff_area: float, delta_p: float, delta_seconds: float) -> float:
+        """Push liquid out through an orifice. Returns the mass flow rate in kg/s."""
+        if delta_p <= 0.0:
+            return 0.0
+        mass_to_release = eff_area * math.sqrt(2.0 * self.fluid.density_kg_m3 * delta_p) * delta_seconds
+        # Never release more than what removes the pressure difference, or the pressure would oscillate.
+        mass_to_release = min(mass_to_release, delta_p / self.pressure_stiffness_pa_per_kg())
+        if self.liquid_mass_kg - mass_to_release < 1e-3:  # the last gram, which would take minutes
+            mass_to_release = self.liquid_mass_kg
+        return -self.add_liquid(-mass_to_release) / delta_seconds
+
+    def _exchange_gas(self, eff_area: float, delta_seconds: float) -> float:
+        """Move gas toward ambient pressure through an orifice. Returns the mass flow rate out of the tank in kg/s."""
+        rt = UNIVERSAL_GAS_CONSTANT * self.temperature_k
+        # Gas has the density of the side that it comes from.
+        gas_density = max(self.pressure_pa, self.ambient_pressure_pa) * self.ullage_molar_mass_kg_mol / rt
+        gas_mass_flow = eff_area * math.sqrt(2.0 * gas_density * abs(self.pressure_pa - self.ambient_pressure_pa))
+        max_moles = gas_mass_flow * delta_seconds / self.ullage_molar_mass_kg_mol
+
+        # Stop at ambient pressure within one substep.
+        excess_moles = self.ullage_gas_moles - self.ambient_pressure_pa * self.ullage_volume_m3 / rt
+        moles_out = max(-max_moles, min(max_moles, excess_moles))
+        self.ullage_gas_moles -= moles_out
         self._recompute_pressure()
-        return actual_mass / delta_seconds if delta_seconds > 0.0 else 0.0
+        return moles_out * self.ullage_molar_mass_kg_mol / delta_seconds
 
     def relax_temperature(self, delta_seconds: float) -> None:
         """Relax tank temperature toward ambient over time."""
@@ -202,9 +223,10 @@ class Tank:
         v_tank = self.volume_m3
 
         if self.ullage_gas_moles <= 1e-9:
-            # Pure liquid-filled regime (air completely bled out).
-            compression_strain = max(0.0, (v_liquid - v_tank) / v_tank)
-            self.pressure_pa = self.ambient_pressure_pa + self.effective_bulk_modulus_pa * compression_strain
+            # Pure liquid-filled regime (air completely bled out). Removing liquid leaves a vacuum with only its vapor.
+            strain = (v_liquid - v_tank) / v_tank
+            pressure = self.ambient_pressure_pa + self.effective_bulk_modulus_pa * strain
+            self.pressure_pa = max(1.0, self.fluid.vapor_pressure_pa, pressure)
             return
 
         # Solve combined equilibrium where liquid elastic compression and gas volume sum to v_tank:

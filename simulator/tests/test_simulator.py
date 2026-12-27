@@ -155,6 +155,49 @@ class TestSimulatorLibrary(unittest.TestCase):
         self.assertAlmostEqual(lox.tank.pressure_bar, fuel.tank.pressure_bar, delta=0.1)
         self.assertGreater(fuel.tank.fill_pct, 40.0)
 
+    def test_full_tank_needs_an_open_vent_to_drain(self) -> None:
+        network, lox, _ = build_two_tank_network()
+        assert lox.vent_valve is not None
+        lox.drain_valve = Valve(name="lox_drain_valve", orifice_diameter_m=0.015, stroke_time_s=0.5)
+        lox.tank.add_liquid(0.030 * WATER.density_kg_m3)
+        lox.tank.ullage_gas_moles = 0.0
+
+        # Without air coming in, the vacuum above the water holds it up.
+        lox.drain_valve.command(True)
+        for _ in range(200):  # 10 seconds
+            network.step(0.05)
+        self.assertGreater(lox.tank.fill_pct, 99.0)
+        self.assertLess(lox.tank.pressure_pa, lox.tank.ambient_pressure_pa)
+
+        lox.vent_valve.command(True)
+        previous = lox.tank.fill_pct
+        for _ in range(6000):  # 5 minutes
+            network.step(0.05)
+            self.assertLessEqual(lox.tank.fill_pct, previous)
+            self.assertGreater(lox.tank.pressure_bar, 0.9)
+            previous = lox.tank.fill_pct
+        self.assertEqual(lox.tank.liquid_mass_kg, 0.0)
+        self.assertAlmostEqual(lox.tank.pressure_pa, lox.tank.ambient_pressure_pa, delta=100.0)
+
+    def test_check_valves_stop_flow_between_tanks(self) -> None:
+        network, lox, fuel = build_two_tank_network()
+        lox.has_check_valve = fuel.has_check_valve = True
+        network.main_valve.command(True)
+        lox.fill_valve.command(True)
+        for _ in range(700):
+            network.step(0.05)
+        network.main_valve.command(False)
+        for _ in range(20):
+            network.step(0.05)
+        filled = lox.tank.liquid_mass_kg
+
+        fuel.fill_valve.command(True)
+        for _ in range(200):
+            network.step(0.05)
+        self.assertGreater(lox.tank.pressure_bar, 12.0)
+        self.assertEqual(lox.tank.liquid_mass_kg, filled)
+        self.assertLess(fuel.tank.fill_pct, 0.1)
+
     def test_sensor_channel_respects_bounds(self) -> None:
         sensor = SensorChannel(amplitude=0.05, min_value=0.0, max_value=100.0)
         rng = random.Random(42)

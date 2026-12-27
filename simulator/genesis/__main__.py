@@ -95,11 +95,16 @@ class GenesisHydrostaticTest:
         self.lox_vent_valve = Valve(
             name="lox_vent_valve", orifice_diameter_m=0.004, stroke_time_s=0.2
         )
+        self.lox_drain_valve = Valve(
+            name="lox_drain_valve", orifice_diameter_m=0.015, stroke_time_s=0.5
+        )
         self.lox_branch = TankBranch(
             fill_valve=self.lox_fill_valve,
             fill_line=self.lox_fill_line,
             tank=self.lox_tank,
             vent_valve=self.lox_vent_valve,
+            drain_valve=self.lox_drain_valve,
+            has_check_valve=True,
         )
 
         # Fuel (ethanol) tank branch (25 L test tank filled with water for hydrostatic test).
@@ -122,11 +127,16 @@ class GenesisHydrostaticTest:
         self.fuel_vent_valve = Valve(
             name="fuel_vent_valve", orifice_diameter_m=0.004, stroke_time_s=0.2
         )
+        self.fuel_drain_valve = Valve(
+            name="fuel_drain_valve", orifice_diameter_m=0.015, stroke_time_s=0.5
+        )
         self.fuel_branch = TankBranch(
             fill_valve=self.fuel_fill_valve,
             fill_line=self.fuel_fill_line,
             tank=self.fuel_tank,
             vent_valve=self.fuel_vent_valve,
+            drain_valve=self.fuel_drain_valve,
+            has_check_valve=True,
         )
 
         self.network = ManifoldNetwork(
@@ -180,6 +190,7 @@ class GenesisHydrostaticTest:
         self.device.create_channel("genesis_lox_fill_flow", unit="kg/s", type=float)
         self.device.create_channel("genesis_lox_fill_valve_state", type=bool)
         self.device.create_channel("genesis_lox_vent_valve_state", type=bool)
+        self.device.create_channel("genesis_lox_drain_valve_state", type=bool)
 
         # Fuel tank telemetry.
         self.device.create_channel("genesis_fuel_tank_pressure", unit="bar", type=float)
@@ -188,6 +199,7 @@ class GenesisHydrostaticTest:
         self.device.create_channel("genesis_fuel_fill_flow", unit="kg/s", type=float)
         self.device.create_channel("genesis_fuel_fill_valve_state", type=bool)
         self.device.create_channel("genesis_fuel_vent_valve_state", type=bool)
+        self.device.create_channel("genesis_fuel_drain_valve_state", type=bool)
 
         # Overpressure events (no relief valves installed in this test).
         self.device.create_event(
@@ -232,6 +244,11 @@ class GenesisHydrostaticTest:
             handler=lambda opened: self._set_valve(self.lox_vent_valve, opened),
         )
         self.device.register_command(
+            "genesis_lox_drain_valve_cmd",
+            type=bool,
+            handler=lambda opened: self._set_valve(self.lox_drain_valve, opened),
+        )
+        self.device.register_command(
             "genesis_fuel_fill_valve_cmd",
             type=bool,
             handler=lambda opened: self._set_valve(self.fuel_fill_valve, opened),
@@ -241,6 +258,11 @@ class GenesisHydrostaticTest:
             type=bool,
             handler=lambda opened: self._set_valve(self.fuel_vent_valve, opened),
         )
+        self.device.register_command(
+            "genesis_fuel_drain_valve_cmd",
+            type=bool,
+            handler=lambda opened: self._set_valve(self.fuel_drain_valve, opened),
+        )
 
     def _set_valve(self, valve: Valve, opened: bool) -> None:
         with self._lock:
@@ -248,12 +270,14 @@ class GenesisHydrostaticTest:
         logger.info("Valve %s commanded %s", valve.name, "OPEN" if opened else "CLOSED")
 
     def _make_safe(self) -> None:
-        """Close all fill valves if the connection to Praxis drops."""
+        """Close all fill and drain valves if the connection to Praxis drops."""
         with self._lock:
             self.main_fill_valve.command(False)
             self.lox_fill_valve.command(False)
             self.fuel_fill_valve.command(False)
-        logger.warning("Connection lost: closed all fill valves")
+            self.lox_drain_valve.command(False)
+            self.fuel_drain_valve.command(False)
+        logger.warning("Connection lost: closed all fill and drain valves")
 
     def step_and_snapshot(
         self, delta_seconds: float
@@ -292,6 +316,7 @@ class GenesisHydrostaticTest:
                 ),
                 "genesis_lox_fill_valve_state": self.lox_fill_valve.is_open,
                 "genesis_lox_vent_valve_state": self.lox_vent_valve.is_open,
+                "genesis_lox_drain_valve_state": self.lox_drain_valve.is_open,
                 "genesis_fuel_tank_pressure": s["fuel_p"].sample(
                     fuel_p_bar, delta_seconds, rng
                 ),
@@ -306,6 +331,7 @@ class GenesisHydrostaticTest:
                 ),
                 "genesis_fuel_fill_valve_state": self.fuel_fill_valve.is_open,
                 "genesis_fuel_vent_valve_state": self.fuel_vent_valve.is_open,
+                "genesis_fuel_drain_valve_state": self.fuel_drain_valve.is_open,
                 "genesis_lox_tank_high_pressure": self._alerts["lox_high"].update(
                     lox_p_bar
                 ),

@@ -25,6 +25,7 @@ class Fluid:
     viscosity_pa_s: float
     temperature_k: float = AMBIENT_TEMPERATURE_K
     molar_mass_kg_mol: float | None = None
+    vapor_pressure_pa: float = 0.0
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -41,6 +42,8 @@ class Fluid:
             not math.isfinite(self.molar_mass_kg_mol) or self.molar_mass_kg_mol <= 0.0
         ):
             raise ValueError("Molar mass must be positive and finite when provided.")
+        if not math.isfinite(self.vapor_pressure_pa) or self.vapor_pressure_pa < 0.0:
+            raise ValueError("Vapor pressure must be nonnegative and finite.")
 
     @property
     def is_gas(self) -> bool:
@@ -55,4 +58,5 @@ WATER = Fluid(
     bulk_modulus_pa=2.15e9,
     viscosity_pa_s=1.002e-3,
     temperature_k=AMBIENT_TEMPERATURE_K,
+    vapor_pressure_pa=2_339.0,
 )
