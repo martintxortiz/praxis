@@ -38,7 +38,7 @@ import {
   labelSizeFor,
 } from "./options";
 
-/** Edits what is selected on the schematic. */
+/** Edits what is selected on the workspace. */
 export function PropertiesPanel({ editor }: { editor: SchematicEditor }) {
   const current = useEditorState(editor, (state) => state);
   const deferred = useDeferredValue(current);
@@ -105,7 +105,8 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
   const allAre = (kind: SchematicItem["kind"]) => items.every((item) => item.kind === kind);
   const hasConnections = items.some((item) => item.kind === "connection");
   const hasCard = (item: SchematicItem) => "size" in item;
-  const haveOwnSize = items.every((item) => item.kind === "box" || item.kind === "chart");
+  /** Tiles get their size from the layout of the grid. */
+  const haveOwnSize = editor.type === "schematic" && items.every((item) => item.kind === "box" || item.kind === "chart");
   /** Every symbol has the properties for commands and channels, but only valves use them. */
   const usesChannels = items.every((item) => "channel" in item && (item.kind !== "symbol" || isValve(item)));
   const single = items.length === 1 ? items[0] : null;

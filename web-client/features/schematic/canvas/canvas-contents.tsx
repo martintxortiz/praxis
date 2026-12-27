@@ -9,6 +9,7 @@ import { boundsOf, type Rect } from "../model/geometry";
 import { useEditorState } from "../use-editor-state";
 import type { CanvasView } from "./canvas-view";
 import { channelReading } from "../widgets/channel";
+import type { Widget } from "../widgets/registry";
 import { isStale, sourcesOf } from "../widgets/source";
 import { controlsOf } from "./pick";
 
@@ -27,17 +28,12 @@ export function CanvasContents({ view }: { view: CanvasView }) {
   return isEditing ? <Items view={view} document={document} /> : <Controls view={view} document={document} />;
 }
 
-const titleOf = (item: SchematicItem) => item.label || nameOf(item);
+export const titleOf = (item: SchematicItem) => item.label || nameOf(item);
 
 /** Everything that can be pressed while viewing, such as switches and valves, and the values of the channels. */
 function Controls({ view, document }: { view: CanvasView; document: SchematicDocument }) {
   const { editor } = view;
-  // What controls and values show comes from telemetry, which changes too often to render every time.
-  const [, update] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => update((count) => count + 1), READINGS_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, []);
+  useReadingsInterval();
   const entries = document.widgets.flatMap((widget): Entry[] => {
     const found = editor.layout.placed.get(widget.id);
     if (!found) return [];
@@ -62,13 +58,23 @@ function Controls({ view, document }: { view: CanvasView; document: SchematicDoc
   return (
     <>
       <EntryList label="Controls" entries={entries} view={view} />
-      <Readings document={document} />
+      <Readings widgets={document.widgets} />
     </>
   );
 }
 
-function Readings({ document }: { document: SchematicDocument }) {
-  const readings = document.widgets.flatMap((widget) => sourcesOf(widget).map((source, index) => ({ widget, source, index }))).slice(0, MAX_LISTED);
+/** Renders regularly. What controls and values show comes from telemetry, which changes too often to render every time. */
+export function useReadingsInterval() {
+  const [, update] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => update((count) => count + 1), READINGS_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, []);
+}
+
+/** The latest value of every channel that these widgets show. */
+export function Readings({ widgets }: { widgets: readonly Widget[] }) {
+  const readings = widgets.flatMap((widget) => sourcesOf(widget).map((source, index) => ({ widget, source, index }))).slice(0, MAX_LISTED);
   if (readings.length === 0) return null;
   return (
     <ul aria-label="Values">

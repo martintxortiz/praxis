@@ -1,11 +1,30 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
+import { useCallback, useState } from "react";
 import { DialogFooter, ModalDialog } from "@/components/ui/dialog";
 import type { DraggedChannel } from "@/features/channels/drag";
 
-/** Asks before a drop or paste changes a schematic in view mode. Enter confirms, Escape cancels. */
-export function EnableEditDialog({
+/** The dialog, and the function that opens it. Leave out the channels when the user pastes. */
+export function useEnableEditDialog() {
+  /** Keep the description while the dialog fades out, but release the pending action on close. */
+  const [asked, setAsked] = useState<{ readonly channels?: readonly DraggedChannel[]; readonly confirm: (() => void) | null } | null>(null);
+  const ask = useCallback((confirm: () => void, channels?: readonly DraggedChannel[]) => setAsked({ channels, confirm }), []);
+  const dialog = asked && (
+    <EnableEditDialog
+      isOpen={asked.confirm !== null}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) setAsked({ ...asked, confirm: null });
+      }}
+      channels={asked.channels}
+      onConfirm={() => asked.confirm?.()}
+    />
+  );
+  return { ask, dialog };
+}
+
+/** Asks before a drop or paste changes a workspace in view mode. Enter confirms, Escape cancels. */
+function EnableEditDialog({
   isOpen,
   onOpenChange,
   channels,

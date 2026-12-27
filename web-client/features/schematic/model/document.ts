@@ -1,3 +1,4 @@
+import type { SerializedDockview } from "dockview-react";
 import { clamp, isFiniteNumber, isRecord, isText, randomId, roundTo, uniqueById } from "../../../lib/values.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { saveSymbol } from "../symbols/symbol.ts";
@@ -13,12 +14,18 @@ import { widgetEnd } from "./ports.ts";
 export interface SchematicDocument {
   readonly widgets: readonly Widget[];
   readonly connections: readonly Connection[];
+  /** Only for a grid. Without it, the tiles are placed automatically. */
+  readonly layout?: GridLayout;
 }
 
-/** What the API stores as the content of a schematic node. */
+/** How the tiles of a grid divide the page. The name of a tile is the id of its widget. */
+export type GridLayout = SerializedDockview["grid"];
+
+/** What the API stores as the content of a schematic or grid node. */
 export interface SavedSchematic {
   readonly components: readonly Record<string, unknown>[];
   readonly connections: readonly Record<string, unknown>[];
+  readonly layout?: GridLayout;
 }
 
 // Reading and saving.
@@ -32,17 +39,21 @@ export function readDocument(content: Readonly<Record<string, unknown>>): { docu
   const widgets = uniqueById(savedWidgets.map(readWidget));
   const byId = new Map(widgets.map((w) => [w.id, w]));
   const connections = uniqueById(savedConnections.map((raw) => readConnection(raw, byId)));
-  const document = { widgets, connections: dropBrokenConnections(connections, new Set(byId.keys())) };
+  const document = { widgets, connections: dropBrokenConnections(connections, new Set(byId.keys())), ...readLayout(content.layout) };
   return {
     document,
     skipped: savedWidgets.length + savedConnections.length - document.widgets.length - document.connections.length,
   };
 }
 
-export const saveDocument = ({ widgets, connections }: SchematicDocument): SavedSchematic => ({
+export const saveDocument = ({ widgets, connections, layout }: SchematicDocument): SavedSchematic => ({
   components: widgets.map(saveWidget),
   connections: connections.map(saveConnection),
+  ...(layout && { layout }),
 });
+
+/** Only a first check. Dockview checks the rest when it loads the layout, and `GridView` places the tiles again if that fails. */
+const readLayout = (raw: unknown): { layout?: GridLayout } => (isRecord(raw) && isRecord(raw.root) ? { layout: raw as unknown as GridLayout } : {});
 
 const readPosition = (value: number) => clamp(value, ...LIMITS.position);
 
@@ -203,7 +214,7 @@ function patchItem<T extends SchematicItem>(item: T, patch: ItemPatch): T {
 export function patchDocument(document: SchematicDocument, ids: ReadonlySet<string>, patch: PatchSource): SchematicDocument {
   const apply = <T extends SchematicItem>(items: readonly T[]) =>
     mapChanged(items, (item) => (ids.has(item.id) ? patchItem(item, typeof patch === "function" ? patch(item) : patch) : item));
-  return withChanges(document, { widgets: apply(document.widgets), connections: apply(document.connections) });
+  return withChanges(document, { ...document, widgets: apply(document.widgets), connections: apply(document.connections) });
 }
 
 /** Like `map`, but returns the original array when no item changed. */
@@ -220,6 +231,7 @@ export function moveWidgets(document: SchematicDocument, ids: ReadonlySet<string
   if (by.x === 0 && by.y === 0) return document;
   const isMoving = connectionTest(document.connections, (id) => ids.has(id), "every");
   return withChanges(document, {
+    ...document,
     widgets: mapChanged(document.widgets, (w) => (ids.has(w.id) ? { ...w, ...translate(w, by) } : w)),
     connections: mapChanged(document.connections, (c) =>
       c.waypoints && isMoving(c.from) && isMoving(c.to) ? { ...c, waypoints: c.waypoints.map((p) => translate(p, by)) } : c,

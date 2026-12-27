@@ -1,11 +1,12 @@
 import { defineDragData } from "../../lib/drag-data.ts";
 import { isRecord } from "../../lib/values.ts";
 import { createSymbolWidget, createWidget } from "./model/document.ts";
+import type { EditedType } from "./editing/editor.ts";
 import type { Point } from "./model/geometry.ts";
 import type { SchematicSymbol } from "./symbols/symbol.ts";
-import { WIDGETS, isWidgetKind, type Widget, type WidgetKind } from "./widgets/registry.ts";
+import { TILE_KINDS, WIDGETS, isWidgetKind, type Widget, type WidgetKind } from "./widgets/registry.ts";
 
-/** What can be dragged onto a schematic: every kind of widget, and every symbol in the library. */
+/** What can be dragged onto a schematic: every kind of widget, and every symbol in the library. A grid only takes some kinds. */
 export interface Asset {
   readonly kind: WidgetKind;
   readonly name: string;
@@ -14,10 +15,10 @@ export interface Asset {
   readonly symbol?: SchematicSymbol;
 }
 
-/** The assets that match the search, by folder. */
-export function findAssets(symbols: readonly SchematicSymbol[], query = ""): ReadonlyMap<string, readonly Asset[]> {
-  const kinds: readonly Asset[] = Object.values(WIDGETS).filter(({ kind }) => kind !== "symbol");
-  const fromLibrary = symbols.map((symbol): Asset => ({ kind: "symbol", name: symbol.name, folder: symbol.folder, symbol }));
+/** The assets for this type of workspace that match the search, by folder. */
+export function findAssets(type: EditedType, symbols: readonly SchematicSymbol[], query = ""): ReadonlyMap<string, readonly Asset[]> {
+  const kinds: readonly Asset[] = Object.values(WIDGETS).filter(({ kind }) => (type === "grid" ? TILE_KINDS.includes(kind) : kind !== "symbol"));
+  const fromLibrary = (type === "grid" ? [] : symbols).map((symbol): Asset => ({ kind: "symbol", name: symbol.name, folder: symbol.folder, symbol }));
   const text = query.trim().toLowerCase();
   const matches = ({ kind, name, folder, symbol }: Asset) => [name, folder, symbol?.id ?? kind].some((part) => part.toLowerCase().includes(text));
   return Map.groupBy([...kinds, ...fromLibrary].filter(matches), ({ folder }) => folder);

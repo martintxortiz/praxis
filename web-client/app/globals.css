@@ -52,16 +52,24 @@ html[data-sidebar-closed="true"] [data-activity-tab][aria-pressed="true"] {
 }
 
 .dockview-theme-dark.dockview-theme-praxis {
-  --dv-group-view-background-color: var(--color-surface);
-  --dv-tabs-and-actions-container-background-color: var(--color-field);
-  --dv-tabs-and-actions-container-height: 28px;
-  --dv-tabs-and-actions-container-font-size: 13px;
-  --dv-activegroup-visiblepanel-tab-background-color: var(--color-surface-active);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--color-field);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--color-surface-hover);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--color-field);
-  --dv-tab-divider-color: var(--color-line-subtle);
-  --dv-separator-border: var(--color-line);
+  --dv-group-view-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-separator-border: transparent;
   --dv-active-sash-color: var(--color-accent);
-  --dv-paneview-active-outline-color: var(--color-accent);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+/* Tiles have no tab strip. In edit mode it covers the whole tile without being visible, so that a tile can be dragged from anywhere. */
+.dockview-theme-praxis .dv-tabs-and-actions-container {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  height: auto;
+  background: none;
+  pointer-events: none;
+}
+
+[data-tiles="editing"]:not([data-dragging]) .dockview-theme-praxis .dv-tabs-and-actions-container {
+  pointer-events: auto;
 }

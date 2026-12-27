@@ -27,6 +27,9 @@ export async function decodeBlueprint(text: string): Promise<Record<string, unkn
   }
 }
 
+/** Null when the browser refused to give it. Asks the user for permission, unlike a paste event. */
+export const readClipboard = async (): Promise<string | null> => (await navigator.clipboard?.readText().catch(() => null)) ?? null;
+
 /** Takes a promise, because browsers only allow this while they are still handling the key press or click. */
 export async function writeClipboard(text: Promise<string>) {
   const blob = text.then((value) => new Blob([value], { type: "text/plain" }));

@@ -14,10 +14,11 @@ import { parseSvg } from "./symbols/svg.ts";
 import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
 import { levelOf } from "./widgets/box.ts";
 import { channelReading } from "./widgets/channel.ts";
-import { MAX_CURVES, withNewCurve } from "./widgets/chart.ts";
+import { MAX_CURVES, withChannels, withNewCurve } from "./widgets/chart.ts";
 import { isolatedSamples, sampleAt } from "./widgets/plot.ts";
 import { decimalsOf, fixedRange, stableRange } from "./widgets/plot-scale.ts";
 import { CanvasView } from "./canvas/canvas-view.ts";
+import { ChannelWatch } from "./canvas/channel-watch.ts";
 import { controlsOf } from "./canvas/pick.ts";
 import { channelHistory } from "../channels/history.ts";
 import { telemetry } from "../channels/telemetry.ts";
@@ -141,11 +142,11 @@ test("choosing another time never leaves a channel without a listener, which wou
     return () => assert.ok(--listening > 0);
   });
   let document = read([{ id: "a", channel: "p", x: 0, y: 0 }]);
-  const view = new CanvasView({ getState: () => ({ document }) }, () => {});
-  view.watchChannels();
+  const channels = new ChannelWatch(() => {});
+  channels.update(document.widgets);
   document = patchDocument(document, new Set(["a"]), { staleAfter: 30 });
-  view.watchChannels();
-  view.watchChannels();
+  channels.update(document.widgets);
+  channels.update(document.widgets);
   assert.deepEqual([times, listening], [[5000, 30_000], 1]);
 });
 
@@ -196,12 +197,28 @@ test("a chart listens to the channel of every curve", (t) => {
     return () => listening.delete(channel);
   });
   let document = read([{ kind: "chart", id: "a", x: 0, y: 0, curves: [{ channel: "p" }, {}, { channel: "t" }] }]);
-  const view = new CanvasView({ getState: () => ({ document }) }, () => {});
-  view.watchChannels();
+  const channels = new ChannelWatch(() => {});
+  channels.update(document.widgets);
   assert.deepEqual([...listening], ["p", "t"]);
   document = patchDocument(document, new Set(["a"]), { curves: [{ channel: "t" }] });
-  view.watchChannels();
+  channels.update(document.widgets);
   assert.deepEqual([...listening], ["t"]);
+});
+
+test("dropped channels fill the curves of a chart that has none yet, once each, up to the limit", () => {
+  const keys = (curves) => curves.map(({ channel }) => channel);
+  const channels = (...names) => names.map((key) => ({ key, name: key.toUpperCase() }));
+  const first = withChannels(withNewCurve([]), channels("p", "t", "p"));
+  assert.deepEqual(
+    first.map(({ channel, name }) => [channel, name]),
+    [
+      ["p", "P"],
+      ["t", "T"],
+    ],
+  );
+  assert.notEqual(first[0].lineColor, first[1].lineColor);
+  assert.deepEqual(keys(withChannels(first, channels("t", "f"))), ["p", "t", "f"]);
+  assert.equal(withChannels(first, channels("a", "b", "c", "d", "e", "f", "g")).length, MAX_CURVES);
 });
 
 test("pressing a curve in the legend hides it, and pressing it again shows it", () => {

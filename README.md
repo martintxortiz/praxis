@@ -4,7 +4,7 @@ Monorepo containing the Praxis web client, the backend API and the device client
 
 ## Structure
 
-- `/web-client` — Next.js (TypeScript / React) dashboard, workspace explorer, and schematic editor.
+- `/web-client` — Next.js (TypeScript / React) dashboard, workspace explorer, and editors for schematics and grids.
 - `/api` — Rust backend API (`praxis-api`), with axum and sqlx.
 - `/device` — Python client that sends telemetry to the API, with a simulator.
 

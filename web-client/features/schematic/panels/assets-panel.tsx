@@ -15,7 +15,7 @@ import { cn } from "@/lib/cn";
 import { downloadText } from "@/lib/files";
 import { parseJson, toggled } from "@/lib/values";
 import { assetDrag, findAssets, type Asset } from "../assets";
-import type { CanvasView } from "../canvas/canvas-view";
+import type { EditorView } from "../editor-view";
 import { symbolLibrary } from "../symbols/library";
 import { createSymbol, readSymbolFile, saveSymbolFile, type SchematicSymbol } from "../symbols/symbol";
 import { AssetPreview } from "./asset-preview";
@@ -23,8 +23,10 @@ import { SymbolDialog, removeSymbol, saveSymbols } from "./symbol-dialog";
 
 const INDENT = treeIndent(0);
 
-/** Lists everything that can be put on the schematic, by dragging or clicking. SVG and JSON files can be dropped here to add symbols. */
-export function AssetsPanel({ view }: { view: CanvasView }) {
+/** Lists everything that can be put on the workspace, by dragging or clicking. SVG and JSON files can be dropped here to add symbols to schematics. */
+export function AssetsPanel({ view }: { view: EditorView }) {
+  const { type } = view.editor;
+  const hasSymbols = type === "schematic";
   const symbols = useSyncExternalStore(symbolLibrary.subscribe, symbolLibrary.list, symbolLibrary.listBuiltIn);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -32,8 +34,8 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
   const [dialog, setDialog] = useState<{ readonly isOpen: boolean; readonly symbol?: SchematicSymbol }>({ isOpen: false });
 
   const isSearching = query.trim() !== "";
-  const folders = findAssets(symbols, query);
-  const folderNames = [...findAssets(symbols).keys()];
+  const folders = findAssets(type, symbols, query);
+  const folderNames = [...findAssets(type, symbols).keys()];
   const hasOpenFolder = folderNames.some((name) => !closedFolders.has(name));
 
   const importFiles = async (files: FileList) => showToast(importToast(await importSymbols([...files])));
@@ -42,12 +44,12 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
     <div
       className="flex min-h-0 flex-1 flex-col"
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!hasSymbols || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
       }}
       onDrop={(e) => {
-        if (e.dataTransfer.files.length === 0) return;
+        if (!hasSymbols || e.dataTransfer.files.length === 0) return;
         e.preventDefault();
         void importFiles(e.dataTransfer.files);
       }}
@@ -74,9 +76,13 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
             setClosedFolders(new Set(hasOpenFolder ? folderNames : []));
           }}
         />
-        <IconButton icon={Upload} label="Import symbols" onClick={() => fileInputRef.current?.click()} />
-        <IconButton icon={Download} label="Export symbols" onClick={() => exportSymbols("praxis-symbols", symbols)} />
-        <IconButton icon={Add} label="New symbol" onClick={() => setDialog({ isOpen: true })} />
+        {hasSymbols && (
+          <>
+            <IconButton icon={Upload} label="Import symbols" onClick={() => fileInputRef.current?.click()} />
+            <IconButton icon={Download} label="Export symbols" onClick={() => exportSymbols("praxis-symbols", symbols)} />
+            <IconButton icon={Add} label="New symbol" onClick={() => setDialog({ isOpen: true })} />
+          </>
+        )}
       </SearchHeader>
 
       {folders.size === 0 ? (

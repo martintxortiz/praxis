@@ -25,6 +25,9 @@ export const WIDGETS = {
 export type WidgetKind = keyof typeof WIDGETS;
 export type Widget = WidgetOf<(typeof WIDGETS)[WidgetKind]>;
 
+/** The kinds that can be a tile of a grid. Such a widget has to look good at any size. */
+export const TILE_KINDS: readonly WidgetKind[] = ["chart"];
+
 export const isWidgetKind = (kind: unknown): kind is WidgetKind => typeof kind === "string" && Object.hasOwn(WIDGETS, kind);
 
 /**

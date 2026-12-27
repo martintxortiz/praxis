@@ -1,24 +1,30 @@
 "use client";
 
-import "dockview-react/dist/styles/dockview.css";
-import { DockviewReact, themeDark, type DockviewTheme, type IDockviewPanelProps } from "dockview-react";
-import type { FunctionComponent } from "react";
-import { PageFrame } from "@/components/page-frame";
+import { useState } from "react";
+import { showToast } from "@/components/ui/toast";
+import type { StoredNode } from "@/features/nodes/node";
+import { SchematicEditor } from "@/features/schematic/editing/editor";
+import { EditorFrame } from "@/features/schematic/editor-frame";
+import { saveWorkspace } from "@/features/schematic/save";
+import { GridTiles } from "./grid-tiles";
+import { GridView } from "./grid-view";
 
-const THEME: DockviewTheme = { ...themeDark, name: "praxis", className: "dockview-theme-dark dockview-theme-praxis" };
+/** Grids opened since the page was loaded, for the same reason as in `schematic-workspace.tsx`. */
+const opened = new Map<string, GridView>();
 
-/** The kinds of panel that can be docked. TODO: there are none yet. */
-const PANELS: Record<string, FunctionComponent<IDockviewPanelProps>> = {};
+function openGrid(node: StoredNode): GridView {
+  const view =
+    opened.get(node.id) ?? new GridView(new SchematicEditor(node, (content, version) => saveWorkspace(node.id, content, version), showToast, "grid"));
+  opened.set(node.id, view);
+  return view;
+}
 
-const Watermark = () => (
-  <div className="flex h-full w-full items-center justify-center font-mono text-[13px] tracking-[2px] text-neutral-400 select-none">DOCKVIEW</div>
-);
-
-/** Workspace made of dockable panels. */
-export const GridWorkspace = () => (
-  <PageFrame>
-    <div className="relative flex min-h-0 flex-1 overflow-hidden">
-      <DockviewReact theme={THEME} components={PANELS} watermarkComponent={Watermark} onReady={() => {}} />
-    </div>
-  </PageFrame>
-);
+/** Workspace that is divided into tiles, mainly for charts. */
+export function GridWorkspace({ node }: { node: StoredNode }) {
+  const [view] = useState(() => openGrid(node));
+  return (
+    <EditorFrame node={node} view={view}>
+      <GridTiles view={view} />
+    </EditorFrame>
+  );
+}

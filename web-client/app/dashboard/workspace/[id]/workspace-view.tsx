@@ -17,7 +17,7 @@ const SchematicWorkspace = dynamic(() => import("@/features/schematic/schematic-
   ssr: false,
   loading: LoadingWorkspace,
 });
-const GridWorkspace = dynamic<{ node: StoredNode }>(() => import("@/features/grid/grid-workspace").then((m) => m.GridWorkspace), {
+const GridWorkspace = dynamic(() => import("@/features/grid/grid-workspace").then((m) => m.GridWorkspace), {
   ssr: false,
   loading: LoadingWorkspace,
 });

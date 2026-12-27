@@ -1,17 +1,16 @@
 import type { Draft } from "../editing/connect.ts";
-import { forgetFontMetrics, fontOf } from "../model/text.ts";
+import { loadFont } from "../model/text.ts";
 import { centerOf, rectsIntersect, type Point, type Rect, type Size } from "../model/geometry.ts";
 import type { Guide } from "../editing/snapping.ts";
+import { readClipboard } from "../editing/blueprint.ts";
 import type { ConfirmPaste, SchematicEditor } from "../editing/editor.ts";
 import { applyWheel, centerOn, fitTo, resetZoom, toCanvas, visibleArea, zoomBy, type Viewport } from "../editing/viewport.ts";
 import { planMove, snapPlan } from "../editing/moving.ts";
 import { symbolLibrary } from "../symbols/library.ts";
-import { channelHistory } from "../../channels/history.ts";
-import { telemetry } from "../../channels/telemetry.ts";
-import { TIME_RANGES } from "../widgets/chart.ts";
 import type { CommandRequest } from "../widgets/command.ts";
-import { sourcesOf, staleMs } from "../widgets/source.ts";
 import { createAsset, type DraggedAsset } from "../assets.ts";
+import type { EditorView } from "../editor-view.ts";
+import { ChannelWatch } from "./channel-watch.ts";
 import { drawCanvas } from "./draw.ts";
 import { CLICK_TOLERANCE, pointerWithKeys, screenDistance, trackDrag, type Drag, type PointerInput } from "./drag.ts";
 import { controlAt, cursorFor, pick, type Control, type Hover } from "./pick.ts";
@@ -22,7 +21,7 @@ const ZOOM_STEP = 1.25;
 const ADD_STEP = 20;
 
 /** Shows a schematic on a canvas element: the visible part, what the pointer is over, and the drag in progress. */
-export class CanvasView {
+export class CanvasView implements EditorView {
   readonly editor: SchematicEditor;
   viewport: Viewport = { x: 0, y: 0, scale: 1 };
   size: Size = { width: 0, height: 0 };
@@ -44,7 +43,7 @@ export class CanvasView {
   private wasEditing = false;
   private frame: number | null = null;
   private guideTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly channelSubscriptions = new Map<string, () => void>();
+  private readonly channels = new ChannelWatch(() => this.redraw());
 
   private readonly send: (request: CommandRequest) => void;
 
@@ -68,7 +67,10 @@ export class CanvasView {
     const stopWatchingEditor = this.editor.subscribe(() => this.handleEditorChange());
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
     this.handleEditorChange();
-    this.loadFont(signal);
+    // Text was measured with a fallback font if the real one was not loaded yet.
+    void loadFont().then(() => {
+      if (!signal.aborted) this.refresh();
+    });
 
     return () => {
       listening.abort();
@@ -79,19 +81,10 @@ export class CanvasView {
       clearTimeout(this.guideTimer);
       if (this.frame !== null) cancelAnimationFrame(this.frame);
       this.frame = null;
-      for (const unsubscribe of this.channelSubscriptions.values()) unsubscribe();
-      this.channelSubscriptions.clear();
+      this.channels.stop();
       this.editor.flush();
       this.canvas = null;
     };
-  }
-
-  /** Text was measured with a fallback font if the real one was not loaded yet. */
-  private async loadFont(signal: AbortSignal) {
-    await document.fonts.load(fontOf(18)).catch(() => []);
-    if (signal.aborted) return;
-    forgetFontMetrics();
-    this.refresh();
   }
 
   /** Measures and draws everything again, after something outside the document changed. */
@@ -105,33 +98,8 @@ export class CanvasView {
     if (this.wasEditing && !isEditing) this.endDrag();
     if (this.wasEditing !== isEditing) this.updateHover();
     this.wasEditing = isEditing;
-    this.watchChannels();
+    this.channels.update(this.editor.getState().document.widgets);
     this.redraw();
-  }
-
-  /** Redraws whenever a channel shown on the schematic has a new value or becomes stale. */
-  private watchChannels() {
-    const shown = new Map<string, () => () => void>();
-    for (const w of this.editor.getState().document.widgets) {
-      for (const source of sourcesOf(w)) {
-        const { channel } = source;
-        if (w.kind === "chart") {
-          const range = TIME_RANGES[w.timeRange]; // Charts redraw all the time, so they do not have to hear about staleness.
-          shown.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
-        } else {
-          shown.set(`${channel} stale ${source.staleAfter}`, () => telemetry.subscribe(channel, this.redraw, staleMs(source)));
-        }
-      }
-    }
-    // The new ones first, because the value of a channel is forgotten as soon as nobody listens to it.
-    for (const [key, subscribe] of shown) {
-      if (!this.channelSubscriptions.has(key)) this.channelSubscriptions.set(key, subscribe());
-    }
-    for (const [key, unsubscribe] of this.channelSubscriptions) {
-      if (shown.has(key)) continue;
-      unsubscribe();
-      this.channelSubscriptions.delete(key);
-    }
   }
 
   readonly redraw = () => {
@@ -338,15 +306,14 @@ export class CanvasView {
   }
 
   private handlePaste(e: ClipboardEvent, confirmPaste: ConfirmPaste) {
-    if (e.defaultPrevented || !acceptsPaste(this)) return;
+    if (e.defaultPrevented || this.isDragging || !acceptsPaste()) return;
     e.preventDefault();
     void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? null, centerOf(this.visible), { confirmPaste });
   }
 
   /** Pastes from the menu. Without access to the clipboard, only what was copied in this window can be pasted. */
   async pasteAt(point: Point) {
-    const text = await navigator.clipboard?.readText().catch(() => null);
-    await this.editor.pasteText(text ?? null, point, { at: point });
+    await this.editor.pasteText(await readClipboard(), point, { at: point });
   }
 
   private handleKey(e: KeyboardEvent) {

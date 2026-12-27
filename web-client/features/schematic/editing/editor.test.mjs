@@ -270,3 +270,53 @@ test("only the latest version is saved when several arrive during a save", async
   await pause();
   assert.deepEqual([saved, reported, saver.isBusy], [["first", "third"], ["three"], false]);
 });
+
+const LAYOUT = { root: { type: "branch", data: [] }, width: 800, height: 600, orientation: "HORIZONTAL" };
+const chart = (id) => ({ kind: "chart", id, x: 0, y: 0 });
+const openGrid = (content, save = async () => ({ ok: true, value: "2" })) =>
+  new SchematicEditor({ content, updatedAt: "1" }, save, (toast) => toasts.push(toast), "grid");
+
+test("adding a tile and giving it a place is one step, and both are saved", async () => {
+  const saved = [];
+  const editor = openGrid({ components: [chart("a")], layout: LAYOUT }, async (content) => (saved.push(content), { ok: true, value: "2" }));
+  editor.setEditing(true);
+  const placed = { ...LAYOUT, width: 900 };
+  // Like `GridView`, which gives a new tile its place while the editor tells it about the change.
+  const stop = editor.subscribe(() => {
+    const { document } = editor.getState();
+    if (document.widgets.length === 2 && document.layout !== placed) editor.amend({ ...document, layout: placed });
+  });
+  editor.select(new Set(["a"]));
+  editor.duplicateSelected();
+  editor.flush();
+  await pause();
+  assert.deepEqual([saved.at(-1).components.length, saved.at(-1).layout], [2, placed]);
+  stop();
+  editor.undo();
+  assert.deepEqual([idsIn(editor), editor.getState().document.layout], [["a"], LAYOUT]);
+  assert.ok(!editor.canUndo);
+});
+
+test("the layout of a grid survives every other change, and a damaged one is left out", () => {
+  const editor = openGrid({ components: [chart("a"), chart("b")], layout: LAYOUT });
+  editor.edit({ label: "Tank" }, new Set(["a"]));
+  editor.select(new Set(["b"]));
+  editor.deleteSelected();
+  assert.deepEqual(saveDocument(editor.getState().document).layout, LAYOUT);
+  assert.ok(!("layout" in openGrid({ layout: "damaged" }).getState().document));
+});
+
+test("a grid only takes charts from a schematic", async () => {
+  takeToasts();
+  const schematic = open({ components: [box("a", 0, 0), chart("b")] });
+  schematic.selectAll();
+  const text = await encodeBlueprint(saveDocument(schematic.getState().document));
+  const grid = openGrid({});
+  grid.setEditing(true);
+  await grid.pasteText(text, { x: 0, y: 0 });
+  assert.deepEqual(
+    grid.getState().document.widgets.map(({ kind }) => kind),
+    ["chart"],
+  );
+  assert.deepEqual(takeToasts(), ["Only charts can be added to a grid."]);
+});

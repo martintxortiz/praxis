@@ -1,3 +1,4 @@
+import type { SchematicEditor } from "../editing/editor.ts";
 import { symbolOf } from "../widgets/symbol.ts";
 import type { CanvasView } from "./canvas-view.ts";
 
@@ -21,16 +22,37 @@ const FAST_NUDGE = 10;
 
 /** What a key press does, or undefined when the canvas does not use it. */
 export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefined {
-  const isIn = (selector: string) => e.target instanceof Element && e.target.closest(selector) !== null;
   if (e.defaultPrevented) return undefined;
-  if (e.code === "Escape") return isIn(IGNORED_BY_ESCAPE) ? undefined : () => view.editor.select(new Set());
-  if (e.code === "Space") return isIn(IGNORED_BY_SPACE) ? undefined : () => view.setSpaceHeld(true);
-  if (view.isDragging || isIn(IGNORED_BY_EDITING)) return undefined;
-  return zoomShortcut(view, e) ?? (view.editor.getState().isEditing ? editShortcut(view, e) : undefined);
+  if (e.code === "Space") return isIn(e, IGNORED_BY_SPACE) ? undefined : () => view.setSpaceHeld(true);
+  if (view.isDragging && e.code !== "Escape") return undefined;
+  const shared = editorShortcut(view.editor, e);
+  if (shared || isIn(e, IGNORED_BY_EDITING)) return shared;
+  return zoomShortcut(view, e) ?? (view.editor.getState().isEditing ? widgetShortcut(view, e) : undefined);
 }
 
+/** What a key press does in schematics and grids alike. */
+export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Action | undefined {
+  if (e.defaultPrevented) return undefined;
+  if (e.code === "Escape") return isIn(e, IGNORED_BY_ESCAPE) ? undefined : () => editor.select(new Set());
+  if (isIn(e, IGNORED_BY_EDITING) || !editor.getState().isEditing) return undefined;
+  const key = e.key.toLowerCase();
+  if (hasCommandKey(e) && key === "a") return () => editor.selectAll();
+  if (hasCommandKey(e) && key === "z") return () => (e.shiftKey ? editor.redo() : editor.undo());
+  if (hasCommandKey(e) && key === "y" && !e.shiftKey) return () => editor.redo();
+  if (editor.getState().selectedIds.size === 0) return undefined;
+  if (e.key === "Delete" || e.key === "Backspace") return () => editor.deleteSelected();
+  if (editor.selectedWidgets.length === 0 || !hasCommandKey(e)) return undefined;
+  const hasSelectedText = Boolean(window.getSelection()?.toString());
+  if (key === "d") return () => editor.duplicateSelected();
+  if (key === "c" && !hasSelectedText) return () => editor.copySelected();
+  if (key === "x" && !hasSelectedText) return () => editor.cutSelected();
+  return undefined;
+}
+
+const isIn = (e: KeyboardEvent, selector: string) => e.target instanceof Element && e.target.closest(selector) !== null;
+
 /** Pasting has an event of its own, which gives access to the clipboard without asking the user for permission. */
-export const acceptsPaste = (view: CanvasView) => !view.isDragging && !document.activeElement?.closest(IGNORED_BY_PASTING);
+export const acceptsPaste = () => !document.activeElement?.closest(IGNORED_BY_PASTING);
 
 /** Ctrl on Windows and Linux, Command on a Mac. */
 const hasCommandKey = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey;
@@ -47,25 +69,14 @@ function zoomShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
   return undefined;
 }
 
-function editShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
+/** What only makes sense on a canvas: stacking, turning and moving the selected widgets. */
+function widgetShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
   const { editor } = view;
-  const key = e.key.toLowerCase();
-  if (hasCommandKey(e) && key === "a") return () => editor.selectAll();
-  if (hasCommandKey(e) && key === "z") return () => (e.shiftKey ? editor.redo() : editor.undo());
-  if (hasCommandKey(e) && key === "y" && !e.shiftKey) return () => editor.redo();
-  if (editor.getState().selectedIds.size === 0) return undefined;
-  if (e.key === "Delete" || e.key === "Backspace") return () => editor.deleteSelected();
-
-  // The rest is for widgets.
   if (editor.selectedWidgets.length === 0) return undefined;
   if (hasCommandKey(e)) {
-    const hasSelectedText = Boolean(window.getSelection()?.toString());
-    if (key === "d") return () => editor.duplicateSelected();
-    if (key === "c" && !hasSelectedText) return () => editor.copySelected();
-    if (key === "x" && !hasSelectedText) return () => editor.cutSelected();
     if (e.code === "BracketRight" || "]}".includes(e.key)) return () => editor.reorderSelected(e.shiftKey ? "front" : "forward");
     if (e.code === "BracketLeft" || "[{".includes(e.key)) return () => editor.reorderSelected(e.shiftKey ? "back" : "backward");
-  } else if (key === "r" && !e.altKey) {
+  } else if (e.key.toLowerCase() === "r" && !e.altKey) {
     const isSymbol = editor.selectedWidgets.some((w) => w.kind === "symbol" && symbolOf(w));
     return isSymbol ? () => editor.rotateSelected(e.shiftKey ? -90 : 90) : undefined;
   }

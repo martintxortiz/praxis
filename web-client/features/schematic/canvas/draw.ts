@@ -71,7 +71,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   else if (view.showsHandles) drawHandles(painter, view);
 }
 
-function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number) {
+export function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number) {
   const { ctx, scale } = painter;
   const distance = (STALE_RING.gap + STALE_RING.width / 2) / scale;
   const ring = growRect(rect, distance);

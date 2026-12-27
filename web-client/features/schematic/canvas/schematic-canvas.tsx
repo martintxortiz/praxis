@@ -2,7 +2,7 @@
 
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
-import { channelDrag, type DraggedChannel } from "@/features/channels/drag";
+import { channelDrag } from "@/features/channels/drag";
 import { assetDrag, createAsset } from "../assets";
 import { createChannelWidgets } from "../model/document";
 import type { Point } from "../model/geometry";
@@ -11,7 +11,7 @@ import type { Widget } from "../widgets/registry";
 import { CanvasContents } from "./canvas-contents";
 import { CanvasMenu } from "./canvas-menu";
 import type { CanvasView } from "./canvas-view";
-import { EnableEditDialog } from "./enable-edit-dialog";
+import { useEnableEditDialog } from "./enable-edit-dialog";
 import { doubleClick, press, selectForMenu } from "./tools";
 
 /** The drawing area. Everything on it is drawn by `CanvasView`; this connects it to the page. */
@@ -21,12 +21,11 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const menuRef = useRef<ContextMenu.Root.Actions>(null);
   const [menuPoint, setMenuPoint] = useState<Point | null>(null);
-  /** Keep the description while the dialog fades out, but release the pending action on close. */
-  const [dialog, setDialog] = useState<{ readonly channels?: readonly DraggedChannel[]; readonly confirm: (() => void) | null } | null>(null);
+  const { ask, dialog } = useEnableEditDialog();
 
   useEffect(() => {
-    if (canvasRef.current) return view.mount(canvasRef.current, (confirm) => setDialog({ confirm }));
-  }, [view]);
+    if (canvasRef.current) return view.mount(canvasRef.current, (paste) => ask(paste));
+  }, [view, ask]);
   // Closes the menu when the mode changes, or when the user leaves the page.
   useLayoutEffect(() => () => menuRef.current?.close(), [isEditing]);
 
@@ -56,7 +55,7 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
     leaveTextFields();
     if (widget) add([widget]);
     else if (channels && isEditing) add(createChannelWidgets(channels, point));
-    else if (channels) setDialog({ channels, confirm: () => add(createChannelWidgets(channels, point)) });
+    else if (channels) ask(() => add(createChannelWidgets(channels, point)), channels);
   };
 
   return (
@@ -92,23 +91,18 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
         >
           <CanvasContents view={view} />
         </canvas>
-        {/* Blue frame around the viewport while editing. */}
-        {isEditing && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />}
+        {isEditing && <EditingFrame />}
       </ContextMenu.Trigger>
       {menuPoint && <CanvasMenu view={view} point={menuPoint} />}
-      {dialog && (
-        <EnableEditDialog
-          isOpen={dialog.confirm !== null}
-          onOpenChange={(isOpen) => {
-            if (!isOpen) setDialog({ ...dialog, confirm: null });
-          }}
-          channels={dialog.channels}
-          onConfirm={() => dialog.confirm?.()}
-        />
-      )}
+      {dialog}
     </ContextMenu.Root>
   );
 }
+
+/** Blue frame around the viewport while editing. */
+export const EditingFrame = () => (
+  <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />
+);
 
 /** Pressing on the canvas does not move the focus by itself, and shortcuts do not work while a text field has it. */
 function leaveTextFields() {

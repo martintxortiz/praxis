@@ -63,6 +63,21 @@ export function withNewCurve(curves: readonly ChartCurve[]): readonly ChartCurve
   return [...curves, readFields(curveFields, { lineColor })];
 }
 
+/** Adds a curve for each channel that has none yet, for as long as there is room. Curves without a channel are used first. */
+export function withChannels(
+  curves: readonly ChartCurve[],
+  channels: readonly { readonly key: string; readonly name: string }[],
+): readonly ChartCurve[] {
+  let next = curves;
+  for (const { key, name } of channels) {
+    if (next.some(({ channel }) => channel === key)) continue;
+    if (next.every(({ channel }) => channel)) next = withNewCurve(next);
+    const free = next.findIndex(({ channel }) => !channel);
+    next = next.map((curve, i) => (i === free ? { ...curve, channel: key, name } : curve));
+  }
+  return next;
+}
+
 export const curveName = ({ name, channel }: ChartCurve) => name || channel || "No channel";
 
 /** What a chart without a label is called. */

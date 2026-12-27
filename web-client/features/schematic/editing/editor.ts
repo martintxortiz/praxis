@@ -28,11 +28,14 @@ import { anchorJunctions, moveAnchors, type JunctionAnchors } from "../routing/j
 import { applyAnchors, resolveRoutes } from "../routing/routes.ts";
 import { CONNECTION_LOST, type Result } from "../../../lib/result.ts";
 import { randomId } from "../../../lib/values.ts";
-import { rectOf, type Widget } from "../widgets/registry.ts";
+import { TILE_KINDS, rectOf, type Widget } from "../widgets/registry.ts";
 import { decodeBlueprint, encodeBlueprint, isBlueprint, writeClipboard } from "./blueprint.ts";
 import { createHistory, record, redo, undo, type History } from "./history.ts";
 import { removeItems } from "./remove.ts";
 import { Saver } from "./saver.ts";
+
+/** The types of workspace that use this editor. */
+export type EditedType = "schematic" | "grid";
 
 /** Everything the panels and the canvas show. Replaced as a whole on every change, never modified. */
 export interface EditorState {
@@ -73,15 +76,16 @@ const NOTHING: ReadonlySet<string> = new Set();
 const SAVE_DELAY_MS = 250;
 const PASTE_STEP = 20;
 
-export const NOTHING_TO_PASTE: ToastOptions = { type: "info", text: "There are no copied schematic parts to paste." };
+export const NOTHING_TO_PASTE: ToastOptions = { type: "info", text: "There are no copied parts to paste." };
 
 export type ConfirmPaste = (paste: () => Promise<void>) => void;
 
-/** Shared by all schematics, so that parts can be copied from one to another. `text` is the same on the system clipboard. */
+/** Shared by all schematics and grids, so that parts can be copied from one to another. `text` is the same on the system clipboard. */
 let clipboard: { readonly copied: SchematicDocument; pasteCount: number; text?: string } | null = null;
 
-/** One open schematic: its content, selection and undo history, and every command that changes them. */
+/** One open schematic or grid: its content, selection and undo history, and every command that changes them. */
 export class SchematicEditor {
+  readonly type: EditedType;
   private current: EditorState;
   private history: History<SchematicDocument>;
   private readonly notify: (toast: ToastOptions) => void;
@@ -103,7 +107,9 @@ export class SchematicEditor {
     { content, updatedAt }: StoredVersion,
     save: (content: SavedSchematic, version: SaveVersion) => Promise<Result<string>>,
     notify: (toast: ToastOptions) => void,
+    type: EditedType = "schematic",
   ) {
+    this.type = type;
     this.notify = notify;
     const { document, skipped } = readDocument(content);
     this.updatedAt = updatedAt;
@@ -117,13 +123,13 @@ export class SchematicEditor {
           notify({
             id: this.saveToastId,
             type: "error",
-            title: "Couldn’t save the schematic",
+            title: `Couldn’t save the ${type}`,
             text: result.error,
             stays: true,
             action: { label: "Retry", run: () => this.retrySave() },
           });
         } else if (this.current.saveError) {
-          notify({ id: this.saveToastId, type: "success", text: "Schematic saved." });
+          notify({ id: this.saveToastId, type: "success", text: `${type === "grid" ? "Grid" : "Schematic"} saved.` });
         }
         this.update({ saveError: result.ok ? null : result.error });
       },
@@ -226,14 +232,14 @@ export class SchematicEditor {
     const { document, skipped } = readDocument(content);
     this.warnAboutSkipped(skipped);
     const isSame = JSON.stringify(saveDocument(document)) === JSON.stringify(saveDocument(this.current.document));
-    if (isSame) return; // Something else about the schematic changed, such as its name.
+    if (isSame) return; // Something else about the node changed, such as its name.
     this.history = createHistory(document);
     this.update({ document });
     this.select(NOTHING);
     if (!this.current.isEditing) return;
     this.notify({
       type: "warning",
-      text: "This schematic was changed elsewhere. The newer version is shown now, and earlier steps cannot be undone.",
+      text: `This ${this.type} was changed elsewhere. The newer version is shown now, and earlier steps cannot be undone.`,
     });
   }
 
@@ -252,8 +258,15 @@ export class SchematicEditor {
     const document = anchors ? { ...next, connections: applyAnchors(next.connections, placeWidgets(next.widgets), anchors) } : next;
     this.history = record(this.history, document, group);
     this.update({ document });
-    this.saver.schedule(document, saveDelay);
+    this.saver.schedule(this.current.document, saveDelay); // Not `document`, which a listener may have amended.
     return true;
+  }
+
+  /** Completes the newest version without a step of its own in the undo history, such as with the place of a tile that was just added. */
+  amend(document: SchematicDocument) {
+    this.history = { ...this.history, present: document };
+    this.update({ document });
+    this.saver.schedule(document, SAVE_DELAY_MS);
   }
 
   retrySave() {
@@ -292,10 +305,13 @@ export class SchematicEditor {
     this.commit(moveWidgets(document, selectedIds, by), { anchors, group, saveDelay: SAVE_DELAY_MS });
   }
 
-  add(added: SchematicDocument) {
+  add(parts: SchematicDocument) {
+    const added = this.type === "grid" ? tilesOf(parts) : parts;
+    if (added.widgets.length < parts.widgets.length) this.notify({ type: "info", text: "Only charts can be added to a grid." });
     if (added.widgets.length === 0) return;
-    const { widgets, connections } = this.current.document;
-    this.commit({ widgets: [...widgets, ...added.widgets], connections: [...connections, ...added.connections] });
+    const { document } = this.current;
+    const { widgets, connections } = document;
+    this.commit({ ...document, widgets: [...widgets, ...added.widgets], connections: [...connections, ...added.connections] });
     this.select(idsOf([...added.widgets, ...added.connections]), { openProperties: true });
   }
 
@@ -361,7 +377,7 @@ export class SchematicEditor {
     this.history = next;
     this.update({ document: next.present });
     this.select(idsOf(restored.length > 0 ? restored : items.filter(({ id }) => selectedIds.has(id))));
-    this.saver.schedule(next.present, SAVE_DELAY_MS);
+    this.saver.schedule(this.current.document, SAVE_DELAY_MS);
   }
 
   undo() {
@@ -427,7 +443,7 @@ export class SchematicEditor {
       if (!this.current.isEditing) return; // Edit mode was left in the meantime.
       const copied = read.document;
       if (copied.widgets.length === 0) {
-        this.notify({ type: "error", text: "Couldn’t paste, because the copied schematic parts are damaged or incomplete." });
+        this.notify({ type: "error", text: "Couldn’t paste, because the copied parts are damaged or incomplete." });
         return;
       }
       skipped = read.skipped;
@@ -489,6 +505,11 @@ export class SchematicEditor {
   }
 }
 
+/** The parts that a grid can show. */
+const tilesOf = ({ widgets }: SchematicDocument): SchematicDocument => ({
+  widgets: widgets.filter(({ kind }) => TILE_KINDS.includes(kind)),
+  connections: [],
+});
 const countItems = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 const allItems = ({ widgets, connections }: SchematicDocument): readonly SchematicItem[] => [...widgets, ...connections];
 const idsOf = (items: readonly { readonly id: string }[]): ReadonlySet<string> => new Set(items.map(({ id }) => id));

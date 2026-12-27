@@ -63,7 +63,7 @@ export function removeItems(
 
   const next = dropBrokenConnections(connections, new Set(placed.keys()));
   const isUnchanged = widgets.length === document.widgets.length && next === document.connections;
-  return { document: isUnchanged ? document : { widgets, connections: next }, blockedIds };
+  return { document: isUnchanged ? document : { ...document, widgets, connections: next }, blockedIds };
 }
 
 interface RemainingEnd {
