@@ -92,7 +92,7 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, query: IngestQu
     let link = Arc::new(DeviceLink::new(device, query.session, outbox));
     let membership = Membership::new(&app, &link);
     tracing::info!("Device {device} connected");
-    lock(&app.events).add(Level::Info, format!("{} connected", app.catalog.get().device_name(device)));
+    lock(&app.events).add(device, Level::Info, format!("{} connected", app.catalog.get().device_name(device)));
 
     let (mut sink, mut stream) = socket.split();
     let mut session = Session {
@@ -217,7 +217,11 @@ impl Session<'_> {
         if let Some(refusal) = refusal {
             tracing::error!("Device {device} sent values that are not stored: {refusal}");
             let start: String = refusal.chars().take(MAX_PROBLEM_LENGTH).collect();
-            lock(&self.app.events).add(Level::Warning, format!("{} sent values that are not stored: {start}", catalog.device_name(device)));
+            lock(&self.app.events).add(
+                device,
+                Level::Warning,
+                format!("{} sent values that are not stored: {start}", catalog.device_name(device)),
+            );
             self.answer(refusal);
         }
         lock(&self.app.events).receive(self.link, &frame, is_live, &catalog);

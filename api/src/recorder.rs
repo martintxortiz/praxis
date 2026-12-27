@@ -215,7 +215,7 @@ pub async fn run(app: Shared, mut queue: Queue) {
         for (device, frames) in missing {
             let name = app.catalog.get().device_name(device);
             let word = if frames == 1 { "frame" } else { "frames" };
-            lock(&app.events).add(Level::Warning, format!("{frames} {word} of {name} did not arrive"));
+            lock(&app.events).add(device, Level::Warning, format!("{frames} {word} of {name} did not arrive"));
         }
         for queued in batch {
             if let Message::Frame(frame) = queued.message {

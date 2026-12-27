@@ -83,7 +83,7 @@ export function AssetsPanel({ view }: { view: CanvasView }) {
           No matches
         </div>
       ) : (
-        <ScrollArea className="px-1 pb-1">
+        <ScrollArea className="px-1 pt-px pb-1 scroll-py-px">
           <div className="flex flex-col gap-px">
             {[...folders].map(([name, assets]) => {
               const isOpen = isSearching || !closedFolders.has(name);

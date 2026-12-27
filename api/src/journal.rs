@@ -132,12 +132,14 @@ async fn write(pool: &PgPool, record: &Record) -> sqlx::Result<()> {
                 .bind(offset_ms)
         }
         Record::EventStarted(event) => sqlx::query(
-            "INSERT INTO event (id, system, level, key, text, started_at, ended_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
+            "INSERT INTO event (id, system, level, key, device, text, started_at, ended_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
         )
         .bind(event.id)
         .bind(&event.system)
         .bind(event.level.as_str())
         .bind(&event.key)
+        .bind(&event.device)
         .bind(&event.text)
         .bind(event.started_at)
         .bind(event.ended_at),

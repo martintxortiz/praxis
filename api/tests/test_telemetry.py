@@ -598,6 +598,7 @@ class TelemetryTests(ApiTestCase):
                 self.wait_for_ack(device, 0)
                 connected = self.wait_for_event(viewer, lambda event: event["text"] == f"{name} connected")
                 self.assertEqual((connected["level"], connected["system"]), ("info", "Praxis"))
+                self.assertEqual(connected["device"], "2000000012")
                 self.assertEqual(connected["start"], connected["end"])
             alert = self.wait_for_event(viewer, lambda event: event["text"] == lost)
             self.assertEqual((alert["level"], alert["end"]), ("critical", None))
@@ -633,6 +634,7 @@ class TelemetryTests(ApiTestCase):
             frame(hot, 0, {"x_hot": True}, {"x_hot": define()})
             alert = self.wait_for_event(viewer, lambda event: event["text"] == "Too hot")
             self.assertEqual((alert["system"], alert["level"], alert["end"]), ("Propulsion", "critical", None))
+            self.assertEqual(alert["device"], "2000000014")
             frame(cold, 0, {"x_cold": True}, {"x_cold": define("warning", "Too cold")})  # another device, in the same system
             self.assertEqual(self.wait_for_event(viewer, lambda event: event["text"] == "Too cold")["system"], "Propulsion")
             frame(hot, 1, {"x_hot": None})  # not a valid reading, so nobody knows

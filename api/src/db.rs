@@ -13,12 +13,13 @@ use crate::rules::Tree;
 /// In order. Never change one that already ran somewhere: add another one.
 ///
 /// `alembic_version` has the last one that ran. Its name comes from the Python API, which made the first five.
-const MIGRATIONS: [(&str, &str); 5] = [
+const MIGRATIONS: [(&str, &str); 6] = [
     ("0001", include_str!("../migrations/0001_nodes_and_samples.sql")),
     ("0002", include_str!("../migrations/0002_command_log_and_clock_offset.sql")),
     ("0003", include_str!("../migrations/0003_device_session_and_telemetry_gap.sql")),
     ("0004", include_str!("../migrations/0004_event.sql")),
     ("0005", include_str!("../migrations/0005_event_system.sql")),
+    ("0006", include_str!("../migrations/0006_event_device.sql")),
 ];
 /// Any number, as long as every API that starts on the same database uses the same one.
 const MIGRATION_LOCK: i64 = 7_243_392_201;

@@ -29,6 +29,7 @@ export function ResizablePanel({
   side,
   size: { storageKey, initial, min, max },
   maxSize,
+  collapsed = false,
   className,
   children,
   ...rest
@@ -38,6 +39,8 @@ export function ResizablePanel({
   size: PanelSize;
   /** CSS limit that keeps the main area visible in small windows. */
   maxSize: string;
+  /** Fit the remaining controls and keep the saved size for when the panel reopens. */
+  collapsed?: boolean;
   className?: string;
   children: ReactNode;
   [data: `data-${string}`]: string;
@@ -69,11 +72,18 @@ export function ResizablePanel({
       aria-label={label}
       className={cn("group/panel relative flex min-h-0 shrink-0 flex-col border-line", BORDERS[side], className)}
       // Before the stored width is known, the script in app/layout.tsx may already have set the variable.
-      style={isBottom ? { height: size ?? initial, maxHeight: maxSize } : { width: size ?? `var(--panel-width, ${initial}px)`, maxWidth: maxSize }}
+      style={
+        collapsed
+          ? undefined
+          : isBottom
+            ? { height: size ?? initial, maxHeight: maxSize }
+            : { width: size ?? `var(--panel-width, ${initial}px)`, maxWidth: maxSize }
+      }
       {...rest}
     >
       {children}
       <div
+        hidden={collapsed}
         role="separator"
         tabIndex={0}
         aria-orientation={isBottom ? "horizontal" : "vertical"}

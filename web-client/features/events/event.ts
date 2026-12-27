@@ -13,6 +13,8 @@ export interface LiveEvent {
   readonly system: string;
   readonly level: Level;
   readonly text: string;
+  /** The ID of the device that it is about. Empty when it is about Praxis itself. */
+  readonly device: string;
   /** Unix milliseconds, by the clock of the API. */
   readonly start: number;
   /** Null while it is active. The same as `start` for a single moment. */
@@ -25,9 +27,17 @@ const isTime = (value: unknown): value is number => isFiniteNumber(value) && Mat
 /** Reads one event as sent by the API. A level that this page does not know yet counts as critical, so that it is never hidden. */
 function readEvent(raw: unknown): LiveEvent | null {
   if (!isRecord(raw)) return null;
-  const { id, system, level, text, start, end } = raw;
+  const { id, system, level, text, device, start, end } = raw;
   if (!isText(id) || !isText(system) || typeof text !== "string" || !isTime(start) || (end !== null && !isTime(end))) return null;
-  return { id, system, level: LEVELS.find((other) => other === level) ?? "critical", text, start, end };
+  return {
+    id,
+    system,
+    level: LEVELS.find((other) => other === level) ?? "critical",
+    text,
+    device: isText(device) ? device : "",
+    start,
+    end,
+  };
 }
 
 export const readEvents = (raw: unknown): LiveEvent[] => (Array.isArray(raw) ? uniqueById(raw.map(readEvent)) : []);
@@ -47,20 +57,32 @@ export const countActive = (events: readonly LiveEvent[]) =>
     .reverse();
 
 /** What is active first, the most important on top. Then everything else, the newest on top. */
-export const inOrder = (events: readonly LiveEvent[]) =>
+export const inOrder = <T extends LiveEvent>(events: readonly T[]): T[] =>
   [...events].sort(
-    (a, b) =>
-      Number(isActive(b)) - Number(isActive(a)) ||
-      (isActive(a) ? LEVELS.indexOf(b.level) - LEVELS.indexOf(a.level) : 0) ||
-      b.start - a.start,
+    (a, b) => Number(isActive(b)) - Number(isActive(a)) || (isActive(a) ? LEVELS.indexOf(b.level) - LEVELS.indexOf(a.level) : 0) || b.start - a.start,
   );
 
-/** Such as "12-26 17:01:53", in UTC like the clock in the header. */
-export const formatEventTime = (time: number) => new Date(time).toISOString().slice(5, 19).replace("T", " ");
+/** Something that happened once or several times. It is its newest occurrence, with the start of the oldest one. */
+export type RepeatedEvent = LiveEvent & { readonly firstStart: number };
 
-/** Such as "1.2 s" or "3 h 5 min". */
-export function formatDuration(ms: number): string {
-  if (ms < 59_950) return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
-  const minutes = Math.round(ms / 60_000);
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+/** One item for each thing that happened, however often it did. */
+export const grouped = (events: readonly LiveEvent[]): RepeatedEvent[] =>
+  [...Map.groupBy(events, ({ device, level, text }) => JSON.stringify([device, level, text])).values()].map((same) => ({
+    ...inOrder(same)[0],
+    firstStart: Math.min(...same.map(({ start }) => start)),
+  }));
+
+/** Such as "17:01:53" and "Sat 26 Dec", in UTC like the clock in the header. */
+export function formatEventTime(moment: number) {
+  // Every browser writes this as "Sat, 26 Dec 2026 17:01:53 GMT".
+  const [weekday, day, month, , time] = new Date(moment).toUTCString().replace(",", "").split(" ");
+  return { time, date: `${weekday} ${day} ${month}` };
+}
+
+/** Such as "5 min ago". */
+export function formatAgo(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h ago` : `${Math.floor(minutes / (24 * 60))} days ago`;
 }

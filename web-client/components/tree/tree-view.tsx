@@ -256,7 +256,7 @@ export function TreeView({
           className="flex min-h-0 flex-1 flex-col"
         >
           {rows.length > 0 ? (
-            <ScrollArea ref={scrollRef} className="px-1 pb-1">
+            <ScrollArea ref={scrollRef} className="px-1 pt-px pb-1 scroll-py-px">
               <div
                 role="tree"
                 aria-label={label}

@@ -31,7 +31,7 @@ fn check(app: &App) {
     if is_storing {
         events.end("storing", now);
     } else {
-        events.start("storing", PRAXIS, Level::Critical, "The database is not storing telemetry".into(), now);
+        events.start("storing", None, PRAXIS, Level::Critical, "The database is not storing telemetry".into(), now);
     }
     for (id, is_connected) in devices {
         let key = format!("connection:{id}");
@@ -41,7 +41,7 @@ fn check(app: &App) {
         if is_connected || is_archived || device.is_none() {
             events.end(&key, now);
         } else {
-            events.start(&key, PRAXIS, Level::Critical, format!("{} is not connected", catalog.device_name(id)), now);
+            events.start(&key, Some(id), PRAXIS, Level::Critical, format!("{} is not connected", catalog.device_name(id)), now);
         }
         if is_archived {
             events.end(&clock::event_key(id), now);

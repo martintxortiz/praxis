@@ -26,7 +26,7 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
 - **Clocks:** samples have the time of the device, and commands have the time of the API. The API measures how far the clock of each device is ahead, and stores it in the table `clock_offset` on every connection and when it changes by 100 ms or more. Subtract `offset_ms` from the time of a sample to compare it with a command. The API logs a warning when a clock is off by a second or more. The offset includes the delay of the network.
 - **`--` on screen** means there is no value: none was received yet, or the device reported an invalid reading.
 - **A red ring** means that the value is stale: there was no new one for 5 seconds, or for the time in "Stale after" in the properties of the widget. The last value stays visible, and the line of a chart is interrupted. The cause does not matter, it can be the sensor, the device, the API or the network. Sending the same value again counts as a new one. Choose a longer time for a channel that is slow on purpose.
-- **Events and alerts:** the API records what happened in the table `event`, with the level `info`, `warning` or `critical`. An alert is an event above `info`. It is active until its cause is gone, and then gets an `ended_at`. The bar at the bottom of the web client has a tab for each system, with the number of active alerts. It lists the newest 100 events. `/ws/live` sends them as `"events"`, with every system as `"systems"`, when a browser connects and after each change. They are kept in memory too, so alerts still arrive when the database does not answer.
+- **Events and alerts:** the API records what happened in the table `event`, with the level `info`, `warning` or `critical`. An alert is an event above `info`. It is active until its cause is gone, and then gets an `ended_at`. The bar at the bottom of the web client has a tab for each system, with the number of active alerts. It lists the newest 100 events. An event that repeats has one row, with its first and last start among those 100. `/ws/live` sends them as `"events"`, with the device of each and every system as `"systems"`, when a browser connects and after each change. They are kept in memory too, so alerts still arrive when the database does not answer.
 - **Events are channels:** a device defines a `bool` channel with `"event": {"system": "Propulsion", "level": "critical", "text": "…"}` in `channels`. The event lasts for as long as the channel is `true`. Several devices can write to the same system. Archive the channel to remove the event. What happened while a device was offline is added later, with the time of the device.
 - **What Praxis itself raises:** these are in the system `Praxis`, and are not channels. A device that is not connected and a database that is not storing are `critical`. A clock that is off by a second or more is a `warning`. Missing frames and refused values are a `warning` without a duration. Every device that sent data before is expected to be connected, also after a restart of the API. Archive a device that is out of service to end its alerts.
 - **HTTP:** `PATCH /nodes` changes several nodes of a tree, all or none. `GET /channels` lists the channels with their last sample. `GET /channels/{key}/history?start=&end=&limit=` returns samples, newest first. Add `step=<seconds>` to get only the lowest and highest value in each step, which is what charts load. At most 8 requests for samples run at once, and every query of a request stops after 10 seconds. When a connection to the database breaks without a sign, the API gives up on it after 60 seconds and uses a new one. `GET /health` tells whether telemetry is being stored: `status` is `degraded` when the database refuses it or does not answer. A request has at most 10 MB. A `PATCH` with `expected_updated_at` is refused with 409 when someone else changed the node since.
@@ -95,7 +95,7 @@ It needs [Rust](https://rustup.rs) 1.92 or newer.
 
 The API brings the database up to date when it starts, with the SQL files in `api/migrations`. To change a table, add a file with the next number and list it in `MIGRATIONS` in `api/src/db.rs`. Never change a migration that already ran somewhere.
 
-The table `alembic_version` has the number of the last migration. The earlier Python API used the same table and the same five migrations, so both can open the same database.
+The table `alembic_version` has the number of the last migration. The earlier Python API used the same table and the first five migrations. It cannot open a database that already has a later one.
 
 ### Rules that the web client and the device share
 
@@ -122,19 +122,39 @@ Run it at the repository root with the local API running, to see the event bar c
 uv run --project device -m simulators.events
 ```
 
-After you stop it, Praxis reports `Device 1000000003` and `Device 1000000004` as not connected. Archive both in the Devices tree to end those alerts.
+After you stop it, Praxis reports `Device 1000000003` and `Device 1000000004` as not connected. Archive both in the Devices tree to end those alerts. Keep their folders in the Channels tree: Praxis ignores the events of archived channels, also when you run the simulator again.
 
 ### KEG simulator
 
 Edit [the KEG settings](simulators/keg/config.py) to change the device number, connection address, sample interval, tank capacity, fill target, flow rates or pressures. Restart KEG after you save the file.
 
-Run KEG at the repository root with the local API running.
+Run KEG at the repository root with the local API running. The default ingest address is `ws://127.0.0.1:8000/api/v1/ws/ingest`. Set `PRAXIS_INGEST_URL` to override it for one process.
 
 ```bash
 uv run --project device -m simulators.keg
 ```
 
 Praxis lists KEG as `Device 1000000002` on its first connection with the default settings.
+
+To get a dashboard with all the toggles, values and charts, run the following command and copy the line that starts with `praxis0:`. Open an empty schematic in edit mode, paste the line and leave edit mode to use the controls.
+
+```bash
+uv run --project device -m simulators.keg.dashboard
+```
+
+**Enable test** runs a complete 30-second demonstration with one click. ON starts with fresh simulated tanks, takes over the valve controls and runs through fill, purge, pressure, simulated thrust, post-purge and vent. The display speeds up fill and vent. T+00 marks the start of the thrust display. OFF ends the demonstration early. On completion or OFF, all simulated valves close and manual control returns. A second ON during the run does not restart the clock.
+
+The full test uses `keg_test_cmd` and `keg_test_state`. The two Value widgets use `keg_test_clock` and `keg_test_phase`. The [Python cycle](simulators/keg/cycle.py) changes the local simulation in memory. It sends no commands to other devices.
+
+In manual mode, click either valve in a matching pair to operate both. The four pairs use `keg_supply_valves_cmd`, `keg_press_valves_cmd`, `keg_purge_valves_cmd` and `keg_main_valves_cmd`. Green indicates open and red indicates closed. Each tank still stops filling at its own target. The two main valves always switch together, even through the older commands below.
+
+**Purge only** starts a separate simulated test. The clock counts down for five seconds. At T+00 the model opens its nitrogen outlet and both purge valves for five seconds. It then closes those three valves and returns the toggle to OFF. Change `COUNTDOWN_SECONDS` and `PURGE_SECONDS` in the settings to adjust the timing of both tests.
+
+The test needs those three manual toggles OFF before it starts. While it runs, repeated ON commands leave the clock alone. OFF ends the test early. The test only controls these three valves, and any open Press branch still shares the outlet. A disconnect clears the countdown and closes all valves.
+
+For a custom schematic, bind a Toggle to `keg_purge_test_cmd` and `keg_purge_test_state`. Bind two Value widgets to `keg_purge_clock` and `keg_purge_phase`.
+
+The **KEG** event tab shows warnings for an unfed purge, simultaneous LOX press and vent, or a single open main. It shows a critical alert if both mains are open without both flows, or if a main and purge share an open path. The alerts clear when the condition ends. They never operate valves.
 
 Each tank holds 30 liters and starts empty with its supply valve closed. In the Channels tree, right-click a valve command and choose "Send command". Send `true` to open the valve or `false` to close it. A schematic toggle uses the matching state channel to choose the next value.
 
@@ -145,13 +165,13 @@ Each tank holds 30 liters and starts empty with its supply valve closed. In the 
 | N2 Outlet | `n2_outlet_valve_cmd` | `n2_outlet_valve_state` |
 | LOX Press | `lox_press_valve_cmd` | `lox_press_valve_state` |
 | Fuel Press | `etoh_press_valve_cmd` | `etoh_press_valve_state` |
-| LOX Main | `lox_main_valve_cmd` | `lox_main_valve_state` |
-| Fuel Main | `etoh_main_valve_cmd` | `etoh_main_valve_state` |
+| Both mains, LOX readback | `lox_main_valve_cmd` | `lox_main_valve_state` |
+| Both mains, fuel readback | `etoh_main_valve_cmd` | `etoh_main_valve_state` |
 | LOX Purge | `lox_purge_valve_cmd` | `lox_purge_valve_state` |
 | Fuel Purge | `etoh_purge_valve_cmd` | `etoh_purge_valve_state` |
 | LOX Vent | `lox_vent_valve_cmd` | `lox_vent_valve_state` |
 
-Closing a fill valve pauses the fill. With the main valve closed, each tank reaches 10 liters after 60 seconds of filling at the default rates. KEG closes the fill valve at the target and refuses to reopen it until the level drops. Restart KEG to empty both tanks. KEG closes all ten valves if it loses the connection to Praxis.
+Closing a fill valve pauses the fill. With the main valve closed and no added tank pressure, each tank reaches 10 liters after 60 seconds of filling at the default rates. KEG closes the fill valve at the target and refuses to reopen it until the level drops. Restart KEG to empty both tanks.
 
 | Measurement | Liquid oxygen channel | Ethanol channel | Unit |
 | --- | --- | --- | --- |
@@ -159,12 +179,13 @@ Closing a fill valve pauses the fill. With the main valve closed, each tank reac
 | Absolute tank pressure | `tank_lox_pressure` | `tank_etoh_pressure` | bar(a) |
 | Tank temperature | `tank_lox_temperature` | `tank_etoh_temperature` | °C |
 | Supply rate | `lox_supply_rate` | `etoh_supply_rate` | g/s |
+| Main flow | `lox_main_rate` | `etoh_main_rate` | g/s |
 | Supply pressure | `lox_supply_pressure` | `etoh_supply_pressure` | bar |
 | Manifold pressure | `lox_manifold_pressure` | `etoh_manifold_pressure` | bar |
 
-The nitrogen outlet supplies both pressurization and purge branches. The `n2_outlet_pressure` and `purge_pressure` channels measure that shared line in bar. Each Press valve raises its tank pressure when the nitrogen outlet supplies pressure. LOX Vent lowers the oxygen tank pressure. Each Main valve drains its tank at a fixed simulated rate. Each Purge valve feeds its own manifold directly.
+The nitrogen outlet supplies both pressurization and purge branches. The `n2_outlet_pressure` and `purge_pressure` channels measure that shared line in bar. Each Press valve raises its tank pressure when the nitrogen outlet supplies pressure. LOX Vent lowers the oxygen tank pressure. Each Main valve drains its tank according to the simulated pressure. A purge can raise manifold pressure without any liquid flow.
 
-The dashboard uses synthetic `thrust` in newtons and `chamber_pressure` in bar when both main valves are open and both tanks contain liquid. KEG uses configurable test values for these indicators. It does not model combustion or predict engine performance.
+Both main valves must be open and both tanks must supply liquid under pressure. Once a tank has no reserve, it can only pass along incoming liquid. The lower fraction of the two simulated flows limits the rise of `chamber_pressure`. The `thrust` display follows chamber pressure. Both readings drop to zero when either liquid flow stops. The configured values are display scales. KEG does not model combustion or predict engine performance.
 
 The [sensors](simulators/keg/sensors.py) add independent fluctuations to the numeric readings. The default limits are 0.08 bar for pressure, 0.2 °C for temperature, 1% of the current flow rate and 0.08 percentage points for tank fill. Sensor noise does not change the amount of liquid in a tank.
 
@@ -172,7 +193,7 @@ Edit [the KEG settings](simulators/keg/config.py) to change the limits. Set a li
 
 Both tanks start at 1.013 bar absolute. The model uses -182.96 °C for liquid oxygen and 20 °C for ethanol, even when the tanks are empty.
 
-KEG uses kilograms per second in the settings and publishes grams per second. Each supply pressure sensor measures gauge pressure downstream of the valve. An open valve gives a reading near 2 bar by default. A closed valve always reports 0 bar and 0 grams per second. Pressure does not affect the flow rate in this model.
+KEG uses kilograms per second in the settings and publishes grams per second. Each supply pressure sensor measures gauge pressure downstream of the valve. An open valve gives a reading near 2 bar by default. A closed valve always reports 0 bar and 0 grams per second. Fill flow slows as tank pressure rises and stops when tank gauge pressure reaches supply pressure.
 
 The [simulation](simulators/keg/simulation.py) holds temperature and density constant. It uses [liquid oxygen at its boiling point](https://encyclopedia.airliquide.com/oxygen) and [pure ethanol at 20 degrees Celsius](https://pubchem.ncbi.nlm.nih.gov/compound/Ethanol). The [device loop](simulators/keg/__main__.py) measures elapsed time between samples.
 

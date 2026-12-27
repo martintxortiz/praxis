@@ -63,7 +63,7 @@ impl ClockWatch {
             tracing::warn!("The clock of device {} is off by {:.1} seconds", self.device, offset_ms / 1000.0);
             let text =
                 format!("The clock of {} is off by more than {} second", app.catalog.get().device_name(self.device), WARN_MS / 1000.0);
-            lock(&app.events).start(&key, PRAXIS, Level::Warning, text, now);
+            lock(&app.events).start(&key, Some(self.device), PRAXIS, Level::Warning, text, now);
         } else {
             lock(&app.events).end(&key, now);
         }

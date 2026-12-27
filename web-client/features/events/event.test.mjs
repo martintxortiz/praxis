@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countActive, formatDuration, formatEventTime, inOrder, readEvents, systemsOf } from "./event.ts";
+import { countActive, formatAgo, formatEventTime, grouped, inOrder, readEvents, systemsOf } from "./event.ts";
 
 const raw = (id, level, start, end, system = "Praxis") => ({ id, system, level, text: id, start, end });
 
@@ -16,6 +16,17 @@ test("only valid events are read, and an unknown level is never hidden", () => {
   assert.deepEqual(readEvents("events"), []);
   assert.deepEqual(readEvents([raw("late", "info", 1e16, null), raw("later", "info", 1, 1e16)]), [], "no date can show these");
   assert.equal(readEvents([raw("a", "info", 1, 1), raw("a", "info", 2, 2)]).length, 1);
+});
+
+test("an event has the ID of its device, if it is about one", () => {
+  const events = readEvents([
+    { ...raw("a", "info", 1, 1), device: "1000000001" },
+    { ...raw("b", "info", 1, 1), device: null },
+  ]);
+  assert.deepEqual(
+    events.map(({ device }) => device),
+    ["1000000001", ""],
+  );
 });
 
 test("active alerts come first and are the only ones that count", () => {
@@ -38,7 +49,29 @@ test("active alerts come first and are the only ones that count", () => {
   assert.deepEqual(systemsOf([], []), ["Praxis"]);
 });
 
-test("times are in UTC, and durations stay short", () => {
-  assert.equal(formatEventTime(Date.UTC(2026, 11, 26, 17, 1, 53)), "12-26 17:01:53");
-  assert.deepEqual([1234, 59_990, 185 * 60_000].map(formatDuration), ["1.2 s", "1 min", "3 h 5 min"]);
+test("what happens again and again is one row, with its first and last start", () => {
+  const events = readEvents([
+    raw("a", "critical", 10, 20),
+    { ...raw("b", "critical", 30, null), text: "a" },
+    { ...raw("late", "critical", 5, 6), text: "a" }, // from while the device was offline
+    { ...raw("other device", "critical", 40, 50), text: "a", device: "1000000001" },
+  ]);
+  assert.deepEqual(
+    grouped(events).map(({ id, firstStart, start, end }) => [id, firstStart, start, end]),
+    [
+      ["b", 5, 30, null],
+      ["other device", 40, 40, 50],
+    ],
+  );
+});
+
+test("times are in UTC, with the day and the date", () => {
+  assert.deepEqual(formatEventTime(Date.UTC(2026, 11, 26, 17, 1, 53)), { time: "17:01:53", date: "Sat 26 Dec" });
+  assert.deepEqual([-5, 59_999, 60_000, 47.9 * 3_600_000, 72 * 3_600_000].map(formatAgo), [
+    "Just now",
+    "Just now",
+    "1 min ago",
+    "47 h ago",
+    "3 days ago",
+  ]);
 });

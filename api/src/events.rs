@@ -36,6 +36,8 @@ pub struct Event {
     pub level: Level,
     /// Its channel, or what Praxis noticed. Only one event with the same key is active. Empty for a single moment.
     pub key: String,
+    /// The ID of the device that it is about. None when it is about Praxis itself.
+    pub device: Option<String>,
     pub text: String,
     /// By the clock of the API, like `ended_at`. Only what happened while a device was offline has the time of the device.
     pub started_at: DateTime<Utc>,
@@ -84,7 +86,7 @@ impl EventLog {
     /// Continues where the API stopped. Events that are over end when their cause is checked again.
     pub async fn load(journal: Journal, pool: &PgPool, catalog: &Catalog) -> sqlx::Result<Self> {
         let mut recent: Vec<Event> = sqlx::query_as(
-            "SELECT id, system, level, key, text, started_at, ended_at FROM event
+            "SELECT id, system, level, key, device, text, started_at, ended_at FROM event
              WHERE ended_at IS NULL OR id IN (SELECT id FROM event ORDER BY started_at DESC LIMIT $1) ORDER BY started_at",
         )
         .bind(i64::try_from(MAX_RECENT).unwrap_or(i64::MAX))
@@ -165,19 +167,20 @@ impl EventLog {
                 self.end(key.as_str(), at);
             } else if !self.active.contains_key(key.as_str()) {
                 let EventDefinition { system, level, text } = definition.clone();
-                self.start(key.as_str(), &system, level, text, at);
+                self.start(key.as_str(), Some(link.device), &system, level, text, at);
             }
         }
     }
 
-    /// Records something that happened just now.
-    pub fn add(&mut self, level: Level, text: String) {
+    /// Records something that happened to a device just now.
+    pub fn add(&mut self, device: DeviceId, level: Level, text: String) {
         let now = Utc::now();
         self.push(Event {
             id: Uuid::new_v4(),
             system: PRAXIS.into(),
             level,
             key: String::new(),
+            device: Some(device.to_string()),
             text,
             started_at: now,
             ended_at: Some(now),
@@ -185,13 +188,14 @@ impl EventLog {
     }
 
     /// Starts the event with this key, unless it is active already.
-    pub fn start(&mut self, key: &str, system: &str, level: Level, text: String, at: DateTime<Utc>) {
+    pub fn start(&mut self, key: &str, device: Option<DeviceId>, system: &str, level: Level, text: String, at: DateTime<Utc>) {
         if self.active.contains_key(key) {
             return;
         }
         let id = Uuid::new_v4();
         self.active.insert(key.into(), id);
-        self.push(Event { id, system: system.into(), level, key: key.into(), text, started_at: at, ended_at: None });
+        let device = device.map(|device| device.to_string());
+        self.push(Event { id, system: system.into(), level, key: key.into(), device, text, started_at: at, ended_at: None });
     }
 
     /// Ends the event with this key, if it is active.
@@ -225,6 +229,7 @@ impl EventLog {
             system: &'a str,
             level: Level,
             text: &'a str,
+            device: Option<&'a str>,
             start: i64,
             end: Option<i64>,
         }
@@ -239,6 +244,7 @@ impl EventLog {
                 system: &event.system,
                 level: event.level,
                 text: &event.text,
+                device: event.device.as_deref(),
                 start: event.started_at.timestamp_millis(),
                 end: event.ended_at.map(|time| time.timestamp_millis()),
             })
@@ -258,10 +264,10 @@ mod tests {
         let (journal, _records) = Journal::new();
         let mut log = EventLog::new(journal);
         for _ in 0..2 {
-            log.start("a", PRAXIS, Level::Critical, "Old".into(), Utc::now()); // the second time changes nothing
+            log.start("a", None, PRAXIS, Level::Critical, "Old".into(), Utc::now()); // the second time changes nothing
         }
         for number in 0..MAX_RECENT * 2 {
-            log.add(Level::Info, number.to_string());
+            log.add(DeviceId::random(), Level::Info, number.to_string());
         }
         assert_eq!((log.recent.len(), log.recent[0].text.as_str(), log.recent[1].text.as_str()), (MAX_RECENT, "Old", "101"));
         log.end("a", Utc::now());
