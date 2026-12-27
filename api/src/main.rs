@@ -22,7 +22,6 @@ mod tree;
 mod watch;
 
 use std::{
-    collections::HashSet,
     env,
     error::Error,
     io::{IsTerminal, Read, Write},
@@ -52,8 +51,6 @@ use tokio::{
 use crate::{catalog::CatalogStore, db::Pools, events::EventLog, hub::Hub, journal::Journal, protocol::DeviceId, recorder::Recorder};
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:8000";
-/// The two simulators. Praxis does not authenticate devices or users yet, so no other device takes commands by default.
-const DEFAULT_COMMAND_DEVICES: &str = "1000000001,1000000002";
 /// The web client accepts schematics of up to 8 MB.
 const MAX_BODY_BYTES: usize = 10_000_000;
 /// How many history requests run at once.
@@ -74,7 +71,6 @@ pub struct App {
     journal: Journal,
     tree_changed: signals::Sender<()>,
     history_turns: Semaphore,
-    command_devices: HashSet<DeviceId>,
 }
 
 pub type Shared = Arc<App>;
@@ -121,14 +117,7 @@ fn address() -> Result<SocketAddr, Box<dyn Error>> {
     Ok(address.parse().map_err(|error| format!("PRAXIS_API_ADDRESS is {address:?}: {error}"))?)
 }
 
-fn command_devices() -> Result<HashSet<DeviceId>, String> {
-    let ids = env::var("COMMAND_DEVICES").unwrap_or_else(|_| DEFAULT_COMMAND_DEVICES.into());
-    let ids = ids.split(',').map(str::trim).filter(|id| !id.is_empty());
-    ids.map(|id| DeviceId::parse(id).ok_or_else(|| format!("COMMAND_DEVICES has {id:?}, which is not a device ID"))).collect()
-}
-
 async fn run() -> Result<(), Box<dyn Error>> {
-    let command_devices = command_devices()?;
     let listener = TcpListener::bind(address()?).await?;
     let pools = db::connect().await?;
     db::migrate(&pools.background).await?;
@@ -157,7 +146,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
         journal,
         tree_changed: signals::Sender::new(()),
         history_turns: Semaphore::new(HISTORY_TURNS),
-        command_devices,
     });
 
     let mut background = JoinSet::new();

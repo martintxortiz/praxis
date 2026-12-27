@@ -190,14 +190,10 @@ impl Session<'_> {
         }
         match Message::parse(text) {
             Ok(Message::Frame(frame)) => return self.handle_frame(frame).await,
-            Ok(Message::Commands(commands)) if self.app.command_devices.contains(&device) => {
+            Ok(Message::Commands(commands)) => {
                 lock(&self.app.hub).accept_commands(self.link, commands.clone());
                 // Without space they are not in the tree yet. The device sends them again when it reconnects, like its frames.
                 self.skips_storing |= !self.app.recorder.try_add_commands(self.link, commands);
-            }
-            Ok(Message::Commands(_)) => {
-                tracing::warn!("Device {device} has commands, but is not in COMMAND_DEVICES");
-                self.answer(format!("The device {device} is not in COMMAND_DEVICES, so it cannot take commands"));
             }
             Ok(Message::Result(result)) => commands::receive_result(self.app, self.link, result),
             Err(problem) => {

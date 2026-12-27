@@ -44,7 +44,6 @@ class ApiTestCase(unittest.TestCase):
         settings = {
             "DATABASE_URL": cls.database_url,
             "PRAXIS_API_ADDRESS": cls.address,
-            "COMMAND_DEVICES": "1000000001, 1000000002",
             "RUST_LOG": "off",
         }
         api = subprocess.Popen([PROGRAM], env=os.environ | settings, stdout=subprocess.DEVNULL)

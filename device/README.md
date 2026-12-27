@@ -183,12 +183,6 @@ device.register_command(
 ) -> None
 ```
 
-By default, the API only allows commands for device IDs `1000000001` and `1000000002`. To allow your custom device to receive commands, set `COMMAND_DEVICES` in `api/.env` and restart the API:
-
-```env
-COMMAND_DEVICES=1000000001,1000000002,2000000001
-```
-
 This example registers a normal valve command and a critical abort pattern, protects shared state with a lock, and reports real state through a matching telemetry channel:
 
 ```python
@@ -304,15 +298,14 @@ cd api
 cargo run
 ```
 
-2. If your script registers commands, add its device ID to `COMMAND_DEVICES` in `api/.env` and restart the API.
-3. Run your Python device script with `logging.basicConfig(level=logging.INFO)` enabled so you see `Connected`, warnings, and rejected messages.
-4. Check that your channels are receiving live values:
+2. Run your Python device script with `logging.basicConfig(level=logging.INFO)` enabled so you see `Connected`, warnings, and rejected messages.
+3. Check that your channels are receiving live values:
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/channels
 ```
 
-5. Send a command to your device over HTTP:
+4. Send a command to your device over HTTP:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/commands/main_valve_cmd \

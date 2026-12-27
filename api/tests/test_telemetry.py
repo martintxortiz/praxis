@@ -502,13 +502,16 @@ class TelemetryTests(ApiTestCase):
         self.assertEqual(len(offsets()), 1)
         self.assertAlmostEqual(offsets()[0], 3000, delta=100)
 
-    def test_only_chosen_devices_take_commands(self) -> None:
-        with self.device("2000000008") as device:
-            device.send(json.dumps({"commands": {"c_valve": {"type": "bool"}}}))
-            self.assertIn("error", json.loads(device.recv(timeout=5)))
-            self.send(device, 0, {"c_ok": 1})  # telemetry goes on
-            self.wait_for_ack(device, 0)
-        self.assertEqual(self.command("c_valve", True).status_code, 404)
+    def test_a_new_device_takes_commands_without_setup(self) -> None:
+        with self.device("2000000008") as device, ThreadPoolExecutor() as pool:
+            self.announce(device, c_valve="bool")
+            response = pool.submit(self.command, "c_valve", True)
+            command = json.loads(device.recv(timeout=5))["command"]
+            device.send(json.dumps({"result": {"id": command["id"], "ok": True, "error": None}}))
+            self.assertEqual(response.result().json()["outcome"], "succeeded")
+
+    def test_a_device_takes_over_a_command_that_was_made_by_hand(self) -> None:
+        self.assertEqual(self.command("c_missing", True).status_code, 404)
         root = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["type"] == "ROOT")
         by_hand = {"name": "c_manual", "type": "COMMAND", "parent_id": root["id"], "content": {"key": "c_manual", "type": "bool"}}
         self.http.post("/nodes", json=by_hand).raise_for_status()

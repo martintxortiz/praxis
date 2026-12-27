@@ -35,8 +35,6 @@ Run the API as one process, because the live values are kept in memory. Devices 
 
 ## Commands
 
-By default, the API accepts commands for the original simulator (`1000000001`) and KEG (`1000000002`). An explicit `COMMAND_DEVICES` list in `api/.env` replaces these defaults.
-
 A command is sent by its name. Users never choose a device: every device that registered the command gets it, all at the same time. Hardware can be replaced without changing schematics. Archive the old device, or its commands report that it is not connected.
 
 - **Device to API:** `{"commands": {"lamp_on_cmd": {"type": "bool"}}}` on every connect. The API adds them to the Channels tree as `COMMAND` nodes.
