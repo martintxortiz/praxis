@@ -22,17 +22,18 @@ npm run build   # also checks the types
 | Feature     | What it does                                                                                                    |
 | ----------- | --------------------------------------------------------------------------------------------------------------- |
 | `nodes`     | Everything stored in a tree: workspaces, channels and folders. Loads and changes them through the API.          |
-| `channels`  | Live values from the API (`telemetry.ts`, `live.ts`) and dragging channels.                                     |
+| `channels`  | Live values from the API (`telemetry.ts`, `live.ts`), recorded values (`history.ts`), sending commands, and dragging channels. |
+| `events`    | The bar at the bottom, with the events and alerts of each system. |
 | `schematic` | The schematic workspace, see below.                                                                             |
-| `grid`      | The grid workspace. It has no panels yet.                                                                       |
+| `grid`      | The grid workspace, which is divided into tiles with charts. It uses the editor of the schematic. |
 | `shell`     | Header with the connection status, and sidebar.                                                                 |
-| `devices`, `runs` | Placeholders without real data.                                                                           |
+| `runs`      | The Runs panel. It is empty, because the API does not record runs. |
 
 ## How data flows
 
 - **Reading:** `app/dashboard/layout.tsx` asks `nodes/api.ts` for the trees on the server. Any component reads them with `useNodes("Channels")`.
 - **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
-- **From the browser to the API:** live values, commands and history go to `/api/v1/…` at the address of the page. `rewrites` in `next.config.ts` passes them on. Everything else goes through a server action.
+- **From the browser to the API:** live values, commands and history go to `/api/v1` at the address of the page. `rewrites` in `next.config.ts` passes them on. Everything else goes through a server action.
 - **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. `latest` keeps the last value, and `telemetry.isStale(channel, staleMs)` says whether it is older than that. `subscribe` takes the same time as its third argument and also calls the listener at that moment. Widgets use `isStale` of `widgets/source.ts`, which takes the time from their properties. `telemetry.peaks(channel)` returns the lowest and highest value since the previous message, for signals that are faster than the screen.
 - **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
 - **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: in a dialog with the `message` of `DialogFooter`, which has a fixed place so that nothing moves, or with `showToast`. Both show a `Message` (`components/ui/message.tsx`), with a "Details" button when it does not fit. Try every toast and error at `/dashboard/toasts`, in development only. Add new ones there too (`app/dashboard/toasts/gallery.tsx`).
@@ -51,10 +52,10 @@ Data from outside (the API, browser storage, a drop, a file) is `unknown` until 
 | `canvas/`  | Draws the editor's state, and turns the mouse and keyboard into calls to the editor.   |
 | `panels/`  | The panel on the right: assets and properties.                                         |
 
-Every change goes the same way: `canvas/` or `panels/` → a method of `SchematicEditor` → new state → redraw and save.
+Every change goes the same way. `canvas/` or `panels/` calls a method of `SchematicEditor`. The editor creates a new state, and that state is drawn and saved.
 While something is dragged the editor only shows a preview. The document changes once, on the drop.
 
-## How to add…
+## How to add something
 
 Follow the steps in order. If you forget one, TypeScript almost always reports it.
 
@@ -63,6 +64,12 @@ Follow the steps in order. If you forget one, TypeScript almost always reports i
 - **A type of workspace:** a type of node, and its page in `VIEWS` in `app/dashboard/workspace/[id]/workspace-view.tsx`.
 - **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard/layout.tsx`.
 - **A page for channels:** fill in `app/dashboard/channel/[id]/page.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.
+
+## What is on screen
+
+- **`--`** means that there is no value. None arrived, or the device reported an invalid reading.
+- **A red ring** means that the value is stale. No new one arrived for 5 seconds, or for the time in "Stale after" in the properties of the widget. The last value stays visible, and the line of a chart is interrupted. Choose a longer time for a channel that is slow on purpose.
+- **Send command** is in the context menu of a command in the Channels tree. The dialog shows the channel `x_state` next to the command `x_cmd` if there is one.
 
 ## Tests
 

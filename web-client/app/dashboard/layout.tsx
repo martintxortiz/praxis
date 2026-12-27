@@ -10,6 +10,7 @@ import { Sidebar } from "@/features/shell/sidebar";
 import { TelemetryToasts } from "@/features/shell/telemetry-toasts";
 import { cn } from "@/lib/cn";
 
+/** The frame around every page: header, sidebar and event bar. The trees load here, and stay while the page changes. */
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
     <NodesProvider promises={{ Workspaces: getNodes("Workspaces"), Channels: getNodes("Channels"), Devices: getNodes("Devices") }}>

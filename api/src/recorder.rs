@@ -25,17 +25,22 @@ use crate::{
     tree,
 };
 
+/// How much memory the queue can use. Without space, frames are left out and their devices send them again.
 const MAX_QUEUED_BYTES: usize = 250_000_000;
+/// A batch takes no more messages once it has this many samples.
 const BATCH_SAMPLES: usize = 20_000;
+/// The pause after the database refused a batch.
 const RETRY: Duration = Duration::from_secs(1);
 /// A batch that takes longer means that the database does not answer.
 const STUCK: Duration = Duration::from_secs(5);
 
+/// What a device sent that belongs in the database.
 enum Message {
     Frame(Frame),
     Commands(Commands),
 }
 
+/// A message with the connection that it came from.
 struct Queued {
     link: Arc<DeviceLink>,
     message: Message,
@@ -84,6 +89,7 @@ impl Recorder {
         self.queued_samples.load(Ordering::Relaxed)
     }
 
+    /// Whether the queue has enough space for skipped frames to be sent again.
     pub fn has_caught_up(&self) -> bool {
         self.space.available_permits() > MAX_QUEUED_BYTES / 2
     }
@@ -137,6 +143,7 @@ fn size(message: &Message) -> u32 {
     u32::try_from(bytes.min(MAX_QUEUED_BYTES)).unwrap_or(u32::MAX)
 }
 
+/// The end of the queue that `run` reads.
 pub struct Queue(mpsc::UnboundedReceiver<Queued>);
 
 /// What the last frame of a device was, and whether that changed.
@@ -157,11 +164,13 @@ struct Gap {
     before: DateTime<Utc>,
 }
 
+/// The result of storing a batch.
 struct Stored {
     has_changed_tree: bool,
     gaps: Vec<Gap>,
 }
 
+/// Stores the batches, and remembers what is in the tree already.
 struct Worker {
     app: Shared,
     /// Channels that are in the tree with a type, so there is no need to look again.
@@ -169,6 +178,7 @@ struct Worker {
     devices: HashSet<DeviceId>,
 }
 
+/// Collects queued messages into batches, stores them, and confirms them to their devices.
 pub async fn run(app: Shared, mut queue: Queue) {
     let mut worker = Worker { app: Arc::clone(&app), channels: HashSet::new(), devices: HashSet::new() };
     while let Some(first) = queue.0.recv().await {
@@ -226,6 +236,7 @@ pub async fn run(app: Shared, mut queue: Queue) {
 }
 
 impl Worker {
+    /// Stores one batch in one transaction. `has_duplicates` is true when some of its samples may be stored already.
     async fn store(&mut self, batch: &[Queued], has_duplicates: bool) -> sqlx::Result<Stored> {
         let frames: Vec<(&DeviceLink, &Frame)> = batch
             .iter()

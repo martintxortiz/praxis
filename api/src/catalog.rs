@@ -68,6 +68,7 @@ impl Catalog {
         self.devices.get(&id).map_or_else(|| format!("Device {id}"), |device| device.name.clone())
     }
 
+    /// Reads the folders, commands, devices and event channels.
     async fn load(pool: &PgPool) -> sqlx::Result<Self> {
         // Archiving a GROUP archives what is inside. Of the other channels, only the events are read.
         let rows: Vec<Row> = sqlx::query_as(
@@ -134,6 +135,7 @@ impl Catalog {
         catalog
     }
 
+    /// Returns None when the content is not a valid command.
     fn read_command(&self, content: &Content) -> Option<Command> {
         #[derive(Deserialize)]
         struct Fields {
@@ -169,10 +171,12 @@ impl CatalogStore {
         Ok(Self { pool, current, is_stale: AtomicBool::new(false), turn: tokio::sync::Mutex::new(()) })
     }
 
+    /// The current version. It does not change while the caller holds it.
     pub fn get(&self) -> Arc<Catalog> {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// True when the last read failed, so the catalog may be out of date.
     pub fn is_stale(&self) -> bool {
         self.is_stale.load(Ordering::Relaxed)
     }

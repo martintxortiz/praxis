@@ -166,6 +166,7 @@ pub async fn update_commands(connection: &mut PgConnection, device: DeviceId, co
     Ok(true)
 }
 
+/// Keeps the event of a channel with its node, so that it is known after a restart.
 fn add_event(content: &mut Content, definition: &ChannelDefinition) {
     if let Some(event) = &definition.event {
         content.insert("event".into(), json!(event));
@@ -201,6 +202,7 @@ async fn device_folder(connection: &mut PgConnection, device: DeviceId) -> sqlx:
     Ok(folder.id)
 }
 
+/// The top level of a tree, which `db::migrate` creates.
 async fn root(connection: &mut PgConnection, tree: Tree) -> sqlx::Result<Uuid> {
     sqlx::query_scalar("SELECT id FROM node WHERE type = 'ROOT' AND name = $1").bind(tree.as_str()).fetch_one(connection).await
 }

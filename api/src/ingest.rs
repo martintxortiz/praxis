@@ -37,6 +37,7 @@ use crate::{
 
 /// Closes the connection, unlike a frame that is only a bit too big.
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
+/// How many commands and errors wait for a device that does not read them.
 const MAX_WAITING_MESSAGES: usize = 64;
 /// Of a text about a problem. It can repeat what the device sent, which has up to a million characters.
 const MAX_PROBLEM_LENGTH: usize = 500;
@@ -87,6 +88,7 @@ impl Drop for Membership<'_> {
     }
 }
 
+/// Runs one connection until either side ends it.
 async fn serve(app: Shared, socket: WebSocket, device: DeviceId, query: IngestQuery) {
     let (outbox, outgoing) = mpsc::channel(MAX_WAITING_MESSAGES);
     let link = Arc::new(DeviceLink::new(device, query.session, outbox));
@@ -150,6 +152,7 @@ async fn send(sink: &mut SplitSink<WebSocket, Packet>, mut stored: watch::Receiv
     }
 }
 
+/// What the API keeps while a device is connected.
 struct Session<'a> {
     app: &'a App,
     link: &'a Arc<DeviceLink>,
@@ -180,6 +183,7 @@ impl Session<'_> {
         }
     }
 
+    /// Handles one message. An error ends the connection, and is sent to the device as the reason.
     async fn handle(&mut self, text: &str) -> Result<(), &'static str> {
         let device = self.link.device;
         // Only refuses this frame. Without the connection, the device would send the same one again forever.
@@ -205,6 +209,7 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Shows a frame to viewers, updates its events, and queues it for the database.
     async fn handle_frame(&mut self, mut frame: Frame) -> Result<(), &'static str> {
         let device = self.link.device;
         let is_live = frame.seq >= self.live_from;
@@ -235,6 +240,7 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Reports a problem to the device.
     fn answer(&self, problem: String) {
         // Fails when the device does not read its messages, and must not hold up its telemetry then. The log has the problem too.
         let _ = self.link.outbox.try_send(Outgoing::Error(problem));

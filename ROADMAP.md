@@ -14,8 +14,8 @@ Work on one milestone at a time. A milestone is finished when its exit test pass
 
 ## 0.1 Demo
 
-- [ ] **Close the public API.** Nobody can reach `api.atalase.tech` without permission. The API has no login yet, so anyone who reaches it can send commands.
-- [ ] **KEG simulator.** Restore it from the parent of commit `7501312` into `simulator/keg`. It fills, pressurizes, shows thrust and vents, and it can raise an overpressure alert.
+- [ ] **Close the public API.** Nobody can reach a deployed API without permission. The API has no login yet, so anyone who reaches it can send commands.
+- [ ] **KEG simulator.** `simulator/keg` fills, pressurizes, shows thrust and vents. It still needs an overpressure alert.
 - [ ] **Acknowledge.** An alert leaves the bar once it has cleared and someone acknowledged it. Newer events never push out an alert that nobody acknowledged. `info` events are not in the bar.
 - [ ] **History in the bar.** The bar shows only alerts that need action. A History switch shows the recent events that it lists today. There is no new page.
 - [ ] **Hide unfinished parts.** Grid, Table, Share, Settings, Runs and the Sequence widget are not visible until they work.

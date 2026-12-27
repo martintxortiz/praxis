@@ -11,10 +11,12 @@ use crate::{
     protocol::{ChannelKey, Value},
 };
 
+/// How many rows a request gets when it does not say.
 const DEFAULT_LIMIT: i64 = 1000;
 const MAX_LIMIT: i64 = 10_000;
 const DAY_SECONDS: f64 = 86_400.0;
 
+/// Returns the limit of a request, or an error when it is out of range.
 pub fn check_limit(limit: Option<i64>) -> ApiResult<i64> {
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
     if (1..=MAX_LIMIT).contains(&limit) { Ok(limit) } else { Err(ApiError::invalid(format!("limit is 1 to {MAX_LIMIT}"))) }

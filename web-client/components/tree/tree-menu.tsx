@@ -19,6 +19,7 @@ export interface TreeActions {
 
 export type CopiedField = "name" | "path" | "id";
 
+/** The context menu of a tree. */
 export function TreeMenu({
   nodes,
   onCopy,
@@ -60,7 +61,6 @@ export function TreeMenu({
           <MenuSeparator />
         </>
       )}
-      {/* TODO: sharing does nothing yet. */}
       <MenuItem icon={Share} label={`Share${count}`} disabled />
       <ContextMenu.SubmenuRoot>
         <ContextMenu.SubmenuTrigger className={cn(POPUP_ITEM, "data-[popup-open]:bg-surface-raised-hover")}>

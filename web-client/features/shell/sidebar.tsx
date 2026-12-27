@@ -68,7 +68,6 @@ function SidebarParts({ panels, choice, setChoice, path }: SidebarProps & { path
             <IconButton key={id} data-activity-tab="" icon={icon} label={label} active={isOpen && id === activeTab} onClick={() => chooseTab(id)} />
           ))}
         </div>
-        {/* TODO: settings do nothing yet. */}
         <IconButton icon={Settings} label="Settings" disabled />
       </nav>
       <ResizablePanel label="Sidebar" side="left" size={SIDEBAR_WIDTH} maxSize="calc(100% - 232px)" data-sidebar="">

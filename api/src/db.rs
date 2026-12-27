@@ -29,6 +29,7 @@ pub const GIVE_UP: Duration = Duration::from_secs(60);
 /// How long a connection may take to show that it still works.
 const CHECK: Duration = Duration::from_secs(3);
 
+/// Two pools of connections to the same database.
 pub struct Pools {
     /// For everything in the background: telemetry, the journal and the catalog.
     pub background: PgPool,
@@ -36,6 +37,7 @@ pub struct Pools {
     pub requests: PgPool,
 }
 
+/// Fails when the database cannot be reached, so the API does not start without it.
 pub async fn connect() -> Result<Pools, Box<dyn Error>> {
     // When the network loses a connection, the database may not notice it for hours. Its transaction would keep the samples locked that
     // are sent again. Shorter than `GIVE_UP`, so that they are free by then.
@@ -65,6 +67,7 @@ pub async fn limit<T>(limit: Duration, work: impl Future<Output = sqlx::Result<T
     time::timeout(limit, work).await.unwrap_or_else(|_| Err(too_late().into()))
 }
 
+/// Uses DATABASE_URL when it is set, and the POSTGRES_* variables otherwise.
 fn connect_options() -> Result<PgConnectOptions, Box<dyn Error>> {
     if let Some(url) = env::var("DATABASE_URL").ok().filter(|url| !url.is_empty()) {
         // The Python API needed the name of its driver in the address.

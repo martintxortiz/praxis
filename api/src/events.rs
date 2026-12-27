@@ -109,6 +109,7 @@ impl EventLog {
         Ok(log)
     }
 
+    /// Drops the snapshot and wakes every viewer.
     fn mark_changed(&mut self) {
         self.snapshot = None;
         self.changed.send_replace(());
@@ -210,6 +211,7 @@ impl EventLog {
         self.mark_changed();
     }
 
+    /// Adds an event. When there are too many, the oldest one that has ended is removed from memory.
     fn push(&mut self, event: Event) {
         self.journal.write(Record::EventStarted(event.clone()));
         self.recent.push_back(event);
@@ -221,6 +223,7 @@ impl EventLog {
         self.mark_changed();
     }
 
+    /// Returns the events and systems as JSON, and builds it only after a change.
     pub fn snapshot(&mut self) -> serde_json::Result<Arc<Snapshot>> {
         /// Times are in Unix milliseconds.
         #[derive(Serialize)]

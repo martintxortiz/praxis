@@ -7,7 +7,7 @@ import { TreeView } from "@/components/tree/tree-view";
 
 const NO_RUNS = buildTree([]);
 
-/** PLACEHOLDER: there are no runs yet, only the panel they will be listed in. */
+/** The Runs panel. The API does not record runs, so the list is empty. */
 export function RunTree() {
   const [prefs, setPrefs] = useState(NO_PREFS);
   return <TreeView label="Runs" tree={NO_RUNS} prefs={prefs} setPrefs={setPrefs} onMove={() => {}} />;

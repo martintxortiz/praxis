@@ -231,7 +231,6 @@ export function TreeView({
     <>
       <SearchHeader label={`Search ${label.toLowerCase()}`} query={query} onQueryChange={setQuery}>
         <IconButton icon={CollapseAll} label={hasOpenFolder ? "Collapse all" : "Expand all"} onClick={toggleAll} />
-        {/* TODO: filtering does nothing yet. */}
         <IconButton icon={SettingsAdjust} label="Filter" disabled />
         {onCreate && <IconButton icon={AddAlt} label="New item" onClick={() => onCreate()} />}
       </SearchHeader>

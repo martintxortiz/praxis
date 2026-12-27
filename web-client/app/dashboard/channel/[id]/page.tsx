@@ -1,6 +1,6 @@
 import { PageFrame } from "@/components/page-frame";
 
-/** TODO: channels do not have a page yet. */
+/** An empty page. Channels are shown in the sidebar and on workspaces. */
 export default function ChannelPage() {
   return <PageFrame />;
 }

@@ -65,6 +65,7 @@ text_enum! {
 }
 
 impl NodeType {
+    /// Whether nodes of this type have a data type and a key.
     pub const fn is_channel(self) -> bool {
         matches!(self, Self::Data | Self::Command | Self::Virtual)
     }

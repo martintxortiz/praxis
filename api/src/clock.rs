@@ -9,9 +9,11 @@ use chrono::Utc;
 
 use crate::{App, events::PRAXIS, journal::Record, lock, protocol::DeviceId, rules::Level};
 
+/// How long frames are compared before the offset is recorded.
 const WINDOW: Duration = Duration::from_secs(5);
 /// Smaller changes may come from the network.
 const CHANGE_MS: f64 = 100.0;
+/// From this offset on, the clock raises a warning.
 const WARN_MS: f64 = 1000.0;
 
 /// The event of a device whose clock is wrong.
@@ -19,6 +21,7 @@ pub fn event_key(device: DeviceId) -> String {
     format!("clock:{device}")
 }
 
+/// The clock measurement of one connection.
 pub struct ClockWatch {
     device: DeviceId,
     /// Nanoseconds, in this window.
@@ -49,6 +52,7 @@ impl ClockWatch {
         }
     }
 
+    /// Stores the offset of this window if it changed enough, and starts or ends the warning.
     fn record(&mut self, app: &App) {
         let Some(ahead) = self.furthest_ahead.take() else { return };
         let offset_ms = ahead as f64 / 1_000_000.0;

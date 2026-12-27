@@ -26,9 +26,10 @@ const GridWorkspace = dynamic(() => import("@/features/grid/grid-workspace").the
 const VIEWS: Record<LeafType<"Workspaces">, ComponentType<{ node: StoredNode }>> = {
   SCHEMATIC: SchematicWorkspace,
   GRID: GridWorkspace,
-  TABLE: () => <PageFrame />, // TODO: tables do not have a page yet.
+  TABLE: () => <PageFrame />, // A table can be created and organised, but shows an empty page.
 };
 
+/** Shows a workspace with the view of its type. A type without a view shows an empty page. */
 export function WorkspaceView({ node }: { node: StoredNode }) {
   const View = Object.hasOwn(VIEWS, node.type) ? VIEWS[node.type as keyof typeof VIEWS] : PageFrame;
   return <View node={node} />;

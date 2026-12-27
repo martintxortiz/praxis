@@ -59,6 +59,7 @@ pub async fn live(State(app): State<Shared>, headers: HeaderMap, upgrade: WebSoc
     Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket)))
 }
 
+/// Runs the connection of one browser until either side ends it.
 async fn serve(app: Shared, socket: WebSocket) {
     let viewer = Arc::new(Viewer::default());
     let (mut sink, mut stream) = socket.split();
@@ -88,6 +89,7 @@ impl Drop for Choice<'_> {
     }
 }
 
+/// Reads which channels the browser shows. Returns when it disconnects or sends something invalid.
 async fn receive_choices(app: &App, viewer: &Arc<Viewer>, stream: &mut SplitStream<WebSocket>) {
     #[derive(Deserialize)]
     struct Subscription {

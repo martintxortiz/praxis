@@ -96,6 +96,7 @@ async fn health(State(app): State<Shared>) -> Json<Health> {
     Json(Health { status, timestamp: Utc::now(), is_storing, queued_samples: app.recorder.queued_samples() })
 }
 
+/// Every address of the API.
 fn router(app: Shared) -> Router {
     let api = Router::new()
         .route("/health", get(health))
@@ -117,6 +118,7 @@ fn address() -> Result<SocketAddr, Box<dyn Error>> {
     Ok(address.parse().map_err(|error| format!("PRAXIS_API_ADDRESS is {address:?}: {error}"))?)
 }
 
+/// Starts everything, and returns once the API has stopped.
 async fn run() -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(address()?).await?;
     let pools = db::connect().await?;

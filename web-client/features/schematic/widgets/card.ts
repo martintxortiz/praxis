@@ -25,6 +25,7 @@ interface CardStyle {
   readonly borderRadius: number;
 }
 
+/** Draws the background and the outline. */
 export function drawCard(painter: Painter, card: CardStyle, rect: Rect) {
   painter.fillRect(rect, card.borderRadius, card.fillColor);
   painter.strokeRect(rect, card.borderRadius, card.strokeWidth, card.strokeColor);
@@ -33,6 +34,7 @@ export function drawCard(painter: Painter, card: CardStyle, rect: Rect) {
 /** Scales a base length to a size preset, never going below `min`. */
 export const scaled = (length: number, size: SizePreset, min = 0) => Math.max(min, Math.round(length * SIZE_SCALE[size]));
 
+/** Every distance and text size of a card, in canvas units. */
 export function cardMetrics(size: SizePreset) {
   const padX = scaled(12, size);
   const padY = scaled(9, size);
@@ -54,6 +56,7 @@ export function cardMetrics(size: SizePreset) {
   };
 }
 
+/** The smallest size of a card, which depends on whether it shows its title. */
 export function titledMinSize(card: { readonly size: SizePreset; readonly showLabel: boolean }): Size {
   const { titled, compact } = cardMetrics(card.size);
   return card.showLabel ? titled : compact;

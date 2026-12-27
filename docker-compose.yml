@@ -1,5 +1,6 @@
 # Coolify deploys this file to production. Never add the device or a simulator here.
 # They are for local testing only, see docker-compose.local.yml.
+# POSTGRES_PASSWORD has no default. Docker Compose stops with an error when it is empty.
 services:
   db:
     build:
@@ -8,7 +9,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-praxis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:-praxis}
     volumes:
       - timescaledb_data:/home/postgres/pgdata/data
@@ -38,7 +39,7 @@ services:
     environment:
       PGHOST: db
       PGUSER: ${POSTGRES_USER:-praxis}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-praxis}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
       PGDATABASE: ${POSTGRES_DB:-praxis}
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
     volumes:
@@ -61,7 +62,7 @@ services:
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-praxis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:-praxis}
     # Up to 5 GB, so that the log still has the start of a problem days later. In normal use it stays far below that.
     # Docker has no limit by default, and Coolify sets 30 MB, which one faulty device can fill within minutes.

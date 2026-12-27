@@ -135,6 +135,7 @@ export function AssetsPanel({ view }: { view: EditorView }) {
   );
 }
 
+/** One asset. Symbols also have a context menu to edit, export and remove them. */
 function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; onEdit: (symbol: SchematicSymbol) => void }) {
   const { kind, name, symbol } = asset;
   const tile = (

@@ -28,7 +28,9 @@ use crate::{
 const START_WITHIN: Duration = Duration::from_secs(3);
 /// Longer, so that a device can still answer that a command came too late.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// How much of the error of a device is kept, in characters.
 const MAX_ERROR_LENGTH: usize = 1024;
+/// The problem of a device that disconnected before it answered.
 const LOST: &str = "the connection was lost before it answered";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,6 +64,7 @@ fn read_result(result: CommandResult) -> (Outcome, Option<String>) {
     (Outcome::Failed, error)
 }
 
+/// Whether a command of this type can take the value.
 fn accepts(data_type: DataType, value: &Json) -> bool {
     match data_type {
         DataType::Bool => value.is_boolean(),

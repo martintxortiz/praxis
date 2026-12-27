@@ -30,7 +30,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger(__name__)
 
 DEVICE_ID = int(os.getenv("DEVICE_ID", "3431762775"))
-INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "wss://api.atalase.tech/api/v1/ws/ingest")
+INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest")
 SAMPLE_INTERVAL_S = 0.05
 EVENT_SYSTEM = "Genesis"
 
@@ -173,6 +173,7 @@ class GenesisHydrostaticTest:
         self._register_channels_and_commands()
 
     def _register_channels_and_commands(self) -> None:
+        """Define every channel, event and valve command of the stand."""
         # Shared fill line telemetry.
         self.device.create_channel(
             "genesis_fill_supply_pressure", unit="bar", type=float
@@ -265,6 +266,7 @@ class GenesisHydrostaticTest:
         )
 
     def _set_valve(self, valve: Valve, opened: bool) -> None:
+        """Command a valve. Praxis calls this from a thread of the device library."""
         with self._lock:
             valve.command(opened)
         logger.info("Valve %s commanded %s", valve.name, "OPEN" if opened else "CLOSED")
@@ -347,12 +349,13 @@ class GenesisHydrostaticTest:
             }
 
     def run(self) -> None:
-        logger.info(
-            "Starting Genesis hydrostatic test device %s -> %s", DEVICE_ID, INGEST_URL
-        )
+        """Send a frame every SAMPLE_INTERVAL_S, until the program is stopped."""
+        # The address is not logged, because it can contain a password.
+        logger.info("Starting Genesis hydrostatic test device %s", DEVICE_ID)
         last_time = time.monotonic()
         while True:
             now = time.monotonic()
+            # After a pause, such as a sleeping computer, the simulation continues instead of jumping ahead.
             delta_seconds = min(0.25, max(0.0, now - last_time))
             last_time = now
             frame = self.step_and_snapshot(delta_seconds)

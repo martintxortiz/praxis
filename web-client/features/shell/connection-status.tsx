@@ -62,6 +62,7 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
+/** Bytes per second in one direction, measured every second. */
 function Traffic({ direction }: { direction: "received" | "sent" }) {
   const [perSecond, setPerSecond] = useState<number | null>(null);
   useEffect(() => {

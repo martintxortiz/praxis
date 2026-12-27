@@ -21,10 +21,12 @@ use crate::{
     rules::Priority,
 };
 
+/// The pause after the database refused a record.
 const RETRY: Duration = Duration::from_secs(1);
 /// Up to about 100 MB. Only reached when an event starts and ends all the time while the database is down for long.
 const MAX_WAITING: usize = 100_000;
 
+/// One change to write to the database.
 pub enum Record {
     /// What one device was told to do. It stays `unknown` if the API stops before the answer.
     CommandSent {
@@ -68,6 +70,7 @@ impl Journal {
         (Self(sender), receiver)
     }
 
+    /// Queues a record. Never waits, so a slow database does not delay a command.
     pub fn write(&self, record: Record) {
         if let Err(error) = self.0.try_send(record) {
             tracing::error!("Lost a record: {error}");
@@ -84,6 +87,7 @@ impl Journal {
     }
 }
 
+/// Writes the records one by one, in the order they were queued.
 pub async fn run(pool: PgPool, mut records: mpsc::Receiver<Record>) {
     while let Some(record) = records.recv().await {
         if let Record::Flush(written) = record {

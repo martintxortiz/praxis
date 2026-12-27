@@ -27,6 +27,7 @@ type OpenDialog =
 
 export const notMovedToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t move ${what}`, text: error });
 
+/** One of the trees in the sidebar, with the dialogs that create, edit, send and archive its items. */
 export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName; nodes: readonly Node[] | null; initialPrefs: TreePrefs }) {
   const { tab, hasPages, isMono } = NODE_TREES[treeName];
   const router = useRouter();
@@ -44,6 +45,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
   );
   const root = current?.find((node) => node.type === "ROOT");
 
+  // The tree component knows nothing about nodes, so each one becomes a `TreeItem`.
   const tree = useMemo(() => {
     const items = (current ?? []).flatMap((node): TreeItem[] => {
       if (node.type === "ROOT" || !node.parentId) return [];
@@ -71,6 +73,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
 
   if (!current) return <LoadError what={treeName.toLowerCase()} />;
 
+  /** Moves items on screen first, and on the server after that. A failed move goes back by itself. */
   const move = ({ movedIds, parentId }: Drop) => {
     const newParentId = parentId === ROOT ? root?.id : parentId;
     if (!newParentId) return;
@@ -83,6 +86,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
     });
   };
 
+  /** Returns what went wrong, or null. Leaves the page when its item was archived. */
   const archive = async (targets: readonly TreeNode[], includesContents: boolean): Promise<string | null> => {
     const ids = targets.map((node) => node.id);
     const { archivedIds } = planArchive(current, ids, includesContents);
@@ -92,6 +96,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
     return null;
   };
 
+  /** Lets channels be dropped on a workspace. Folders cannot be dropped there. */
   const dragOut = (ids: ReadonlySet<string>, transfer: DataTransfer) => {
     const channels = current.filter((node) => ids.has(node.id) && isLeaf(node)).map((node) => ({ key: channelKey(node), name: node.name }));
     if (treeName !== "Channels" || channels.length === 0) return false;

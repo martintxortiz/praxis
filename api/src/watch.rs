@@ -10,10 +10,12 @@ use tokio::time;
 
 use crate::{App, Shared, clock, events::PRAXIS, lock, rules::Level};
 
+/// How often everything is checked.
 const INTERVAL: Duration = Duration::from_secs(1);
 /// Devices need a moment to connect again after the API started.
 const START: Duration = Duration::from_secs(5);
 
+/// Checks everything until the API stops.
 pub async fn run(app: Shared) {
     time::sleep(START).await;
     loop {
@@ -22,6 +24,7 @@ pub async fn run(app: Shared) {
     }
 }
 
+/// Starts and ends the alerts for the database and for each device.
 fn check(app: &App) {
     let now = Utc::now();
     let catalog = app.catalog.get();

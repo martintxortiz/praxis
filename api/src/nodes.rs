@@ -18,6 +18,7 @@ use crate::{
 
 pub type Content = serde_json::Map<String, Json>;
 
+/// How many nodes one request can change.
 const MAX_CHANGES: usize = 10_000;
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -66,6 +67,7 @@ fn column<'a, T>(nodes: &'a [Node], read: impl Fn(&'a Node) -> T) -> Vec<T> {
     nodes.iter().map(read).collect()
 }
 
+/// Stores new nodes with one query.
 pub async fn insert(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO node (id, created_at, updated_at, created_by, updated_by, name, type, content, parent_id, archived)
@@ -178,6 +180,7 @@ pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(Stri
     Ok(JsonBody(nodes))
 }
 
+/// One node, also when it is archived.
 pub async fn get_node(State(app): State<Shared>, Path(id): Path<Uuid>) -> ApiResult<JsonBody<Node>> {
     let node = sqlx::query_as("SELECT * FROM node WHERE id = $1").bind(id).fetch_optional(&app.pools.requests).await?;
     node.map(JsonBody).ok_or_else(|| ApiError::not_found("Node not found"))
@@ -194,6 +197,7 @@ pub struct NodeCreate {
     created_by: Option<String>,
 }
 
+/// Creates a node after checking that its tree allows the type. The API picks the ID of a new device.
 pub async fn create_node(State(app): State<Shared>, JsonInput(input): JsonInput<NodeCreate>) -> ApiResult<(StatusCode, JsonBody<Node>)> {
     let NodeCreate { name, node_type, mut content, parent_id, created_by } = input;
     let root: Option<String> = sqlx::query_scalar(
@@ -261,6 +265,7 @@ pub struct NodeChange {
     update: NodeUpdate,
 }
 
+/// Changes one node, and returns it.
 pub async fn update_node(
     State(app): State<Shared>,
     Path(id): Path<Uuid>,
@@ -388,10 +393,12 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
     Ok(is_changed)
 }
 
+/// The data type of a channel, or None when it has no valid one.
 fn data_type(content: &Content) -> Option<DataType> {
     content.get("type").and_then(Json::as_str).and_then(DataType::parse)
 }
 
+/// Checks the priority and the key. A key that did not change is accepted, because older ones may not follow the rules.
 fn check_channel(node_type: NodeType, content: &Content, old_key: Option<&Json>) -> ApiResult<()> {
     let has_priority = content.get("priority").is_none_or(|priority| priority.as_str().and_then(Priority::parse).is_some());
     if node_type == NodeType::Command && !has_priority {

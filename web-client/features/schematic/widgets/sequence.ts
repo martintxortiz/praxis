@@ -78,6 +78,7 @@ export const sequenceWidget = defineWidget({
     buttonRects(w.size, rect).map(({ state, rect }) => ({ label: STATE_LABELS[state], isOn: state === w.state, rect, change: { state } })),
 });
 
+/** Every distance and text size, in canvas units. */
 function sequenceMetrics(size: SizePreset) {
   const { titleSize, titleHeight } = cardMetrics(size);
   const nameSize = scaled(14, size, 10);
@@ -109,6 +110,7 @@ function minSizeOf({ size, showLabel }: { readonly size: SizePreset; readonly sh
   };
 }
 
+/** Where the buttons are, from left to right. They stay at the right edge, and shrink when the widget is low. */
 function buttonRects(size: SizePreset, rect: Rect) {
   const m = sequenceMetrics(size);
   const side = Math.min(m.buttonSize, Math.max(12, rect.height - m.padY * 2));
@@ -120,6 +122,7 @@ function buttonRects(size: SizePreset, rect: Rect) {
   }));
 }
 
+/** Two bars, a triangle or a square. */
 function drawButtonIcon({ ctx }: Painter, state: SequenceState, button: Rect, color: string) {
   const { x, y } = centerOf(button);
   const size = button.width * 0.36;

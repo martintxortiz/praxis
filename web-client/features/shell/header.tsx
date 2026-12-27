@@ -9,6 +9,7 @@ import { Clock } from "./clock";
 import { ConnectionStatus } from "./connection-status";
 import { PageTitle } from "./page-title";
 
+/** The top bar: logo, name of the open item, UTC clock and connection status. */
 export function Header() {
   return (
     <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line pr-1">
@@ -36,7 +37,6 @@ export function Header() {
           <span className="text-neutral-400">UTC</span>
         </div>
         <ConnectionStatus />
-        {/* TODO: the account button does nothing yet. */}
         <IconButton icon={User} label="Account" disabled />
       </div>
     </header>

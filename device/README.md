@@ -11,13 +11,7 @@ cd simulator
 uv add --editable ../device
 ```
 
-To run a standalone script without creating a separate project, use the `device` environment from the repository root:
-
-```bash
-uv run --project device python path/to/your_device.py
-```
-
-To run the reference simulator included in this package, start `main.py`:
+`main.py` is a simulated device with five numeric channels and a lamp. Copy it to start a device of your own, and run the copy the same way:
 
 ```bash
 cd device
@@ -67,8 +61,8 @@ Device(
 )
 ```
 
-- `device_id` is a 10-digit integer that does not start with `0`. Create a device in the Devices tree in Praxis to get a generated ID between `2000000000` and `9999999999`. You may also pick an unused 10-digit ID and let the API add the device on first connection. Praxis reserves IDs starting with `1` for built-in simulators.
-- `url` is the base WebSocket ingest address without a trailing slash or device ID. `Device` appends `/{device_id}` and query parameters for session tracking.
+- `device_id` is a 10-digit integer that does not start with `0`. Create a device in the Devices tree in Praxis to get a generated ID between `2000000000` and `9999999999`. You may also pick an unused 10-digit ID and let the API add the device on first connection. Praxis never generates an ID that starts with `1`, so the simulators can use those.
+- `url` is the base WebSocket ingest address without a trailing slash or device ID. When a proxy asks for a password, use the form `wss://user:password@host/api/v1/ws/ingest`. `Device` appends `/{device_id}` and query parameters for session tracking.
 - `on_connection_lost` is an optional zero-argument callback that puts hardware into a safe state after an established connection drops.
 
 ## Channels and pushing values
@@ -110,7 +104,7 @@ device.push(
 device.push({"chamber_p": float("nan"), "mode": None})
 ```
 
-Channel and push rules follow these exact behaviors:
+These rules apply to channels and values:
 
 - Every channel keeps the exact name and unit that you pass to `create_channel` in both the database and the web client.
 - Pushing an undefined channel raises `ValueError`.
@@ -164,7 +158,7 @@ while True:
     time.sleep(0.05)
 ```
 
-Event rules follow these behaviors:
+These rules apply to events:
 
 - `level` accepts `"info"`, `"warning"`, or `"critical"`. The `"warning"` and `"critical"` levels count as active alerts in the event bar.
 - `system` selects the tab in the event bar. Multiple devices may publish to the same tab if they use the exact same `system` string and distinct channel names.
@@ -232,7 +226,7 @@ while True:
     time.sleep(0.05)
 ```
 
-Command execution follows these rules:
+These rules apply to commands:
 
 - Returning from `handler` reports `succeeded`. Raising any exception reports `failed` and sends the exception text, truncated to 500 characters, back to Praxis.
 - Command success only confirms that the Python handler returned. Push a telemetry channel to report actual hardware state. The web client pairs a command named `x_cmd` with a channel named `x_state`.
@@ -257,7 +251,7 @@ def make_safe() -> None:
 device = Device(2000000001, on_connection_lost=make_safe)
 ```
 
-Connection loss handling follows these rules:
+These rules apply when the connection is lost:
 
 - `Device` calls `on_connection_lost` after an established connection closes, including when the API restarts.
 - `Device` does not call `on_connection_lost` if the initial connection never succeeded. Start your hardware in a safe state before creating `Device`.

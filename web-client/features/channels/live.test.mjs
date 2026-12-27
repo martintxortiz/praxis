@@ -179,21 +179,21 @@ test("switches cleanly to another URL", async (t) => {
   source.subscribe("a", () => {});
   assert.equal(sockets.length, 0);
 
-  source.setUrl("wss://api.atalase.tech/api/v1/ws/live");
+  source.setUrl("wss://api.test/api/v1/ws/live");
   assert.equal(sockets.length, 1);
-  assert.equal(sockets[0].url, "wss://api.atalase.tech/api/v1/ws/live");
+  assert.equal(sockets[0].url, "wss://api.test/api/v1/ws/live");
   sockets[0].onopen();
   await null;
   assert.deepEqual(sockets[0].sent.at(-1), { channels: ["a"] });
 
   // Setting the same URL is a no-op.
-  source.setUrl("wss://api.atalase.tech/api/v1/ws/live");
+  source.setUrl("wss://api.test/api/v1/ws/live");
   assert.equal(sockets.length, 1);
 
   // Switching to a different URL closes the previous socket and connects to the new one.
-  source.setUrl("wss://api2.atalase.tech/api/v1/ws/live");
+  source.setUrl("wss://api2.test/api/v1/ws/live");
   assert.ok(sockets[0].isClosed);
   assert.equal(sockets.length, 2);
-  assert.equal(sockets[1].url, "wss://api2.atalase.tech/api/v1/ws/live");
-  assert.ok(stateUpdates.some(([url]) => url === "wss://api.atalase.tech/api/v1/ws/live"));
+  assert.equal(sockets[1].url, "wss://api2.test/api/v1/ws/live");
+  assert.ok(stateUpdates.some(([url]) => url === "wss://api.test/api/v1/ws/live"));
 });

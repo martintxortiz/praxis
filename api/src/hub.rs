@@ -71,6 +71,7 @@ impl DeviceLink {
         *received = (received.0.saturating_add(1), Instant::now());
     }
 
+    /// What a command needs so that the device can tell its age.
     pub fn last_message(&self) -> LastMessage {
         let (messages, at) = *lock(&self.received);
         LastMessage { messages, ms: u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX) }
@@ -308,6 +309,7 @@ impl Hub {
         *self.connections.entry(link.device).or_default() += 1;
     }
 
+    /// Ends a connection. The commands of the device stay when a newer connection has replaced this one.
     pub fn leave(&mut self, link: &Arc<DeviceLink>) {
         link.close();
         if let Some(count) = self.connections.get_mut(&link.device) {
@@ -318,6 +320,7 @@ impl Hub {
         }
     }
 
+    /// Replaces the commands that a device takes.
     pub fn accept_commands(&mut self, link: &Arc<DeviceLink>, commands: Commands) {
         self.commandable.insert(link.device, Commandable { link: Arc::clone(link), commands });
     }

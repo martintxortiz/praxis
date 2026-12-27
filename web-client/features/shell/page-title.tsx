@@ -25,6 +25,7 @@ export function PageTitle() {
   }
 }
 
+/** The title of a node. A folder or an item that does not exist shows the name of the app. */
 function NodeTitle({ tree, id }: { tree: TreeName; id: string }) {
   const node = useNodes(tree).find((other) => other.id === id);
   const { pendingIds } = useNodesContext();

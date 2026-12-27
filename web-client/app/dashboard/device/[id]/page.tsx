@@ -1,6 +1,6 @@
 import { PageFrame } from "@/components/page-frame";
 
-/** TODO: devices do not have a page yet. */
+/** An empty page. Devices are shown in the sidebar. */
 export default function DevicePage() {
   return <PageFrame />;
 }

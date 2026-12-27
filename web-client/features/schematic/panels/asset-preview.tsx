@@ -16,6 +16,7 @@ const text = (x: number, y: number, size: number, color: string, content: string
   </text>
 );
 
+/** One picture for each kind of widget. Symbols have their own drawing. */
 const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
   box: <rect x="12.5" y="-1.5" width="19" height="25" rx="1.5" fill="none" stroke={COLORS.line} strokeWidth="1.5" />,
   label: (
@@ -61,6 +62,7 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
   ),
 };
 
+/** The picture of an asset in the assets panel. */
 export function AssetPreview({ asset }: { asset: Asset }) {
   if (asset.symbol) return <SymbolPreview symbol={asset.symbol} className="size-7 shrink-0" />;
   if (asset.kind === "symbol") return null;
@@ -71,6 +73,7 @@ export function AssetPreview({ asset }: { asset: Asset }) {
   );
 }
 
+/** Draws a symbol as SVG. `currentColor` becomes the color of lines on the canvas. */
 export function SymbolPreview({ symbol: { drawing, previewViewBox }, className }: { symbol: SchematicSymbol; className: string }) {
   const paint = (value: string) => (value === "currentColor" ? COLORS.line : value);
   return (

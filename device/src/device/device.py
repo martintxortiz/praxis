@@ -1,3 +1,5 @@
+"""The client that connects a device to the Praxis API."""
+
 import json
 import logging
 import math

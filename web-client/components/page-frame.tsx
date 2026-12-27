@@ -11,7 +11,6 @@ export function PageFrame({ children, sidePanel, railButtons }: { children?: Rea
         {sidePanel}
       </div>
       <aside aria-label="Secondary rail" className="flex w-9 shrink-0 flex-col items-center gap-0.5 border-l border-line py-1">
-        {/* TODO: this button does nothing yet. */}
         <IconButton icon={OverflowMenuHorizontal} label="More options" disabled />
         {railButtons}
       </aside>
