@@ -1,99 +1,70 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
 import { cn } from "@/lib/cn";
 import { OVERFLOW_DELAY_MS, overflowAnimation } from "./marquee";
 
-/** Ancestors that act as the hovered row or control around truncated text. */
-const TRIGGER_SELECTOR = "button, a, [role='option'], [role='treeitem'], [role='menuitem']";
+const BOX = "[data-overflow]";
+/** Rows and controls around the text. The text slides while the pointer is anywhere on them. */
+const TRIGGERS = "button, a, [role='option'], [role='treeitem'], [role='menuitem']";
 
-/**
- * Single-line text that truncates with an ellipsis when narrow, and slides back and forth while hovered
- * so the full name can be read.
- */
-export function OverflowText({ children, className }: { children: ReactNode; className?: string }) {
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const trackRef = useRef<HTMLSpanElement>(null);
-  const [isScrolling, setIsScrolling] = useState(false);
+/** Single-line text that ends with an ellipsis when it is cut, and slides back and forth under the pointer so that all of it can be read. */
+export const OverflowText = (props: { children: JSX.Element; class?: string }) => (
+  <span
+    data-overflow=""
+    class={cn("group/overflow block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap data-[sliding]:text-clip", props.class)}
+  >
+    <span class="group-data-[sliding]/overflow:block group-data-[sliding]/overflow:w-max">{props.children}</span>
+  </span>
+);
 
-  useEffect(() => {
-    const box = boxRef.current;
-    if (!box) return;
-    const trigger = box.closest<HTMLElement>(TRIGGER_SELECTOR) ?? box;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const activate = () => {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      if (overflowAnimation(box.scrollWidth, box.clientWidth)) setIsScrolling(true);
-    };
-
-    const start = (e: PointerEvent) => {
-      if (e.pointerType === "touch") return;
-      clearTimeout(timer);
-      timer = setTimeout(activate, OVERFLOW_DELAY_MS);
-    };
-
-    const stop = () => {
-      clearTimeout(timer);
-      setIsScrolling(false);
-    };
-
-    trigger.addEventListener("pointerenter", start);
-    trigger.addEventListener("pointerleave", stop);
-    trigger.addEventListener("pointercancel", stop);
-    trigger.addEventListener("dragstart", stop);
-    return () => {
-      clearTimeout(timer);
-      trigger.removeEventListener("pointerenter", start);
-      trigger.removeEventListener("pointerleave", stop);
-      trigger.removeEventListener("pointercancel", stop);
-      trigger.removeEventListener("dragstart", stop);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isScrolling) return;
-    const box = boxRef.current;
-    const track = trackRef.current;
-    if (!box || !track || typeof track.animate !== "function") return;
-
-    let animation: Animation | null = null;
-    let activeShift = -1;
-
-    const sync = () => {
-      const next = overflowAnimation(track.offsetWidth, box.clientWidth);
-      if (!next) {
-        animation?.cancel();
-        animation = null;
-        activeShift = -1;
-        setIsScrolling(false);
-        return;
-      }
-      if (next.shift === activeShift) return;
-      animation?.cancel();
-      activeShift = next.shift;
-      animation = track.animate([...next.keyframes], { duration: next.duration, iterations: Infinity });
-    };
-
-    sync();
-
-    if (typeof ResizeObserver === "undefined") return () => animation?.cancel();
-    const observer = new ResizeObserver(sync);
-    observer.observe(box);
-    observer.observe(track);
-    return () => {
-      observer.disconnect();
-      animation?.cancel();
-    };
-  }, [isScrolling]);
-
-  return (
-    <span ref={boxRef} className={cn("block min-w-0 overflow-hidden whitespace-nowrap", !isScrolling && "text-ellipsis", className)}>
-      {isScrolling ? (
-        <span ref={trackRef} className="block w-max">
-          {children}
-        </span>
-      ) : (
-        children
-      )}
-    </span>
-  );
+/** Returns the function that stops it. */
+function slide(box: HTMLElement): () => void {
+  const track = box.firstElementChild;
+  if (!(track instanceof HTMLElement) || !overflowAnimation(box.scrollWidth, box.clientWidth)) return () => {};
+  let animation: Animation | undefined;
+  let shift: number | undefined;
+  // Also runs once at the start.
+  const observer = new ResizeObserver(() => {
+    const next = overflowAnimation(track.offsetWidth, box.clientWidth);
+    if (next?.shift === shift) return;
+    shift = next?.shift;
+    animation?.cancel();
+    animation = next ? track.animate([...next.keyframes], { duration: next.duration, iterations: Infinity }) : undefined;
+  });
+  box.dataset.sliding = "";
+  observer.observe(box);
+  observer.observe(track);
+  return () => {
+    observer.disconnect();
+    animation?.cancel();
+    delete box.dataset.sliding;
+  };
 }
+
+// One listener for the whole page, because a long tree has a lot of these.
+let hovered: Element | null = null;
+let stops: (() => void)[] = [];
+
+function leave() {
+  hovered = null;
+  for (const stop of stops) stop();
+  stops = [];
+}
+
+document.addEventListener("pointerover", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  const trigger = target?.closest(TRIGGERS) ?? target?.closest(BOX) ?? null;
+  if (trigger === hovered) return;
+  leave();
+  hovered = trigger;
+  if (!trigger || e.pointerType === "touch" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const timer = setTimeout(() => {
+    const boxes = trigger.matches(BOX) ? [trigger] : [...trigger.querySelectorAll(BOX)];
+    stops = boxes.filter((box) => box instanceof HTMLElement).map(slide);
+  }, OVERFLOW_DELAY_MS);
+  stops = [() => clearTimeout(timer)];
+});
+document.addEventListener("pointerout", (e) => {
+  if (!e.relatedTarget) leave(); // The pointer left the window.
+});
+document.addEventListener("pointercancel", leave);
+document.addEventListener("dragstart", leave);

@@ -1,14 +1,16 @@
-import { ArrowLeft, ArrowsHorizontal, Reset, RotateClockwise, RotateCounterclockwise } from "@carbon/icons-react";
-import { memo, useDeferredValue, type ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { createMemo, For, Show, untrack } from "solid-js";
 import { IconButton } from "@/components/ui/icon-button";
+import { ArrowLeftIcon, ArrowsHorizontalIcon, ResetIcon, RotateClockwiseIcon, RotateCounterclockwiseIcon } from "@/components/ui/icons";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PANEL_FIELD, SECTION_HEADER } from "@/components/ui/styles";
 import { channelUnits } from "@/features/channels/units";
 import { channelKey, isSwitch, readbackKey } from "@/features/nodes/node";
-import { useNodes } from "@/features/nodes/nodes-context";
+import { nodesOf } from "@/features/nodes/nodes";
 import { cn } from "@/lib/cn";
-import type { EditorState, SchematicEditor } from "../editing/editor";
+import type { SchematicEditor } from "../editing/editor";
+import { editorState } from "../editor-state";
 import { connectionFields } from "../model/connection";
 import { nameOf, type ItemPatch, type SchematicItem } from "../model/document";
 import { COLORS } from "../model/style";
@@ -18,7 +20,6 @@ import { labelFields } from "../widgets/outside-label";
 import { sequenceWidget } from "../widgets/sequence";
 import { isValve, symbolPreset, symbolStrokeWidth } from "../widgets/symbol";
 import { toggleWidget } from "../widgets/toggle";
-import { useEditorState } from "../use-editor-state";
 import { CurveSections } from "./curve-sections";
 import { ChannelSelect } from "./channel-select";
 import { CheckboxRow, ChoiceRow, ColorRow, NumberRow, TextRow, commonValue } from "./fields";
@@ -37,41 +38,37 @@ import {
 } from "./options";
 
 /** Edits what is selected on the workspace. */
-export function PropertiesPanel({ editor }: { editor: SchematicEditor }) {
-  const current = useEditorState(editor, (state) => state);
-  const deferred = useDeferredValue(current);
-  // A new selection may appear a little later, so that the canvas stays smooth. What is typed has to appear at once.
-  const { document, selectedIds } = deferred.selectedIds === current.selectedIds ? current : deferred;
-  return <Panel editor={editor} document={document} selectedIds={selectedIds} />;
-}
-
-const Panel = memo(function Panel({ editor, document, selectedIds }: { editor: SchematicEditor } & Pick<EditorState, "document" | "selectedIds">) {
-  const widgets = document.widgets.filter(({ id }) => selectedIds.has(id));
-  const connections = document.connections.filter(({ id }) => selectedIds.has(id));
-  const items = [...widgets, ...connections];
+export function PropertiesPanel(props: { editor: SchematicEditor }) {
+  const editor = untrack(() => props.editor);
+  const document = editorState(editor, (state) => state.document);
+  const selectedIds = editorState(editor, (state) => state.selectedIds);
+  const connections = createMemo(() => document().connections.filter(({ id }) => selectedIds().has(id)));
+  const items = createMemo((): readonly SchematicItem[] => [...document().widgets.filter(({ id }) => selectedIds().has(id)), ...connections()]);
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1 px-1 pt-1 pb-px">
-        <IconButton icon={ArrowLeft} label="Back to assets" onClick={() => editor.closeProperties()} />
-        <h2 className="min-w-0 flex-1 text-[13px] font-medium text-neutral-200">
-          <OverflowText>{titleOf(items)}</OverflowText>
+      <div class="flex shrink-0 items-center gap-1 px-1 pt-1 pb-px">
+        <IconButton icon={ArrowLeftIcon} label="Back to assets" onClick={() => editor.closeProperties()} />
+        <h2 class="min-w-0 flex-1 text-[13px] font-medium text-neutral-200">
+          <OverflowText>{titleOf(items())}</OverflowText>
         </h2>
-        {widgets.length === 0 && (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <IconButton icon={ArrowsHorizontal} label="Reverse direction" onClick={() => editor.reverseSelected()} />
-            {connections.some((connection) => connection.waypoints) && (
-              <IconButton icon={Reset} label="Reset path" onClick={() => editor.resetSelectedPaths()} />
-            )}
+        <Show when={items().length === connections().length}>
+          <div class="flex shrink-0 items-center gap-0.5">
+            <IconButton icon={ArrowsHorizontalIcon} label="Reverse direction" onClick={() => editor.reverseSelected()} />
+            <Show when={connections().some((connection) => connection.waypoints)}>
+              <IconButton icon={ResetIcon} label="Reset path" onClick={() => editor.resetSelectedPaths()} />
+            </Show>
           </div>
-        )}
+        </Show>
       </div>
-      <ScrollArea className="px-3 pb-3">
-        {/* The key discards half-typed values when something else is selected. */}
-        <Properties key={[...selectedIds].join()} editor={editor} items={items} />
+      <ScrollArea class="px-3 pb-3">
+        {/* A list of one, because a new key discards half-typed values when something else is selected. */}
+        <For each={[items()]} keyed={(selected) => selected.map(({ id }) => id).join()}>
+          {(selected) => <Properties editor={editor} items={selected()} />}
+        </For>
       </ScrollArea>
     </>
   );
-});
+}
 
 function titleOf(items: readonly SchematicItem[]): string {
   const names = new Set(items.map(nameOf));
@@ -88,199 +85,205 @@ const labelPreset = (item: SchematicItem) =>
   SIZES.find(({ value }) => "labelSize" in item && item.labelSize === labelSizeFor(value, mediumLabelSize(item)))?.value ?? null;
 
 /** Most properties are shown when everything that is selected has them. */
-function Properties({ editor, items }: { editor: SchematicEditor; items: readonly SchematicItem[] }) {
+function Properties(props: { editor: SchematicEditor; items: readonly SchematicItem[] }) {
   type Key = keyof ItemPatch;
   type Value<K extends Key> = Exclude<ItemPatch[K], undefined>;
 
-  const valuesOf = <K extends Key>(key: K) => items.flatMap((item) => (key in item ? [(item as ItemPatch)[key] as Value<K>] : []));
-  const allHave = (key: Key) => items.every((item) => key in item);
+  const editor = untrack(() => props.editor);
+  const valuesOf = <K extends Key>(key: K) => props.items.flatMap((item) => (key in item ? [(item as ItemPatch)[key] as Value<K>] : []));
   /** Connects a row to a property. */
   const bind = <K extends Key>(key: K) => ({
-    values: valuesOf(key),
+    get values() {
+      return valuesOf(key);
+    },
     onChange: (value: Value<K>) => editor.edit({ [key]: value }),
   });
 
-  const allAre = (kind: SchematicItem["kind"]) => items.every((item) => item.kind === kind);
-  const hasConnections = items.some((item) => item.kind === "connection");
+  // What these say never changes, because the kind of an item does not, and another selection makes new rows.
+  const allHave = (key: Key) => props.items.every((item) => key in item);
+  const allAre = (kind: SchematicItem["kind"]) => props.items.every((item) => item.kind === kind);
   const hasCard = (item: SchematicItem) => "size" in item;
+  const hasConnections = () => props.items.some((item) => item.kind === "connection");
   /** Tiles get their size from the layout of the grid. */
-  const haveOwnSize = editor.type === "schematic" && items.every((item) => item.kind === "box" || item.kind === "chart");
-  /** Every symbol has the properties for commands and channels, but only valves use them. */
-  const usesChannels = items.every((item) => "channel" in item && (item.kind !== "symbol" || isValve(item)));
-  const single = items.length === 1 ? items[0] : null;
-  /** The corners of tiles and arrow-shaped labels cannot be rounded. */
-  const radii =
-    editor.type === "schematic"
-      ? items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []))
-      : [];
-  const sizes = items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null));
-  const staleRow = valuesOf("channel").some(Boolean) && <NumberRow label="Stale after" unit="s" fastStep={10} {...bind("staleAfter")} />;
-  const levelUnit = channelUnits.get(commonValue(valuesOf("channel")) ?? "");
+  const haveOwnSize = () => editor.type === "schematic" && props.items.every((item) => item.kind === "box" || item.kind === "chart");
 
-  const curveUnits = valuesOf("curves").flatMap((curves) => curves.flatMap(({ channel }) => (channel ? [channelUnits.get(channel)] : [])));
-  const chartUnit = commonValue(curveUnits) ?? "";
+  /** Every symbol has the properties for commands and channels, but only valves use them. */
+  const usesChannels = createMemo(() => props.items.every((item) => "channel" in item && (item.kind !== "symbol" || isValve(item))));
+  const hasChannel = createMemo(() => valuesOf("channel").some(Boolean));
+  /** The corners of tiles and arrow-shaped labels cannot be rounded. */
+  const radii = createMemo(() =>
+    editor.type === "schematic"
+      ? props.items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []))
+      : [],
+  );
+  const labelPlaceholder = () => {
+    const single = props.items.length === 1 ? props.items[0] : null;
+    if (single?.kind === "channel") return single.channel || nameOf(single);
+    return single?.kind === "chart" ? defaultTitle(single.curves) : undefined;
+  };
+  const levelUnit = () => channelUnits.get(commonValue(valuesOf("channel")) ?? "");
+  const chartUnit = () => {
+    const channels = valuesOf("curves").flatMap((curves) => curves.flatMap(({ channel }) => (channel ? [channel] : [])));
+    return commonValue(channels.map((channel) => channelUnits.get(channel))) ?? "";
+  };
 
   /** A label that is typed for the first time also becomes visible. */
   const setLabel = (label: string) => {
-    const isFirst = label.trim() !== "" && items.every((item) => item.kind === "box" && !item.label && !item.showLabel);
+    const isFirst = label.trim() !== "" && props.items.every((item) => item.kind === "box" && !item.label && !item.showLabel);
     editor.edit(isFirst ? { label, showLabel: true } : { label });
   };
 
+  const StaleRow = () => (
+    <Show when={hasChannel()}>
+      <NumberRow label="Stale after" unit="s" fastStep={10} {...bind("staleAfter")} />
+    </Show>
+  );
+
   return (
-    <div className="flex flex-col gap-2 pt-2">
+    <div class="flex flex-col gap-2 pt-2">
       <Heading>Label</Heading>
-      <TextRow
-        label="Text"
-        values={valuesOf("label")}
-        placeholder={
-          single?.kind === "channel" ? single.channel || nameOf(single) : single?.kind === "chart" ? defaultTitle(single.curves) : undefined
-        }
-        onChange={setLabel}
-      />
-      {valuesOf("showLabel").length > 0 && <CheckboxRow label="Show" {...bind("showLabel")} />}
-      {allHave("labelPosition") && <ChoiceRow label="Position" options={LABEL_POSITIONS} {...bind("labelPosition")} />}
-      {allHave("labelSize") && (
+      <TextRow label="Text" values={valuesOf("label")} placeholder={labelPlaceholder()} onChange={setLabel} />
+      <Show when={valuesOf("showLabel").length > 0}>
+        <CheckboxRow label="Show" {...bind("showLabel")} />
+      </Show>
+      <Show when={allHave("labelPosition")}>
+        <ChoiceRow label="Position" options={LABEL_POSITIONS} {...bind("labelPosition")} />
+      </Show>
+      <Show when={allHave("labelSize")}>
         <ChoiceRow
           label="Size"
           options={SIZES}
-          values={items.map(labelPreset)}
+          values={props.items.map(labelPreset)}
           onChange={(size) => editor.edit((item) => ({ labelSize: labelSizeFor(size, mediumLabelSize(item)) }))}
         />
-      )}
+      </Show>
 
       <Heading>Appearance</Heading>
-      {allHave("fillColor") && <ColorRow label="Fill color" fallback={COLORS.card} canClear={!items.every(hasCard)} {...bind("fillColor")} />}
+      <Show when={allHave("fillColor")}>
+        <ColorRow label="Fill color" fallback={COLORS.card} canClear={!props.items.every(hasCard)} {...bind("fillColor")} />
+      </Show>
       <ColorRow label="Stroke color" fallback={COLORS.line} {...bind("strokeColor")} />
       <NumberRow
         label="Stroke width"
-        values={items.map((item) => (item.kind === "symbol" ? symbolStrokeWidth(item) : item.strokeWidth))}
+        values={props.items.map((item) => (item.kind === "symbol" ? symbolStrokeWidth(item) : item.strokeWidth))}
         onChange={(strokeWidth) => editor.edit({ strokeWidth })}
       />
-      {!hasConnections && radii.length > 0 && (
-        <NumberRow label="Border radius" values={radii} onChange={(borderRadius) => editor.edit({ borderRadius })} />
-      )}
+      <Show when={!hasConnections() && radii().length > 0}>
+        <NumberRow label="Border radius" values={radii()} onChange={(borderRadius) => editor.edit({ borderRadius })} />
+      </Show>
 
-      {allAre("connection") ? (
-        <>
-          <Heading>Connection</Heading>
-          <ChoiceRow label="Line style" options={LINE_STYLES} {...bind("lineStyle")} />
-          <ChoiceRow label="Arrows" options={ARROWS} {...bind("arrow")} />
-        </>
-      ) : (
-        !hasConnections && (haveOwnSize || !items.some((item) => item.kind === "box")) && <Heading>Element</Heading>
-      )}
-      {haveOwnSize && (
-        <>
-          <NumberRow label="Width" fastStep={10} values={valuesOf("width")} onChange={(width) => editor.edit({ width })} />
-          <NumberRow label="Height" fastStep={10} values={valuesOf("height")} onChange={(height) => editor.edit({ height })} />
-        </>
-      )}
-      {items.every((item) => item.kind === "symbol" || hasCard(item)) && (
-        <ChoiceRow label="Size" options={SIZES} values={sizes} onChange={(size) => editor.edit({ size })} />
-      )}
-      {allHave("direction") && <ChoiceRow label="Shape" options={LABEL_SHAPES} {...bind("direction")} />}
-      {allHave("align") && <ChoiceRow label="Text align" options={TEXT_ALIGNMENTS} {...bind("align")} />}
-      {allAre("symbol") && (
-        <>
-          <NumberRow label="Rotation" unit="°" fastStep={15} {...bind("rotation")}>
-            <RotateButton degrees={-90} editor={editor} />
-            <RotateButton degrees={90} editor={editor} />
-          </NumberRow>
-          <CheckboxRow label="Mirror" {...bind("mirror")} />
-        </>
-      )}
-      {allAre("toggle") && (
-        <>
-          <TextRow label="Left" placeholder={toggleWidget.fields.leftLabel.fallback} {...bind("leftLabel")} />
-          <TextRow label="Right" placeholder={toggleWidget.fields.rightLabel.fallback} {...bind("rightLabel")} />
-        </>
-      )}
-      {allAre("sequence") && (
-        <>
-          <ChoiceRow label="State" options={SEQUENCE_STATES} {...bind("state")} />
-          <TextRow label="Subtitle" placeholder={sequenceWidget.fields.subtitle.fallback} {...bind("subtitle")} />
-        </>
-      )}
-      {allAre("chart") && (
-        <>
-          <ChoiceRow label="Time range" options={RANGES} {...bind("timeRange")} />
-          <ChoiceRow label="Scale" options={VALUE_SCALES} {...bind("valueScale")} />
-          {commonValue(valuesOf("valueScale")) === "fixed" && (
-            <>
-              <NumberRow label="Min" unit={chartUnit} fastStep={10} {...bind("minValue")} />
-              <NumberRow label="Max" unit={chartUnit} fastStep={10} {...bind("maxValue")} />
-            </>
-          )}
-          <CheckboxRow label="Legend" {...bind("showLegend")} />
-          <CurveSections editor={editor} charts={items.filter((item) => item.kind === "chart")} />
-        </>
-      )}
-      {usesChannels && allHave("command") && (
-        <>
-          <Heading>Command</Heading>
-          <CommandRows editor={editor} widgets={items.filter((item) => "command" in item)} />
-          {staleRow}
-          {allHave("actuation") && <ChoiceRow label="Sends" options={ACTUATIONS} {...bind("actuation")} />}
-        </>
-      )}
-      {usesChannels && !allHave("command") && (
-        <>
-          <Heading>Source</Heading>
-          <ChannelRow editor={editor} widgets={items.filter((item) => "channel" in item)} />
-          {staleRow}
-          {allAre("box") && valuesOf("channel").some(Boolean) && (
-            <>
-              <ColorRow label="Level color" fallback={COLORS.accent} {...bind("levelColor")} />
-              <NumberRow label="Min" unit={levelUnit} fastStep={10} {...bind("minValue")} />
-              <NumberRow label="Max" unit={levelUnit} fastStep={10} {...bind("maxValue")} />
-            </>
-          )}
-        </>
-      )}
+      <Show when={allAre("connection")}>
+        <Heading>Connection</Heading>
+        <ChoiceRow label="Line style" options={LINE_STYLES} {...bind("lineStyle")} />
+        <ChoiceRow label="Arrows" options={ARROWS} {...bind("arrow")} />
+      </Show>
+      <Show when={!hasConnections() && (haveOwnSize() || !props.items.some((item) => item.kind === "box"))}>
+        <Heading>Element</Heading>
+      </Show>
+      <Show when={haveOwnSize()}>
+        <NumberRow label="Width" fastStep={10} values={valuesOf("width")} onChange={(width) => editor.edit({ width })} />
+        <NumberRow label="Height" fastStep={10} values={valuesOf("height")} onChange={(height) => editor.edit({ height })} />
+      </Show>
+      <Show when={props.items.every((item) => item.kind === "symbol" || hasCard(item))}>
+        <ChoiceRow
+          label="Size"
+          options={SIZES}
+          values={props.items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null))}
+          onChange={(size) => editor.edit({ size })}
+        />
+      </Show>
+      <Show when={allHave("direction")}>
+        <ChoiceRow label="Shape" options={LABEL_SHAPES} {...bind("direction")} />
+      </Show>
+      <Show when={allHave("align")}>
+        <ChoiceRow label="Text align" options={TEXT_ALIGNMENTS} {...bind("align")} />
+      </Show>
+      <Show when={allAre("symbol")}>
+        <NumberRow label="Rotation" unit="°" fastStep={15} {...bind("rotation")}>
+          <RotateButton degrees={-90} editor={editor} />
+          <RotateButton degrees={90} editor={editor} />
+        </NumberRow>
+        <CheckboxRow label="Mirror" {...bind("mirror")} />
+      </Show>
+      <Show when={allAre("toggle")}>
+        <TextRow label="Left" placeholder={toggleWidget.fields.leftLabel.fallback} {...bind("leftLabel")} />
+        <TextRow label="Right" placeholder={toggleWidget.fields.rightLabel.fallback} {...bind("rightLabel")} />
+      </Show>
+      <Show when={allAre("sequence")}>
+        <ChoiceRow label="State" options={SEQUENCE_STATES} {...bind("state")} />
+        <TextRow label="Subtitle" placeholder={sequenceWidget.fields.subtitle.fallback} {...bind("subtitle")} />
+      </Show>
+      <Show when={allAre("chart")}>
+        <ChoiceRow label="Time range" options={RANGES} {...bind("timeRange")} />
+        <ChoiceRow label="Scale" options={VALUE_SCALES} {...bind("valueScale")} />
+        <Show when={commonValue(valuesOf("valueScale")) === "fixed"}>
+          <NumberRow label="Min" unit={chartUnit()} fastStep={10} {...bind("minValue")} />
+          <NumberRow label="Max" unit={chartUnit()} fastStep={10} {...bind("maxValue")} />
+        </Show>
+        <CheckboxRow label="Legend" {...bind("showLegend")} />
+        <CurveSections editor={editor} charts={props.items.filter((item) => item.kind === "chart")} />
+      </Show>
+      <Show when={usesChannels() && allHave("command")}>
+        <Heading>Command</Heading>
+        <CommandRows editor={editor} widgets={props.items.filter((item) => "command" in item)} />
+        <StaleRow />
+        <Show when={allHave("actuation")}>
+          <ChoiceRow label="Sends" options={ACTUATIONS} {...bind("actuation")} />
+        </Show>
+      </Show>
+      <Show when={usesChannels() && !allHave("command")}>
+        <Heading>Source</Heading>
+        <ChannelRow editor={editor} widgets={props.items.filter((item) => "channel" in item)} />
+        <StaleRow />
+        <Show when={allAre("box") && hasChannel()}>
+          <ColorRow label="Level color" fallback={COLORS.accent} {...bind("levelColor")} />
+          <NumberRow label="Min" unit={levelUnit()} fastStep={10} {...bind("minValue")} />
+          <NumberRow label="Max" unit={levelUnit()} fastStep={10} {...bind("maxValue")} />
+        </Show>
+      </Show>
     </div>
   );
 }
 
-const Heading = ({ children }: { children: ReactNode }) => (
-  <h3 className={cn(SECTION_HEADER, "mt-2 bg-surface-section/50 first:mt-0")}>{children}</h3>
+const Heading = (props: { children: JSX.Element }) => <h3 class={cn(SECTION_HEADER, "mt-2 bg-surface-section/50 first:mt-0")}>{props.children}</h3>;
+
+const RotateButton = (props: { degrees: 90 | -90; editor: SchematicEditor }) => (
+  <IconButton
+    icon={props.degrees > 0 ? RotateClockwiseIcon : RotateCounterclockwiseIcon}
+    label={`Rotate 90° ${props.degrees > 0 ? "clockwise" : "counterclockwise"}`}
+    onClick={() => props.editor.rotateSelected(props.degrees)}
+    class={cn(PANEL_FIELD, "text-neutral-300")}
+  />
 );
 
-function RotateButton({ degrees, editor }: { degrees: 90 | -90; editor: SchematicEditor }) {
-  const label = `Rotate 90° ${degrees > 0 ? "clockwise" : "counterclockwise"}`;
-  return (
-    <IconButton
-      icon={degrees > 0 ? RotateClockwise : RotateCounterclockwise}
-      label={label}
-      onClick={() => editor.rotateSelected(degrees)}
-      className={cn(PANEL_FIELD, "text-neutral-300")}
-    />
-  );
-}
-
 /** Chooses the telemetry channel that value widgets and boxes show. */
-function ChannelRow({ editor, widgets }: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { channel: string }>[] }) {
-  const channels = useNodes("Channels");
+function ChannelRow(props: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { channel: string }>[] }) {
   const choose = (channel: string) => {
-    const name = channels.find((other) => channelKey(other) === channel)?.name;
-    const isUntitled = widgets.length === 1 && widgets[0].kind === "channel" && ["", channelWidget.initial?.label].includes(widgets[0].label);
-    editor.edit(channel && isUntitled ? { channel, label: name } : { channel });
+    const [widget, ...others] = props.widgets;
+    const name = nodesOf("Channels").find((other) => channelKey(other) === channel)?.name;
+    const isUntitled = others.length === 0 && widget.kind === "channel" && ["", channelWidget.initial?.label].includes(widget.label);
+    props.editor.edit(channel && isUntitled ? { channel, label: name } : { channel });
   };
-  return <ChannelSelect label="Channel" channels={channels} values={widgets.map((widget) => widget.channel)} onChange={choose} />;
+  return <ChannelSelect label="Channel" channels={nodesOf("Channels")} values={props.widgets.map((widget) => widget.channel)} onChange={choose} />;
 }
 
 /** Chooses the command that a control sends, and the channel that reports what came of it. */
-function CommandRows({ editor, widgets }: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { command: string }>[] }) {
-  const channels = useNodes("Channels");
+function CommandRows(props: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { command: string }>[] }) {
   /** Another command also changes another state, so the old one must not stay. */
-  const choose = (command: string) => editor.edit({ command, channel: readbackKey(channels, { key: command }) ?? "" });
+  const choose = (command: string) => props.editor.edit({ command, channel: readbackKey(nodesOf("Channels"), { key: command }) ?? "" });
   return (
     <>
-      <ChannelSelect label="Command" channels={channels.filter(isSwitch)} values={widgets.map((widget) => widget.command)} onChange={choose} />
+      <ChannelSelect
+        label="Command"
+        channels={nodesOf("Channels").filter(isSwitch)}
+        values={props.widgets.map((widget) => widget.command)}
+        onChange={choose}
+      />
       <ChannelSelect
         label="State"
-        channels={channels.filter((channel) => channel.type !== "COMMAND" && channel.dataType === "bool")}
-        values={widgets.map((widget) => widget.channel)}
-        onChange={(channel) => editor.edit({ channel })}
+        channels={nodesOf("Channels").filter((channel) => channel.type !== "COMMAND" && channel.dataType === "bool")}
+        values={props.widgets.map((widget) => widget.channel)}
+        onChange={(channel) => props.editor.edit({ channel })}
       />
     </>
   );

@@ -1,13 +1,16 @@
-import { Menu } from "@base-ui/react/menu";
-import { Checkmark, Logout, User } from "@carbon/icons-react";
+import { DropdownMenu } from "@kobalte/core/dropdown-menu";
+import { For } from "solid-js";
+import { Icon } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
+import { CheckmarkIcon, LogoutIcon, UserIcon } from "@/components/ui/icons";
+import { MENU, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
+import { cn } from "@/lib/cn";
+import { createStored } from "@/lib/follow";
 import { CONNECTION_LOST } from "@/lib/result";
 import { LOGIN } from "@/lib/routes";
 import { THEME_KEY, THEME_LABELS, THEMES, parseTheme, setTheme } from "@/lib/theme";
-import { useStored } from "@/lib/use-stored";
 
 async function logOut() {
   const response = await fetch("/api/v1/logout", { method: "POST" }).catch(() => null);
@@ -17,32 +20,41 @@ async function logOut() {
 }
 
 export function AccountMenu() {
-  const theme = useStored(THEME_KEY, parseTheme);
+  const theme = createStored(THEME_KEY, parseTheme);
 
   return (
-    <Menu.Root modal={false}>
-      <Menu.Trigger
-        render={<IconButton icon={User} label="Account" className="data-[popup-open]:bg-surface-active data-[popup-open]:text-neutral-100" />}
+    <DropdownMenu placement="bottom-end" gutter={4}>
+      <DropdownMenu.Trigger
+        as={IconButton}
+        icon={UserIcon}
+        label="Account"
+        class="data-[expanded]:bg-surface-active data-[expanded]:text-neutral-100"
       />
-      <MenuPopup align="end" sideOffset={4} className="min-w-44">
-        <Menu.Group>
-          <Menu.GroupLabel className="px-2 py-1 text-[11px] font-medium tracking-wide text-neutral-400 uppercase select-none">Theme</Menu.GroupLabel>
-          <Menu.RadioGroup value={theme} onValueChange={(value) => setTheme(parseTheme(value))}>
-            {THEMES.map((option) => (
-              <Menu.RadioItem key={option} value={option} closeOnClick={false} className={POPUP_ITEM}>
-                <span className="flex size-4 shrink-0 items-center justify-center">
-                  <Menu.RadioItemIndicator>
-                    <Checkmark size={16} className={POPUP_ICON} />
-                  </Menu.RadioItemIndicator>
-                </span>
-                <span className="whitespace-nowrap">{THEME_LABELS[option]}</span>
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        </Menu.Group>
-        <MenuSeparator />
-        <MenuItem icon={Logout} label="Log out" onClick={logOut} />
-      </MenuPopup>
-    </Menu.Root>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content class={cn(MENU, "min-w-44")}>
+          <DropdownMenu.Group>
+            <DropdownMenu.GroupLabel class="px-2 py-1 text-[11px] font-medium tracking-wide text-neutral-400 uppercase select-none">
+              Theme
+            </DropdownMenu.GroupLabel>
+            <DropdownMenu.RadioGroup value={theme()} onChange={(value) => setTheme(parseTheme(value))}>
+              <For each={THEMES}>
+                {(option) => (
+                  <DropdownMenu.RadioItem value={option} class={POPUP_ITEM}>
+                    <span class="flex size-4 shrink-0 items-center justify-center">
+                      <DropdownMenu.ItemIndicator>
+                        <Icon icon={CheckmarkIcon} class={POPUP_ICON} />
+                      </DropdownMenu.ItemIndicator>
+                    </span>
+                    <span class="whitespace-nowrap">{THEME_LABELS[option]}</span>
+                  </DropdownMenu.RadioItem>
+                )}
+              </For>
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Group>
+          <MenuSeparator />
+          <MenuItem icon={LogoutIcon} label="Log out" onSelect={() => void logOut()} />
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu>
   );
 }

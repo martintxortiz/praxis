@@ -1,35 +1,36 @@
-import type { CarbonIconType } from "@carbon/icons-react";
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentProps } from "@solidjs/web";
+import { omit } from "solid-js";
 import { cn } from "@/lib/cn";
+import { Icon, type IconShape } from "./icon";
 import { FOCUS_RING } from "./styles";
 
-type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  icon: CarbonIconType;
+type IconButtonProps = Omit<ComponentProps<"button">, "class"> & {
+  icon: IconShape;
   label: string;
+  /** Set on buttons that switch something on and off. */
   active?: boolean;
-  activeClassName?: string;
+  activeClass?: string;
+  class?: string;
 };
 
-/**
- * Standard 28px (`size-7`) icon button with Carbon's native 16px icon tier,
- * matching the 28px control height across headers, toolbars, rail, and dialogs.
- */
-export function IconButton({ icon: Icon, label, active, activeClassName, className, ...props }: IconButtonProps) {
+/** Standard 28px icon button, as high as the controls in headers, toolbars, the rail and dialogs. */
+export function IconButton(props: IconButtonProps) {
+  const others = omit(props, "icon", "label", "active", "activeClass", "class");
   return (
     <button
       type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      className={cn(
+      title={props.label}
+      aria-label={props.label}
+      aria-pressed={props.active === undefined ? undefined : `${props.active}`}
+      class={cn(
         "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] disabled:pointer-events-none disabled:opacity-40",
         FOCUS_RING,
-        active ? (activeClassName ?? "bg-surface-active text-neutral-100") : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
-        className,
+        props.active ? (props.activeClass ?? "bg-surface-active text-neutral-100") : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
+        props.class,
       )}
-      {...props}
+      {...others}
     >
-      <Icon size={16} className="shrink-0" />
+      <Icon icon={props.icon} />
     </button>
   );
 }

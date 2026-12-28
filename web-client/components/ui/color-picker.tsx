@@ -1,14 +1,14 @@
-import { Popover } from "@base-ui/react/popover";
-import { Toggle } from "@base-ui/react/toggle";
-import { ToggleGroup } from "@base-ui/react/toggle-group";
-import { Close } from "@carbon/icons-react";
-import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Popover } from "@kobalte/core/popover";
+import type { JSX } from "@solidjs/web";
+import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { cn } from "@/lib/cn";
 import { hexToHsva, hsvaToHex, normalizeHexColor, type Hsva } from "@/lib/color";
 import { clamp } from "@/lib/values";
+import { Icon } from "./icon";
+import { CloseIcon } from "./icons";
 import { BARE_INPUT, FADE, FOCUS_RING, INPUT_BOX, PANEL_FIELD } from "./styles";
 
-const CHECKERBOARD: CSSProperties = { background: "repeating-conic-gradient(#2d2d2d 0% 25%, #1b1b1b 0% 50%) 0 0 / 8px 8px" };
+const CHECKERBOARD: JSX.CSSProperties = { background: "repeating-conic-gradient(#2d2d2d 0% 25%, #1b1b1b 0% 50%) 0 0 / 8px 8px" };
 const RAINBOW = "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
 const MIXED_SWATCH = "linear-gradient(135deg, #525252 50%, #262626 50%)";
 const NONE_SWATCH = "linear-gradient(135deg, transparent 44%, #525252 44%, #525252 56%, transparent 56%)";
@@ -29,20 +29,22 @@ const PRESETS = [
 
 const unit = (n: number) => clamp(n, 0, 1);
 
+type ElementEvent<E extends Event> = E & { readonly currentTarget: HTMLElement };
+
 /** Follows the pointer while it is pressed. Reports its position as fractions of the element's size. */
 function dragHandlers(onMove: (x: number, y: number) => void) {
-  const report = (e: PointerEvent<HTMLElement>) => {
+  const report = (e: ElementEvent<PointerEvent>) => {
     const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
     onMove(unit((e.clientX - left) / width), unit((e.clientY - top) / height));
   };
   return {
-    onPointerDown(e: PointerEvent<HTMLElement>) {
+    onPointerDown(e: ElementEvent<PointerEvent>) {
       if (e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       report(e);
     },
-    onPointerMove(e: PointerEvent<HTMLElement>) {
+    onPointerMove(e: ElementEvent<PointerEvent>) {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) report(e);
     },
   };
@@ -56,18 +58,7 @@ function arrowDirection(e: KeyboardEvent): [number, number] | null {
   return [...direction];
 }
 
-function Slider({
-  label,
-  value,
-  max,
-  unit: unitName,
-  step,
-  fastStep,
-  thumbColor,
-  style,
-  overlay,
-  onChange,
-}: {
+function Slider(props: {
   label: string;
   /** From 0 to 1. */
   value: number;
@@ -77,136 +68,139 @@ function Slider({
   step: number;
   fastStep: number;
   thumbColor: string;
-  style: CSSProperties;
+  style: JSX.CSSProperties;
   overlay?: string;
   onChange: (value: number) => void;
 }) {
+  const shown = () => Math.round(props.value * props.max);
   return (
     <div
       role="slider"
-      aria-label={label}
+      aria-label={props.label}
       aria-valuemin={0}
-      aria-valuemax={max}
-      aria-valuenow={Math.round(value * max)}
-      aria-valuetext={`${Math.round(value * max)}${unitName}`}
-      tabIndex={0}
-      {...dragHandlers(onChange)}
+      aria-valuemax={props.max}
+      aria-valuenow={shown()}
+      aria-valuetext={`${shown()}${props.unit}`}
+      tabindex={0}
+      {...dragHandlers((x) => props.onChange(x))}
       onKeyDown={(e) => {
         const direction = arrowDirection(e);
-        if (direction) onChange(value + ((direction[0] + direction[1]) * (e.shiftKey ? fastStep : step)) / max);
+        if (direction) props.onChange(props.value + ((direction[0] + direction[1]) * (e.shiftKey ? props.fastStep : props.step)) / props.max);
       }}
-      className={cn("relative h-3.5 w-full cursor-ew-resize touch-none select-none rounded-[2px]", FOCUS_RING)}
-      style={style}
+      class={cn("relative h-3.5 w-full cursor-ew-resize touch-none select-none rounded-[2px]", FOCUS_RING)}
+      style={props.style}
     >
-      {overlay && <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[2px]" style={{ background: overlay }} />}
+      <Show when={props.overlay}>
+        <div aria-hidden="true" class="pointer-events-none absolute inset-0 rounded-[2px]" style={{ background: props.overlay }} />
+      </Show>
       <span
         aria-hidden="true"
-        className={cn(THUMB, "top-0 size-3.5")}
-        style={{ left: `calc(${value} * (100% - 14px))`, backgroundColor: thumbColor }}
+        class={cn(THUMB, "top-0 size-3.5")}
+        style={{ left: `calc(${props.value} * (100% - 14px))`, "background-color": props.thumbColor }}
       />
     </div>
   );
 }
 
-function ColorPicker({ value, isSet, onChange }: { value: string; isSet: boolean; onChange: (hex: string) => void }) {
-  const [picked, setPicked] = useState<Hsva>(() => hexToHsva(value));
-  // A hex code cannot tell the hue of a grey, so what was picked is kept for as long as it matches `value`.
-  const color = hsvaToHex(picked) === normalizeHexColor(value) ? picked : withKnownHue(hexToHsva(value), picked);
+/** A hex code cannot tell the hue of a grey, so that comes from the previous color. */
+const withKnownHue = (color: Hsva, previous: Hsva | undefined): Hsva => (color.s === 0 && previous ? { ...color, h: previous.h } : color);
+
+function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: string) => void }) {
+  const presets = createUniqueId();
+  /** What was picked is kept for as long as it matches `value`, because hex codes are less precise. */
+  const [color, setColor] = createSignal<Hsva>((previous) =>
+    previous && hsvaToHex(previous) === normalizeHexColor(props.value) ? previous : withKnownHue(hexToHsva(props.value), previous),
+  );
   const pick = (changes: Partial<Hsva>) => {
-    const next = { ...color, ...changes };
-    setPicked(next);
-    onChange(hsvaToHex(next));
+    const next = { ...color(), ...changes };
+    setColor(next);
+    props.onChange(hsvaToHex(next));
   };
-  const hueColor = `hsl(${Math.round(color.h)}, 100%, 50%)`;
-  const opaque = hsvaToHex({ ...color, a: 1 });
+  const hueColor = () => `hsl(${Math.round(color().h)}, 100%, 50%)`;
+  const opaque = () => hsvaToHex({ ...color(), a: 1 });
+  const saturation = () => Math.round(color().s * 100);
+  const brightness = () => Math.round(color().v * 100);
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div class="flex flex-col gap-2.5">
       <div
         role="slider"
         aria-label="Color saturation and brightness"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(color.s * 100)}
-        aria-valuetext={`Saturation ${Math.round(color.s * 100)}%, brightness ${Math.round(color.v * 100)}%`}
-        tabIndex={0}
+        aria-valuenow={saturation()}
+        aria-valuetext={`Saturation ${saturation()}%, brightness ${brightness()}%`}
+        tabindex={0}
         {...dragHandlers((x, y) => pick({ s: x, v: 1 - y }))}
         onKeyDown={(e) => {
           const direction = arrowDirection(e);
           const step = e.shiftKey ? 0.1 : 0.02;
-          if (direction) pick({ s: unit(color.s + direction[0] * step), v: unit(color.v + direction[1] * step) });
+          if (direction) pick({ s: unit(color().s + direction[0] * step), v: unit(color().v + direction[1] * step) });
         }}
-        className={cn("relative h-36 w-full cursor-crosshair touch-none select-none rounded-[2px]", FOCUS_RING)}
-        style={{ backgroundColor: hueColor }}
+        class={cn("relative h-36 w-full cursor-crosshair touch-none select-none rounded-[2px]", FOCUS_RING)}
+        style={{ "background-color": hueColor() }}
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-[2px]"
+          class="pointer-events-none absolute inset-0 rounded-[2px]"
           style={{ background: "linear-gradient(to bottom, transparent, #000000), linear-gradient(to right, #ffffff, transparent)" }}
         />
         <span
           aria-hidden="true"
-          className={cn(THUMB, "size-3 -translate-x-1/2 -translate-y-1/2")}
-          style={{ left: `${color.s * 100}%`, top: `${(1 - color.v) * 100}%`, backgroundColor: opaque }}
+          class={cn(THUMB, "size-3 -translate-x-1/2 -translate-y-1/2")}
+          style={{ left: `${color().s * 100}%`, top: `${(1 - color().v) * 100}%`, "background-color": opaque() }}
         />
       </div>
 
       <Slider
         label="Hue"
-        value={color.h / 360}
+        value={color().h / 360}
         max={360}
         unit="°"
         step={3}
         fastStep={15}
-        thumbColor={hueColor}
+        thumbColor={hueColor()}
         style={{ background: RAINBOW }}
         // Past either end it continues at the other one. Dragging can reach 1 itself.
         onChange={(hue) => pick({ h: (hue < 0 || hue > 1 ? (hue + 1) % 1 : hue) * 360 })}
       />
       <Slider
         label="Opacity"
-        value={color.a}
+        value={color().a}
         max={100}
         unit="%"
         step={2}
         fastStep={10}
-        thumbColor={hsvaToHex(color)}
+        thumbColor={hsvaToHex(color())}
         style={CHECKERBOARD}
-        overlay={`linear-gradient(to right, transparent, ${opaque})`}
+        overlay={`linear-gradient(to right, transparent, ${opaque()})`}
         onChange={(alpha) => pick({ a: unit(alpha) })}
       />
 
-      {/* One tab stop: the arrow keys move between the presets. */}
-      <ToggleGroup aria-label="Color presets" value={isSet && color.a > 0 ? [opaque] : []} className="grid grid-cols-10 gap-1 pt-0.5">
-        {PRESETS.map((preset) => (
-          <Toggle
-            key={preset}
-            value={preset}
-            aria-label={preset}
-            onClick={() => pick({ ...withKnownHue(hexToHsva(preset), color), a: color.a || 1 })}
-            className={cn(
-              "h-5 w-full cursor-pointer rounded-[2px] transition-transform hover:scale-110 data-[pressed]:ring-1 data-[pressed]:ring-white data-[pressed]:ring-offset-1 data-[pressed]:ring-offset-surface-dialog",
-              FOCUS_RING,
-            )}
-            style={{ backgroundColor: preset }}
-          />
-        ))}
-      </ToggleGroup>
+      <div role="radiogroup" aria-label="Color presets" class="grid grid-cols-10 gap-1 pt-0.5">
+        <For each={PRESETS}>
+          {(preset) => (
+            <input
+              type="radio"
+              name={presets}
+              aria-label={preset}
+              checked={props.isSet && color().a > 0 && preset === opaque()}
+              onChange={() => pick({ ...withKnownHue(hexToHsva(preset), color()), a: color().a || 1 })}
+              class={cn(
+                "h-5 w-full cursor-pointer appearance-none rounded-[2px] transition-transform checked:ring-1 checked:ring-white checked:ring-offset-1 checked:ring-offset-surface-dialog hover:scale-110",
+                FOCUS_RING,
+              )}
+              style={{ "background-color": preset }}
+            />
+          )}
+        </For>
+      </div>
     </div>
   );
 }
 
-const withKnownHue = (color: Hsva, previous: Hsva): Hsva => (color.s === 0 ? { ...color, h: previous.h } : color);
-
 /** Text field for a hex colour, with a swatch that opens the picker. */
-export function ColorField({
-  id,
-  label,
-  value,
-  fallback,
-  canClear,
-  onChange,
-}: {
+export function ColorField(props: {
   id: string;
   label: string;
   /** Null means no colour, undefined means that the edited items differ. */
@@ -217,67 +211,69 @@ export function ColorField({
   /** Called with an empty string when the colour is cleared. */
   onChange: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  /** What is being typed, which is not always a valid color. */
+  const [draft, setDraft] = createSignal<string | null>(null);
   const change = (next: string) => {
     setDraft(null);
-    onChange(next);
+    props.onChange(next);
   };
 
   return (
-    <Popover.Root>
-      <div className={cn(PANEL_FIELD, INPUT_BOX, "gap-0.5")}>
+    <Popover placement="bottom-end" gutter={6} overflowPadding={8}>
+      <div class={cn(PANEL_FIELD, INPUT_BOX, "gap-0.5")}>
         <Popover.Trigger
-          aria-label={`Pick ${label.toLowerCase()}`}
-          className={cn("flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px]", FOCUS_RING)}
+          aria-label={`Pick ${props.label.toLowerCase()}`}
+          class={cn("flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px]", FOCUS_RING)}
         >
-          <span className="relative size-4 overflow-hidden rounded-[2px]" style={value ? CHECKERBOARD : { backgroundColor: "#151515" }}>
-            <span className="absolute inset-0" style={{ background: value ?? (value === null ? NONE_SWATCH : MIXED_SWATCH) }} />
+          <span class="relative size-4 overflow-hidden rounded-[2px]" style={props.value ? CHECKERBOARD : { background: "#151515" }}>
+            <span class="absolute inset-0" style={{ background: props.value ?? (props.value === null ? NONE_SWATCH : MIXED_SWATCH) }} />
           </span>
         </Popover.Trigger>
 
         <input
-          id={id}
+          id={props.id}
           type="text"
-          spellCheck={false}
-          autoComplete="off"
-          value={draft ?? value ?? ""}
-          placeholder={value === undefined ? "Mixed" : canClear ? "None" : fallback}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            const isCleared = canClear && e.target.value.trim() === "";
-            const next = isCleared ? "" : normalizeHexColor(e.target.value);
-            if (next !== null) onChange(next);
+          spellcheck="false"
+          autocomplete="off"
+          value={draft() ?? props.value ?? ""}
+          placeholder={props.value === undefined ? "Mixed" : props.canClear ? "None" : props.fallback}
+          onInput={(e) => {
+            const text = e.currentTarget.value;
+            setDraft(text);
+            const next = props.canClear && text.trim() === "" ? "" : normalizeHexColor(text);
+            if (next !== null) props.onChange(next);
           }}
           onFocus={(e) => e.currentTarget.select()}
           onBlur={() => setDraft(null)}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
           }}
-          className={cn(BARE_INPUT, "font-mono placeholder:font-sans")}
+          class={cn(BARE_INPUT, "font-mono placeholder:font-sans")}
         />
 
-        {canClear && value !== null && (
+        <Show when={props.canClear && props.value !== null}>
           <button
             type="button"
-            aria-label={`Clear ${label.toLowerCase()}`}
+            aria-label={`Clear ${props.label.toLowerCase()}`}
             onClick={() => change("")}
-            className={cn(
+            class={cn(
               "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] text-neutral-400 hover:text-neutral-100",
               FOCUS_RING,
             )}
           >
-            <Close size={12} />
+            <Icon icon={CloseIcon} size={12} />
           </button>
-        )}
+        </Show>
       </div>
 
       <Popover.Portal>
-        <Popover.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50 outline-none">
-          <Popover.Popup aria-label={label} className={cn("w-64 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none", FADE)}>
-            <ColorPicker value={value ?? fallback} isSet={Boolean(value)} onChange={change} />
-          </Popover.Popup>
-        </Popover.Positioner>
+        <Popover.Content
+          aria-label={props.label}
+          class={cn("z-50 w-64 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none", FADE)}
+        >
+          <ColorPicker value={props.value ?? props.fallback} isSet={Boolean(props.value)} onChange={change} />
+        </Popover.Content>
       </Popover.Portal>
-    </Popover.Root>
+    </Popover>
   );
 }

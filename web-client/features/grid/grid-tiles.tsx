@@ -1,34 +1,37 @@
-import "dockview-react/dist/styles/dockview.css";
-import { ContextMenu } from "@base-ui/react/context-menu";
-import {
-  DockviewReact,
-  themeDark,
-  type DockviewReadyEvent,
-  type DockviewTheme,
-  type IDockviewPanelHeaderProps,
-  type IDockviewPanelProps,
-} from "dockview-react";
-import { createContext, use, useCallback, useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
-import { Readings, useReadingsInterval } from "@/features/schematic/canvas/canvas-contents";
+import "dockview/dist/styles/dockview.css";
+import { ContextMenu } from "@kobalte/core/context-menu";
+import { Portal } from "@solidjs/web";
+import { createDockview, themeDark, type DockviewTheme } from "dockview";
+import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { ariaPressed, createReadingsTick, Readings } from "@/features/schematic/canvas/canvas-contents";
 import { EditMenu } from "@/features/schematic/canvas/canvas-menu";
-import { useEnableEditDialog } from "@/features/schematic/canvas/enable-edit-dialog";
+import { createEnableEditDialog } from "@/features/schematic/canvas/enable-edit-dialog";
 import { EditingFrame } from "@/features/schematic/canvas/schematic-canvas";
-import { useEditorState } from "@/features/schematic/use-editor-state";
+import { editorState } from "@/features/schematic/editor-state";
 import type { Widget } from "@/features/schematic/widgets/registry";
 import { toggled } from "@/lib/values";
-import { TILE, tileTitle, type GridView } from "./grid-view";
+import { tileTitle, type GridView } from "./grid-view";
 
 const THEME: DockviewTheme = { ...themeDark, name: "praxis", className: "dockview-theme-dark dockview-theme-praxis" };
-const COMPONENTS = { [TILE]: Tile };
-/** The tab of a tile is an invisible grip that covers it, see `globals.css`. Its title only shows on the copy that follows the pointer. */
-const Grip = ({ api }: IDockviewPanelHeaderProps) => (
-  <span className="hidden w-fit rounded-sm bg-surface-raised px-2 py-1 text-[13px] text-neutral-200 [.dv-tab-ghost-drag_&]:block">{api.title}</span>
-);
-const Empty = () => (
-  <div className="flex h-full items-center justify-center text-[13px] text-neutral-400 select-none">Drop channels here to make a chart</div>
-);
 
-const ViewContext = createContext<GridView | null>(null);
+/** The place that Dockview gives to one tile. */
+interface Slot {
+  readonly id: string;
+  readonly element: HTMLElement;
+}
+
+function createElement(className: string, text = ""): HTMLElement {
+  const element = document.createElement("div");
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+/** The tab of a tile is an invisible grip that covers it, see `globals.css`. Its title only shows on the copy that follows the pointer. */
+const createGrip = () =>
+  createElement("hidden w-fit rounded-sm bg-surface-raised px-2 py-1 text-[13px] text-neutral-200 [.dv-tab-ghost-drag_&]:block");
+const createEmpty = () =>
+  createElement("flex h-full items-center justify-center text-[13px] text-neutral-400 select-none", "Drop channels here to make a chart");
 
 /** The id of the tile that this is in, or whose grip it is in. */
 function tileIdAt(target: EventTarget | null): string | undefined {
@@ -37,125 +40,172 @@ function tileIdAt(target: EventTarget | null): string | undefined {
 }
 
 /** The area with the tiles. Dockview arranges them; this connects it to the page. */
-export function GridTiles({ view }: { view: GridView }) {
+export function GridTiles(props: { view: GridView }) {
+  const view = untrack(() => props.view);
   const { editor } = view;
-  const isEditing = useEditorState(editor, (state) => state.isEditing);
-  const areaRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<ContextMenu.Root.Actions>(null);
-  const { ask, dialog } = useEnableEditDialog();
+  const isEditing = editorState(editor, (state) => state.isEditing);
+  let area: HTMLElement | undefined;
+  let container: HTMLElement | undefined;
+  /** What may open the menu. On touch screens that is a long press. */
+  let pressed: EventTarget | null = null;
+  const [slots, setSlots] = createSignal<readonly Slot[]>([]);
+  const { ask, dialog } = createEnableEditDialog();
 
-  const attach = useCallback(({ api }: DockviewReadyEvent) => view.attach(api), [view]);
-  useEffect(() => {
-    if (areaRef.current) return view.mount(areaRef.current, ask);
-  }, [view, ask]);
-  // Closes the menu when the mode changes, or when the user leaves the page.
-  useLayoutEffect(() => () => menuRef.current?.close(), [isEditing]);
+  onSettled(() => {
+    if (!area || !container) return;
+    const api = createDockview(container, {
+      theme: THEME,
+      singleTabMode: "fullwidth",
+      disableFloatingGroups: true,
+      createComponent: ({ id }) => {
+        const slot: Slot = { id, element: createElement("h-full w-full") };
+        return {
+          element: slot.element,
+          init: () => setSlots((current) => [...current, slot]),
+          dispose: () => setSlots((current) => current.filter((other) => other !== slot)),
+        };
+      },
+      defaultTabComponent: "grip", // Without a name, Dockview uses its own tab, which can close the tile.
+      createTabComponent: () => {
+        const element = createGrip();
+        return {
+          element,
+          init({ title, api }) {
+            element.textContent = title;
+            api.onDidTitleChange((event) => (element.textContent = event.title));
+          },
+        };
+      },
+      createWatermarkComponent: () => ({ element: createEmpty(), init() {} }),
+    });
+    api.layout(container.clientWidth, container.clientHeight);
+    api.onDidDrop((event) => view.drop(event, ask));
+    view.attach(api);
+    const unmount = view.mount(area, ask);
+    const stopWatching = editor.subscribe(() => lock());
+    const lock = () => api.updateOptions({ locked: !editor.getState().isEditing });
+    lock();
+    return () => {
+      stopWatching();
+      unmount();
+      api.dispose();
+    };
+  });
 
   const select = (e: MouseEvent) => {
-    if (!isEditing || (e.target instanceof Element && e.target.closest(".dv-sash"))) return;
+    if (!isEditing() || (e.target instanceof Element && e.target.closest(".dv-sash"))) return;
     const id = tileIdAt(e.target);
     const isAdding = e.shiftKey || e.ctrlKey || e.metaKey;
     if (!id) editor.select(new Set());
     else editor.select(isAdding ? toggled(editor.getState().selectedIds, id) : new Set([id]), { openProperties: true });
   };
   /** The menu is for the selection, which it only changes when it opens somewhere else. */
-  const selectForMenu = (target: EventTarget | null) => {
-    const id = tileIdAt(target);
-    if (isEditing && (!id || !editor.getState().selectedIds.has(id))) editor.select(new Set(id ? [id] : []));
+  const selectForMenu = () => {
+    const id = tileIdAt(pressed);
+    const { isEditing, selectedIds } = editor.getState();
+    if (isEditing && (!id || !selectedIds.has(id))) editor.select(new Set(id ? [id] : []));
   };
 
   return (
-    <ContextMenu.Root
-      actionsRef={menuRef}
-      onOpenChange={(open, details) => {
-        if (open) selectForMenu(details.event.target);
-      }}
-    >
-      <ContextMenu.Trigger
-        ref={areaRef}
+    <ContextMenu onOpenChange={(isOpening) => isOpening && selectForMenu()}>
+      <ContextMenu.Trigger<"div">
+        ref={(element) => (area = element)}
+        onPointerDown={(e) => (pressed = e.target)}
+        onContextMenu={(e) => (pressed = e.target)}
         onClick={select}
-        data-tiles={isEditing ? "editing" : "viewing"}
-        className="relative min-h-0 flex-1 overflow-hidden bg-surface"
+        data-tiles={isEditing() ? "editing" : "viewing"}
+        class="relative min-h-0 flex-1 overflow-hidden bg-surface"
       >
-        <ViewContext value={view}>
-          <DockviewReact
-            theme={THEME}
-            components={COMPONENTS}
-            defaultTabComponent={Grip}
-            singleTabMode="fullwidth"
-            watermarkComponent={Empty}
-            locked={!isEditing}
-            disableFloatingGroups
-            onReady={attach}
-            onDidDrop={(event) => view.drop(event, ask)}
-          />
-        </ViewContext>
-        {isEditing && <EditingFrame />}
+        <div ref={(element) => (container = element)} class="h-full w-full" />
+        <For each={slots()}>
+          {({ id, element }) => (
+            <Portal mount={element}>
+              <Tile id={id} view={view} />
+            </Portal>
+          )}
+        </For>
+        <Show when={isEditing()}>
+          <EditingFrame />
+        </Show>
       </ContextMenu.Trigger>
       <EditMenu editor={editor} onPaste={() => void view.paste()} />
-      {dialog}
-    </ContextMenu.Root>
+      {dialog()}
+    </ContextMenu>
   );
 }
 
 /** One tile. What is on it is drawn by `TileCanvas`. */
-function Tile({ api: { id } }: IDockviewPanelProps) {
-  const view = use(ViewContext)!;
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const widget = useEditorState(view.editor, ({ document }) => document.widgets.find((other) => other.id === id));
-  const isSelected = useEditorState(view.editor, ({ selectedIds }) => selectedIds.has(id));
-  useEffect(() => {
-    if (canvasRef.current) return view.mountTile(id, canvasRef.current);
-  }, [view, id]);
+function Tile(props: { id: string; view: GridView }) {
+  const id = untrack(() => props.id);
+  const view = untrack(() => props.view);
+  let canvas: HTMLCanvasElement | undefined;
+  const widget = editorState(view.editor, ({ document }) => document.widgets.find((other) => other.id === id));
+  const isSelected = editorState(view.editor, ({ selectedIds }) => selectedIds.has(id));
+  const title = createMemo(() => {
+    const current = widget();
+    return current && tileTitle(current);
+  });
+  onSettled(() => (canvas ? view.mountTile(id, canvas) : undefined));
 
   return (
-    <div data-tile={id} className="relative h-full w-full select-none">
+    <div data-tile={id} class="relative h-full w-full select-none">
       <canvas
-        ref={canvasRef}
+        ref={(element) => (canvas = element)}
         role="group"
-        aria-label={widget && tileTitle(widget)}
-        onMouseMove={({ nativeEvent: { offsetX: x, offsetY: y } }) => view.movePointer(id, { x, y })}
+        aria-label={title()}
+        onMouseMove={({ offsetX: x, offsetY: y }) => view.movePointer(id, { x, y })}
         onMouseLeave={() => view.movePointer(id, null)}
-        onClick={({ target, currentTarget, nativeEvent: { offsetX: x, offsetY: y } }) => {
+        onClick={({ target, currentTarget, offsetX: x, offsetY: y }) => {
           if (target === currentTarget) view.press(id, { x, y }); // Not for the buttons below.
         }}
-        className="absolute inset-0 h-full w-full"
+        class="absolute inset-0 h-full w-full"
       >
-        {widget && <TileContents view={view} widget={widget} />}
+        <Show when={widget()}>{(widget) => <TileContents view={view} widget={widget()} isSelected={isSelected()} />}</Show>
       </canvas>
-      {isSelected && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-accent" />}
+      <Show when={isSelected()}>
+        <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-accent" />
+      </Show>
     </div>
   );
 }
 
 /** What is on the tile, for the keyboard and for screen readers. Browsers do not show what is inside a canvas, but can focus it. */
-function TileContents({ view, widget }: { view: GridView; widget: Widget }) {
-  const isEditing = useEditorState(view.editor, (state) => state.isEditing);
-  const isSelected = useEditorState(view.editor, ({ selectedIds }) => selectedIds.has(widget.id));
-  useReadingsInterval();
-  if (isEditing) {
-    // The click selects the tile, like one with the mouse. The selection itself shows where the focus is.
-    return (
-      <button type="button" aria-pressed={isSelected} onFocus={() => view.editor.select(new Set([widget.id]))}>
-        Edit {tileTitle(widget)}
+function TileContents(props: { view: GridView; widget: Widget; isSelected: boolean }) {
+  const view = untrack(() => props.view);
+  const isEditing = editorState(view.editor, (state) => state.isEditing);
+  return (
+    <Show when={isEditing()} fallback={<TileControls view={view} widget={props.widget} />}>
+      {/* The click selects the tile, like one with the mouse. The selection itself shows where the focus is. */}
+      <button type="button" aria-pressed={ariaPressed(props.isSelected)} onFocus={() => view.editor.select(new Set([props.widget.id]))}>
+        Edit {tileTitle(props.widget)}
       </button>
-    );
-  }
+    </Show>
+  );
+}
+
+function TileControls(props: { view: GridView; widget: Widget }) {
+  const view = untrack(() => props.view);
+  const tick = createReadingsTick();
+  const controls = createMemo(() => {
+    tick();
+    return view.controlsOf(props.widget);
+  });
   return (
     <>
-      {view.controlsOf(widget).map(({ label, isOn, rect }, index) => (
-        <button
-          key={index}
-          type="button"
-          aria-pressed={isOn}
-          onFocus={() => view.showFocus(widget.id, rect)}
-          onBlur={() => view.showFocus(widget.id, null)}
-          onClick={() => view.press(widget.id, { x: rect.x + 1, y: rect.y + 1 })}
-        >
-          {label}
-        </button>
-      ))}
-      <Readings widgets={[widget]} />
+      <For each={controls()} keyed={false}>
+        {(control) => (
+          <button
+            type="button"
+            aria-pressed={ariaPressed(control().isOn)}
+            onFocus={() => view.showFocus(props.widget.id, control().rect)}
+            onBlur={() => view.showFocus(props.widget.id, null)}
+            onClick={() => view.press(props.widget.id, { x: control().rect.x + 1, y: control().rect.y + 1 })}
+          >
+            {control().label}
+          </button>
+        )}
+      </For>
+      <Readings widgets={[props.widget]} />
     </>
   );
 }

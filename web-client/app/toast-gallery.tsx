@@ -1,7 +1,8 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { createSignal, For, onCleanup, Show } from "solid-js";
 import type { TreeNode } from "@/components/tree/tree";
 import { COPY_BLOCKED } from "@/components/tree/tree-view";
-import { useDialog } from "@/components/ui/dialog";
+import { createDialog } from "@/components/ui/dialog";
 import { LoadError } from "@/components/ui/load-error";
 import { Loading } from "@/components/ui/loading";
 import { BUTTON } from "@/components/ui/styles";
@@ -20,6 +21,7 @@ import { importToast } from "@/features/schematic/panels/assets-panel";
 import { SYMBOL_NOT_REMOVED, SYMBOLS_NOT_STORED } from "@/features/schematic/panels/symbol-dialog";
 import { sendFromSchematic } from "@/features/schematic/send-command";
 import { CONNECTION_LOST, failure, success } from "@/lib/result";
+import { follow } from "@/lib/follow";
 import { DATA_TYPES } from "@/lib/rules";
 
 /**
@@ -181,33 +183,29 @@ const SYMBOL_TOASTS: Buttons = {
 type OpenDialog = { readonly kind: "command"; readonly outcome: CommandOutcome; readonly dataType: DataType } | { readonly kind: "archive" };
 
 export function Gallery() {
-  const state = useSyncExternalStore(telemetry.onStateChange, telemetry.state);
-  const url = useSyncExternalStore(telemetry.onStateChange, () => telemetry.url);
-  const { dialog, open, dialogProps } = useDialog<OpenDialog>();
-  const [isCrashed, setCrashed] = useState(false);
-  useEffect(() => restoreConnection, []); // Also when leaving the page.
-  if (isCrashed) throw new Error("Crash from the test page");
+  const state = follow(telemetry.onStateChange, telemetry.state);
+  const url = follow(telemetry.onStateChange, () => telemetry.url);
+  const [dialog, open] = createDialog<OpenDialog>();
+  const [isCrashed, setCrashed] = createSignal(false);
+  onCleanup(restoreConnection); // Also when leaving the page.
 
   return (
-    <div className="flex w-full max-w-4xl flex-col gap-6 p-6 text-[13px] text-neutral-200">
-      <div className="flex items-start justify-between gap-4">
-        <p className="text-neutral-400">
+    <div class="flex w-full max-w-4xl flex-col gap-6 p-6 text-[13px] text-neutral-200">
+      <div class="flex items-start justify-between gap-4">
+        <p class="text-neutral-400">
           Everything here runs the real code with made-up answers. Nothing is sent to a device or saved. At most three toasts are visible at once.
         </p>
-        <button type="button" onClick={() => closeToast()} className={BUTTON}>
+        <button type="button" onClick={() => closeToast()} class={BUTTON}>
           Close all toasts
         </button>
       </div>
 
       <Section
         title="Live connection"
-        note={`Now ${state}. Dropping it affects the whole page, including the dot in the header, until you restore it or leave.`}
+        note={`Now ${state()}. Dropping it affects the whole page, including the dot in the header, until you restore it or leave.`}
       >
-        <Row
-          buttons={{ [url === DEAD_URL ? "Restore connection" : "Drop connection"]: url === DEAD_URL ? restoreConnection : dropConnection }}
-          disabled={!url}
-        />
-        <Row buttons={{ "Recorded values failed": failHistory }} disabled={state !== "connected"} />
+        <Row buttons={url() === DEAD_URL ? { "Restore connection": restoreConnection } : { "Drop connection": dropConnection }} disabled={!url()} />
+        <Row buttons={{ "Recorded values failed": failHistory }} disabled={state() !== "connected"} />
       </Section>
 
       <Section title="Commands on a schematic" note="Each one waits a moment before it ends.">
@@ -247,47 +245,62 @@ export function Gallery() {
         </Sample>
       </Section>
 
-      {dialog?.content.kind === "command" && (
-        <CommandDialog
-          key={dialog.key}
-          {...dialogProps}
-          commandKey={COMMAND}
-          dataType={dialog.content.dataType}
-          stateKey="test_state"
-          send={sendAnd(dialog.content.outcome)}
-        />
-      )}
-      {dialog?.content.kind === "archive" && (
-        <ArchiveDialog key={dialog.key} {...dialogProps} itemName="channel" nodes={[ARCHIVED]} onConfirm={() => answer(NO_API)} />
-      )}
+      <Show when={isCrashed()}>
+        <Crash />
+      </Show>
+      <Show when={dialog()} keyed>
+        {({ content, isOpen, close }) =>
+          content.kind === "command" ? (
+            <CommandDialog
+              isOpen={isOpen()}
+              onClose={close}
+              commandKey={COMMAND}
+              dataType={content.dataType}
+              stateKey="test_state"
+              send={sendAnd(content.outcome)}
+            />
+          ) : (
+            <ArchiveDialog isOpen={isOpen()} onClose={close} itemName="channel" nodes={[ARCHIVED]} onConfirm={() => answer(NO_API)} />
+          )
+        }
+      </Show>
     </div>
   );
 }
 
-const Section = ({ title, note, children }: { title: string; note?: string; children: ReactNode }) => (
-  <section className="flex flex-col gap-2">
-    <h2 className="font-medium text-neutral-100">{title}</h2>
-    {note && <p className="text-neutral-400">{note}</p>}
-    <div className="flex flex-wrap gap-2">{children}</div>
+function Crash(): JSX.Element {
+  throw new Error("Crash from the test page");
+}
+
+const Section = (props: { title: string; note?: string; children: JSX.Element }) => (
+  <section class="flex flex-col gap-2">
+    <h2 class="font-medium text-neutral-100">{props.title}</h2>
+    <Show when={props.note}>
+      <p class="text-neutral-400">{props.note}</p>
+    </Show>
+    <div class="flex flex-wrap gap-2">{props.children}</div>
   </section>
 );
 
-const Row = ({ buttons, disabled }: { buttons: Buttons; disabled?: boolean }) =>
-  Object.entries(buttons).map(([name, run]) => (
-    <button key={name} type="button" disabled={disabled} onClick={() => void run()} className={BUTTON}>
-      {name}
-    </button>
-  ));
+const Row = (props: { buttons: Buttons; disabled?: boolean }) => (
+  <For each={Object.entries(props.buttons)}>
+    {([name, run]) => (
+      <button type="button" disabled={props.disabled} onClick={() => void run()} class={BUTTON}>
+        {name}
+      </button>
+    )}
+  </For>
+);
 
-const PageLink = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} target="_blank" className={BUTTON}>
-    {children}
+const PageLink = (props: { href: string; children: JSX.Element }) => (
+  <a href={props.href} target="_blank" class={BUTTON}>
+    {props.children}
   </a>
 );
 
-const Sample = ({ label, children }: { label: string; children: ReactNode }) => (
-  <figure className="flex w-64 flex-col gap-1">
-    <figcaption className="text-neutral-400">{label}</figcaption>
-    <div className="flex h-36 flex-col justify-center rounded-[2px] border border-line px-2">{children}</div>
+const Sample = (props: { label: string; children: JSX.Element }) => (
+  <figure class="flex w-64 flex-col gap-1">
+    <figcaption class="text-neutral-400">{props.label}</figcaption>
+    <div class="flex h-36 flex-col justify-center rounded-[2px] border border-line px-2">{props.children}</div>
   </figure>
 );

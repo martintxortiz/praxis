@@ -1,95 +1,108 @@
+import type { JSX } from "@solidjs/web";
+import { For, Show, untrack } from "solid-js";
 import {
-  ArrowsHorizontal,
-  BringForward,
-  BringToFront,
-  Copy,
-  Cut,
-  Edit,
-  Paste,
-  Redo,
-  Reset,
-  SendBackward,
-  SendToBack,
-  TrashCan,
-  Undo,
-} from "@carbon/icons-react";
-import type { ReactNode } from "react";
+  ArrowsHorizontalIcon,
+  BringForwardIcon,
+  BringToFrontIcon,
+  CopyIcon,
+  CutIcon,
+  EditIcon,
+  PasteIcon,
+  RedoIcon,
+  ResetIcon,
+  SendBackwardIcon,
+  SendToBackIcon,
+  TrashCanIcon,
+  UndoIcon,
+} from "@/components/ui/icons";
 import { MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";
 import type { SchematicEditor } from "../editing/editor";
-import type { Point } from "../model/geometry";
-import { useEditorState } from "../use-editor-state";
 import type { CanvasView } from "./canvas-view";
 
 const STACKING = [
-  { move: "front", icon: BringToFront, label: "Bring to front", windows: "Ctrl+Shift+]", mac: "⇧⌘]" },
-  { move: "forward", icon: BringForward, label: "Bring forward", windows: "Ctrl+]", mac: "⌘]" },
-  { move: "backward", icon: SendBackward, label: "Send backward", windows: "Ctrl+[", mac: "⌘[" },
-  { move: "back", icon: SendToBack, label: "Send to back", windows: "Ctrl+Shift+[", mac: "⇧⌘[" },
+  { move: "front", icon: BringToFrontIcon, label: "Bring to front", windows: "Ctrl+Shift+]", mac: "⇧⌘]" },
+  { move: "forward", icon: BringForwardIcon, label: "Bring forward", windows: "Ctrl+]", mac: "⌘]" },
+  { move: "backward", icon: SendBackwardIcon, label: "Send backward", windows: "Ctrl+[", mac: "⌘[" },
+  { move: "back", icon: SendToBackIcon, label: "Send to back", windows: "Ctrl+Shift+[", mac: "⇧⌘[" },
 ] as const;
 
 const keys = (windows: string, mac: string) => (isMac() ? mac : windows);
 
-/** Context menu of schematics and grids. The shortcuts themselves are in `shortcuts.ts`. */
-export function EditMenu({ editor, onPaste, children }: { editor: SchematicEditor; onPaste: () => void; children?: ReactNode }) {
-  const { isEditing, selectedIds } = useEditorState(editor, (state) => state);
-  if (!isEditing) {
-    return (
-      <MenuPopup className="min-w-50">
-        <MenuItem icon={Edit} label="Edit" onClick={() => editor.setEditing(true)} />
-      </MenuPopup>
-    );
-  }
+/**
+ * Context menu of schematics and grids. The shortcuts themselves are in `shortcuts.ts`.
+ * It is created when it opens, and nothing else can be done while it is open, so it reads the state of the editor only once.
+ */
+export const EditMenu = (props: { editor: SchematicEditor; onPaste: () => void; children?: JSX.Element }) => (
+  <MenuPopup class="min-w-50">
+    <EditItems editor={props.editor} onPaste={props.onPaste}>
+      {props.children}
+    </EditItems>
+  </MenuPopup>
+);
 
+function EditItems(props: { editor: SchematicEditor; onPaste: () => void; children?: JSX.Element }) {
+  const editor = untrack(() => props.editor);
+  const { isEditing, selectedIds } = editor.getState();
   const hasWidgets = editor.selectedWidgets.length > 0;
   return (
-    <MenuPopup className="min-w-50">
-      <MenuItem icon={Cut} label="Cut" shortcut={keys("Ctrl+X", "⌘X")} disabled={!hasWidgets} onClick={() => editor.cutSelected()} />
-      <MenuItem icon={Copy} label="Copy" shortcut={keys("Ctrl+C", "⌘C")} disabled={!hasWidgets} onClick={() => editor.copySelected()} />
-      <MenuItem icon={Paste} label="Paste" shortcut={keys("Ctrl+V", "⌘V")} onClick={onPaste} />
-      <MenuItem icon={Copy} label="Duplicate" shortcut={keys("Ctrl+D", "⌘D")} disabled={!hasWidgets} onClick={() => editor.duplicateSelected()} />
+    <Show when={isEditing} fallback={<MenuItem icon={EditIcon} label="Edit" onSelect={() => editor.setEditing(true)} />}>
+      <MenuItem icon={CutIcon} label="Cut" shortcut={keys("Ctrl+X", "⌘X")} disabled={!hasWidgets} onSelect={() => editor.cutSelected()} />
+      <MenuItem icon={CopyIcon} label="Copy" shortcut={keys("Ctrl+C", "⌘C")} disabled={!hasWidgets} onSelect={() => editor.copySelected()} />
+      <MenuItem icon={PasteIcon} label="Paste" shortcut={keys("Ctrl+V", "⌘V")} onSelect={() => props.onPaste()} />
       <MenuItem
-        icon={TrashCan}
+        icon={CopyIcon}
+        label="Duplicate"
+        shortcut={keys("Ctrl+D", "⌘D")}
+        disabled={!hasWidgets}
+        onSelect={() => editor.duplicateSelected()}
+      />
+      <MenuItem
+        icon={TrashCanIcon}
         label="Delete"
         shortcut={keys("Del", "⌫")}
         disabled={selectedIds.size === 0}
-        onClick={() => editor.deleteSelected()}
+        onSelect={() => editor.deleteSelected()}
       />
-      {children}
+      {props.children}
       <MenuSeparator />
-      <MenuItem icon={Undo} label="Undo" shortcut={keys("Ctrl+Z", "⌘Z")} disabled={!editor.canUndo} onClick={() => editor.undo()} />
-      <MenuItem icon={Redo} label="Redo" shortcut={keys("Ctrl+Y", "⇧⌘Z")} disabled={!editor.canRedo} onClick={() => editor.redo()} />
-    </MenuPopup>
+      <MenuItem icon={UndoIcon} label="Undo" shortcut={keys("Ctrl+Z", "⌘Z")} disabled={!editor.canUndo} onSelect={() => editor.undo()} />
+      <MenuItem icon={RedoIcon} label="Redo" shortcut={keys("Ctrl+Y", "⇧⌘Z")} disabled={!editor.canRedo} onSelect={() => editor.redo()} />
+    </Show>
   );
 }
 
 /** Context menu of the canvas, which also has what only makes sense on a canvas. */
-export function CanvasMenu({ view, point }: { view: CanvasView; point: Point }) {
-  const { editor } = view;
-  useEditorState(editor, (state) => state);
+export const CanvasMenu = (props: { view: CanvasView; onPaste: () => void }) => (
+  <EditMenu editor={props.view.editor} onPaste={props.onPaste}>
+    <CanvasItems editor={props.view.editor} />
+  </EditMenu>
+);
+
+function CanvasItems(props: { editor: SchematicEditor }) {
+  const editor = untrack(() => props.editor);
   const connections = editor.selectedConnections;
   const { canRaise, canLower } = editor.stacking;
   return (
-    <EditMenu editor={editor} onPaste={() => void view.pasteAt(point)}>
-      {connections.length > 0 && (
-        <>
-          <MenuSeparator />
-          <MenuItem icon={ArrowsHorizontal} label="Reverse direction" onClick={() => editor.reverseSelected()} />
-          {connections.some((connection) => connection.waypoints) && (
-            <MenuItem icon={Reset} label="Reset path" onClick={() => editor.resetSelectedPaths()} />
-          )}
-        </>
-      )}
+    <>
+      <Show when={connections.length > 0}>
+        <MenuSeparator />
+        <MenuItem icon={ArrowsHorizontalIcon} label="Reverse direction" onSelect={() => editor.reverseSelected()} />
+        <Show when={connections.some((connection) => connection.waypoints)}>
+          <MenuItem icon={ResetIcon} label="Reset path" onSelect={() => editor.resetSelectedPaths()} />
+        </Show>
+      </Show>
       <MenuSeparator />
-      {STACKING.map(({ move, icon, label, windows, mac }) => (
-        <MenuItem
-          key={move}
-          icon={icon}
-          label={label}
-          shortcut={keys(windows, mac)}
-          disabled={move === "front" || move === "forward" ? !canRaise : !canLower}
-          onClick={() => editor.reorderSelected(move)}
-        />
-      ))}
-    </EditMenu>
+      <For each={STACKING}>
+        {({ move, icon, label, windows, mac }) => (
+          <MenuItem
+            icon={icon}
+            label={label}
+            shortcut={keys(windows, mac)}
+            disabled={move === "front" || move === "forward" ? !canRaise : !canLower}
+            onSelect={() => editor.reorderSelected(move)}
+          />
+        )}
+      </For>
+    </>
   );
 }

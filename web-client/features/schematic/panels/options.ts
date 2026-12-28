@@ -1,6 +1,6 @@
-import { TextAlignCenter, TextAlignLeft, TextAlignRight } from "@carbon/icons-react";
-import { createElement, type ReactNode } from "react";
-import type { Icon, Option } from "@/components/ui/form-controls";
+import type { Option } from "@/components/ui/form-controls";
+import type { IconPart, IconShape } from "@/components/ui/icon";
+import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from "@/components/ui/icons";
 import type { Connection } from "../model/connection";
 import type { ItemPatch } from "../model/document";
 import { SCALES, TIME_RANGES, type ChartCurve, type TimeRange } from "../widgets/chart";
@@ -11,19 +11,15 @@ import { LIMITS, SIZE_SCALE, type SizePreset } from "../model/style";
 type Options<K extends keyof ItemPatch> = readonly Option<NonNullable<ItemPatch[K]> & string>[];
 
 /** Icon for a shape that Carbon does not have, drawn on a 16 by 16 grid. */
-function icon(...parts: ReactNode[]): Icon {
-  return function OptionIcon({ size = 16, className }) {
-    const props = { width: size, height: size, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": true, className };
-    // Passed one by one instead of as a list, because the parts never change and so need no keys.
-    return createElement("svg", props, ...parts);
-  };
-}
-const box = (x: number, y: number, width: number, height: number) => (
-  <rect x={x} y={y} width={width} height={height} rx="1" fill="none" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.25" />
-);
-const bar = (x: number, y: number, width: number, height: number) => <rect x={x} y={y} width={width} height={height} rx="0.75" />;
-const outline = (d: string) => <path d={d} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />;
-const solid = (d: string) => <path d={d} />;
+const icon = (...content: IconPart[]): IconShape => ({ attrs: { viewBox: "0 0 16 16" }, content });
+const LINE = { fill: "none", stroke: "currentColor", "stroke-width": 1.25 };
+const box = (x: number, y: number, width: number, height: number): IconPart => ({
+  elem: "rect",
+  attrs: { x, y, width, height, rx: 1, ...LINE, "stroke-opacity": 0.55 },
+});
+const bar = (x: number, y: number, width: number, height: number): IconPart => ({ elem: "rect", attrs: { x, y, width, height, rx: 0.75 } });
+const outline = (d: string): IconPart => ({ elem: "path", attrs: { d, ...LINE, "stroke-linecap": "round", "stroke-linejoin": "round" } });
+const solid = (d: string): IconPart => ({ elem: "path", attrs: { d } });
 
 export const LABEL_POSITIONS: Options<"labelPosition"> = [
   { value: "top", label: "Label above", icon: icon(bar(4, 2, 8, 2), box(3.5, 6, 9, 8)) },
@@ -33,9 +29,9 @@ export const LABEL_POSITIONS: Options<"labelPosition"> = [
 ];
 
 export const TEXT_ALIGNMENTS: Options<"align"> = [
-  { value: "left", label: "Align left", icon: TextAlignLeft },
-  { value: "center", label: "Align center", icon: TextAlignCenter },
-  { value: "right", label: "Align right", icon: TextAlignRight },
+  { value: "left", label: "Align left", icon: TextAlignLeftIcon },
+  { value: "center", label: "Align center", icon: TextAlignCenterIcon },
+  { value: "right", label: "Align right", icon: TextAlignRightIcon },
 ];
 
 export const LABEL_SHAPES: Options<"direction"> = [

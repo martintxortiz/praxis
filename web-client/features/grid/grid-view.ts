@@ -4,7 +4,7 @@ import {
   type DockviewApi,
   type DockviewDidDropEvent,
   type DockviewGroupPanel,
-} from "dockview-react";
+} from "dockview";
 import { showToast } from "@/components/ui/toast";
 import { channelDrag, type DraggedChannel } from "@/features/channels/drag";
 import { assetDrag, createAsset, type DraggedAsset } from "@/features/schematic/assets";

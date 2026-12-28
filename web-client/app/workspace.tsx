@@ -1,14 +1,15 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { Dynamic } from "@solidjs/web";
+import { createMemo, createSignal, onCleanup, Show, untrack, type Component } from "solid-js";
 import { PageFrame } from "@/components/page-frame";
 import { ErrorMessage } from "@/components/ui/error-message";
 import { LoadError } from "@/components/ui/load-error";
 import { Loading } from "@/components/ui/loading";
 import { loadNode } from "@/features/nodes/api";
 import type { LeafType, StoredNode } from "@/features/nodes/node";
-import { onNodesRefresh, refreshNodes } from "@/features/nodes/refresh";
+import { onNodesRefresh, refreshNodes } from "@/features/nodes/nodes";
 import type { Result } from "@/lib/result";
 
-type View = ComponentType<{ node: StoredNode }>;
+type View = Component<{ node: StoredNode }>;
 const Empty: View = () => <PageFrame />;
 
 /** The page of each type of workspace, loaded when first needed. A new type needs an entry here, and one in `features/nodes/node.ts`. */
@@ -27,35 +28,50 @@ async function loadWorkspace(id: string): Promise<Result<{ readonly node: Stored
   return { ok: true, value: { node: node.value, View } };
 }
 
-/** Needs the id as its key. */
-export function WorkspacePage({ id }: { id: string }) {
-  const [workspace, setWorkspace] = useState<Awaited<ReturnType<typeof loadWorkspace>>>();
-  useEffect(() => {
-    let isLeft = false;
-    const load = async () => {
-      const loaded = await loadWorkspace(id);
-      if (!isLeft) setWorkspace(loaded);
-    };
-    void load();
-    const stop = onNodesRefresh(load);
-    return () => {
-      isLeft = true;
-      stop();
-    };
-  }, [id]);
+/** The id never changes, because every address has a page of its own. */
+export function WorkspacePage(props: { id: string }) {
+  const id = untrack(() => props.id);
+  const [workspace, setWorkspace] = createSignal<Awaited<ReturnType<typeof loadWorkspace>>>();
+  let isLeft = false;
+  const load = async () => {
+    const loaded = await loadWorkspace(id);
+    if (!isLeft) setWorkspace(loaded);
+  };
+  void load();
+  const stop = onNodesRefresh(load);
+  onCleanup(() => {
+    isLeft = true;
+    stop();
+  });
 
-  if (workspace?.ok) return <workspace.value.View node={workspace.value.node} />;
-  // The API answers 422 when the address does not contain a valid id.
-  const isMissing = workspace?.status === 404 || workspace?.status === 422;
+  const found = createMemo(() => {
+    const loaded = workspace();
+    return loaded?.ok ? loaded.value : null;
+  });
+  const problem = createMemo(() => {
+    const loaded = workspace();
+    return loaded && !loaded.ok ? loaded : null;
+  });
   return (
-    <PageFrame>
-      {!workspace ? (
-        <Loading label="Loading workspace" />
-      ) : isMissing ? (
-        <ErrorMessage text="Workspace not found" />
-      ) : (
-        <LoadError what="workspace" text={workspace.error} onRetry={refreshNodes} />
-      )}
-    </PageFrame>
+    <Show
+      when={found()}
+      fallback={
+        <PageFrame>
+          <Show when={problem()} fallback={<Loading label="Loading workspace" />}>
+            {(problem) => (
+              // The API answers 422 when the address does not contain a valid id.
+              <Show
+                when={problem().status === 404 || problem().status === 422}
+                fallback={<LoadError what="workspace" text={problem().error} onRetry={refreshNodes} />}
+              >
+                <ErrorMessage text="Workspace not found" />
+              </Show>
+            )}
+          </Show>
+        </PageFrame>
+      }
+    >
+      {(found) => <Dynamic component={found().View} node={found().node} />}
+    </Show>
   );
 }

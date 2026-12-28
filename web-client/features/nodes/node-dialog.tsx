@@ -1,7 +1,8 @@
-import { useId, useState, useTransition, type FormEvent } from "react";
+import { createSignal, createUniqueId, Show, untrack } from "solid-js";
 import type { TreeNode } from "@/components/tree/tree";
-import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
-import { FieldRow, SelectControl } from "@/components/ui/form-controls";
+import { DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
+import { FieldRow } from "@/components/ui/form-controls";
+import { SelectControl } from "@/components/ui/select-control";
 import { DIALOG_FIELD, INPUT, SECTION_HEADER } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
@@ -33,181 +34,204 @@ export const notGroupedToast = (name: string, error: string): ToastOptions => ({
   text: error,
 });
 
-/** Creates a node, edits an existing one, or puts existing ones in a new group. */
-export function NodeDialog({
-  isOpen,
-  onOpenChange,
-  treeName,
-  root,
-  edited,
-  grouped,
-  parentId: initialParentId = edited?.parentId ?? root.id,
-  onSaved,
-}: {
-  isOpen: boolean;
-  onOpenChange: (isOpen: boolean) => void;
-  treeName: TreeName;
-  root: RootFolder;
-  edited?: Node;
+/** What the dialog is for. A new object opens a new dialog. */
+export interface NodeDialogTask {
+  readonly edited?: Node;
   /** Items to put in the new node, which is then always a group. */
-  grouped?: readonly TreeNode[];
-  parentId?: string;
-  /** `createdId` is only there for new nodes. */
-  onSaved: (parentId: string, createdId?: string) => void;
-}) {
-  const id = useId();
-  const { tab, hasPages } = NODE_TREES[treeName];
+  readonly grouped?: readonly TreeNode[];
+  readonly parentId?: string;
+}
+
+/** Creates a node, edits an existing one, or puts existing ones in a new group. */
+export function NodeDialog(
+  props: DialogProps & {
+    treeName: TreeName;
+    root: RootFolder;
+    task: NodeDialogTask;
+    /** `createdId` is only there for new nodes. */
+    onSaved: (parentId: string, createdId?: string) => void;
+  },
+) {
+  const id = createUniqueId();
+  const treeName = untrack(() => props.treeName);
+  const task = untrack(() => props.task);
+  const { edited, grouped } = task;
+  const { tab, hasPages, itemName } = NODE_TREES[treeName];
   const options = typeOptions(treeName);
-  const [type, setType] = useState<NodeType>(grouped ? "GROUP" : edited && edited.type !== "ROOT" ? edited.type : options[0].value);
-  // Null until the user chooses, so that the suggestion follows the type.
-  const [chosenDataType, setDataType] = useState<DataType | null>(edited?.dataType ?? null);
-  const [priority, setPriority] = useState<Priority>(edited?.priority ?? "normal");
-  const [chosenParentId, setParentId] = useState(initialParentId);
-  // Null until the user types, so that the suggestions follow the chosen type.
-  const [typedKey, setTypedKey] = useState(edited ? edited.key : null);
-  const [typedName, setTypedName] = useState(edited ? edited.name : null);
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startSaving] = useTransition();
-  const isOpenRef = useIsOpenRef(isOpen);
-
-  const dataType = chosenDataType ?? (type === "COMMAND" ? "bool" : "float");
-  const typeLabel = NODE_TYPES[type].label;
-  /** The key of a channel is also its name. Channels that were made without a key only have a name. */
-  const hasKey = isChannelType(type) && (!edited || edited.key !== "");
-  const key = typedKey ?? toChannelKey(`untitled_${typeLabel.toLowerCase()}`);
-  const name = hasKey ? key : (typedName ?? `Untitled ${typeLabel}`);
   const excludedIds = edited ? [edited.id] : grouped?.map((node) => node.id);
-  // The folder may have been removed while the dialog was open.
-  const parentId = hasFolder(root, chosenParentId, excludedIds) ? chosenParentId : root.id;
-  const canSave = name.trim() !== "" && (Boolean(edited) || !hasKey || isChannelKey(key)) && !isPending;
 
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!canSave) return;
-    const data = new FormData(e.currentTarget);
-    const form = { name, parentId, description: String(data.get("description")), unit: String(data.get("unit") ?? ""), dataType, priority };
-    setError(null);
-    startSaving(async () => {
-      const saving = edited ? updateNode(edited.id, form) : createNode({ ...form, type, key });
-      const result = await saving.catch(() => CONNECTION_LOST);
-      if (!result.ok) {
-        if (isOpenRef.current) setError(result.error);
-        else showToast(notSavedToast(edited ? "save" : "create", name, result.error));
-        return;
-      }
-      if (grouped && result.value) {
-        const moved = await moveNodes(
-          grouped.map((node) => node.id),
-          result.value,
-        ).catch(() => CONNECTION_LOST);
-        // The group exists by now, so trying again here would make a second one.
-        if (!moved.ok) showToast(notGroupedToast(name, moved.error));
-      }
-      if (edited) showToast(updatedToast(treeName, type, name));
-      onSaved(parentId, result.value);
-      // Whoever closed the dialog in the meantime went on with something else.
-      if (result.value && type !== "GROUP" && hasPages && isOpenRef.current) navigate(itemPath(tab, result.value));
-      if (isOpenRef.current) onOpenChange(false); // Otherwise this could close a dialog that was opened later.
-    });
+  const [type, setType] = createSignal<NodeType>(grouped ? "GROUP" : edited && edited.type !== "ROOT" ? edited.type : options[0].value);
+  // Undefined until the user chooses or types, so that the suggestions follow the type.
+  const [chosenDataType, setDataType] = createSignal<DataType | undefined>(edited?.dataType ?? undefined);
+  const [typedKey, setTypedKey] = createSignal(edited?.key);
+  const [typedName, setTypedName] = createSignal(edited?.name);
+  const [priority, setPriority] = createSignal<Priority>(edited?.priority ?? "normal");
+  const [chosenParentId, setParentId] = createSignal(task.parentId ?? edited?.parentId);
+  const [error, setError] = createSignal<string | null>(null);
+  const [isPending, setPending] = createSignal(false);
+
+  const dataType = () => chosenDataType() ?? (type() === "COMMAND" ? "bool" : "float");
+  /** The key of a channel is also its name. Channels that were made without a key only have a name. */
+  const hasKey = () => isChannelType(type()) && edited?.key !== "";
+  const key = () => typedKey() ?? toChannelKey(`untitled_${NODE_TYPES[type()].label.toLowerCase()}`);
+  const name = () => (hasKey() ? key() : (typedName() ?? `Untitled ${NODE_TYPES[type()].label}`));
+  /** The top folder unless another one was chosen, which may have been removed while the dialog was open. */
+  const parentId = () => {
+    const chosen = chosenParentId();
+    return chosen && hasFolder(props.root, chosen, excludedIds) ? chosen : props.root.id;
+  };
+  const canSave = () => name().trim() !== "" && (Boolean(edited) || !hasKey() || isChannelKey(key())) && !isPending();
+
+  const rename = (input: HTMLInputElement) => {
+    if (!hasKey()) return setTypedName(input.value);
+    const next = toChannelKey(input.value);
+    if (next !== input.value) input.value = next; // Setting the same key again would leave what was typed.
+    setTypedKey(next);
   };
 
-  const title = edited ? (
-    <>
-      Edit <span className="font-bold">{edited.name}</span>
-    </>
-  ) : grouped ? (
-    <>
-      Group <span className="font-bold">{grouped.length === 1 ? grouped[0].name : `${grouped.length} items`}</span>
-    </>
-  ) : (
-    `Create new ${NODE_TREES[treeName].itemName}`
-  );
+  const save = async (form: HTMLFormElement) => {
+    const data = new FormData(form);
+    const input = {
+      name: name(),
+      parentId: parentId(),
+      description: String(data.get("description")),
+      unit: String(data.get("unit") ?? ""),
+      dataType: dataType(),
+      priority: priority(),
+    };
+    const saving = edited ? updateNode(edited.id, input) : createNode({ ...input, type: type(), key: key() });
+    const result = await saving.catch(() => CONNECTION_LOST);
+    if (!result.ok) {
+      if (props.isOpen) setError(result.error);
+      else showToast(notSavedToast(edited ? "save" : "create", input.name, result.error));
+      return;
+    }
+    if (grouped && result.value) {
+      const ids = grouped.map((node) => node.id);
+      const moved = await moveNodes(ids, result.value).catch(() => CONNECTION_LOST);
+      // The group exists by now, so trying again here would make a second one.
+      if (!moved.ok) showToast(notGroupedToast(input.name, moved.error));
+    }
+    if (edited) showToast(updatedToast(treeName, type(), input.name));
+    props.onSaved(input.parentId, result.value);
+    if (!props.isOpen) return; // Whoever closed the dialog in the meantime went on with something else.
+    if (result.value && type() !== "GROUP" && hasPages) navigate(itemPath(tab, result.value));
+    props.onClose();
+  };
+
+  const submit = async (e: SubmitEvent & { readonly currentTarget: HTMLFormElement }) => {
+    e.preventDefault();
+    if (!canSave()) return;
+    setError(null);
+    setPending(true);
+    await save(e.currentTarget);
+    setPending(false);
+  };
+
+  /** What the dialog is about, unless that is a new node. */
+  const subject = edited?.name ?? (grouped?.length === 1 ? grouped[0].name : grouped && `${grouped.length} items`);
 
   return (
-    <ModalDialog open={isOpen} onOpenChange={onOpenChange} title={title}>
-      <form onSubmit={submit} className="flex flex-1 flex-col">
-        <div className="flex flex-1 flex-col gap-2 pt-2">
-          <h3 className={HEADING}>Properties</h3>
+    <ModalDialog
+      isOpen={props.isOpen}
+      onClose={props.onClose}
+      title={
+        <Show when={subject !== undefined} fallback={`Create new ${itemName}`}>
+          {edited ? "Edit" : "Group"} <span class="font-bold">{subject}</span>
+        </Show>
+      }
+    >
+      <form onSubmit={(e) => void submit(e)} class="flex flex-1 flex-col">
+        <div class="flex flex-1 flex-col gap-2 pt-2">
+          <h3 class={HEADING}>Properties</h3>
           <FieldRow label="Type" id={`${id}type`} isRequired>
             <SelectControl
               id={`${id}type`}
               label="Type"
               options={options}
-              value={type}
+              value={type()}
               disabled={Boolean(edited ?? grouped)}
               surface={DIALOG_FIELD}
               onChange={setType}
             />
           </FieldRow>
-          {isChannelType(type) && (
+          <Show when={isChannelType(type())}>
             <FieldRow label="Data type" id={`${id}data-type`} isRequired>
               <SelectControl
                 id={`${id}data-type`}
                 label="Data type"
                 options={DATA_TYPE_OPTIONS}
-                value={dataType}
+                value={dataType()}
                 disabled={Boolean(edited?.dataType)}
                 surface={DIALOG_FIELD}
                 onChange={setDataType}
               />
             </FieldRow>
-          )}
-          <FieldRow label="Name" id={`${id}name`} isRequired={!hasKey || !edited}>
+          </Show>
+          <FieldRow label="Name" id={`${id}name`} isRequired={!hasKey() || !edited}>
             <input
               id={`${id}name`}
               type="text"
               required
-              disabled={hasKey && Boolean(edited)}
-              data-autofocus
-              autoComplete="off"
-              spellCheck={!hasKey}
-              value={name}
-              onChange={(e) => (hasKey ? setTypedKey(toChannelKey(e.target.value)) : setTypedName(e.target.value))}
-              onFocus={(e) => (hasKey ? typedKey : typedName) === null && e.currentTarget.select()} // Typing replaces a suggestion.
-              className={cn(TEXT_FIELD, "h-7", hasKey && "font-mono")}
+              disabled={hasKey() && Boolean(edited)}
+              data-autofocus=""
+              autocomplete="off"
+              spellcheck={hasKey() ? "false" : "true"}
+              value={name()}
+              onInput={(e) => rename(e.currentTarget)}
+              onFocus={(e) => {
+                if ((hasKey() ? typedKey() : typedName()) === undefined) e.currentTarget.select(); // Typing replaces a suggestion.
+              }}
+              class={cn(TEXT_FIELD, "h-7", hasKey() && "font-mono")}
             />
           </FieldRow>
-          {hasUnit(type, dataType) && (
+          <Show when={hasUnit(type(), dataType())}>
             <FieldRow label="Unit" id={`${id}unit`}>
               <input
                 id={`${id}unit`}
                 type="text"
                 name="unit"
-                autoComplete="off"
-                spellCheck={false}
-                defaultValue={edited?.unit}
-                className={cn(TEXT_FIELD, "h-7")}
+                autocomplete="off"
+                spellcheck="false"
+                defaultValue={edited?.unit ?? ""}
+                class={cn(TEXT_FIELD, "h-7")}
               />
             </FieldRow>
-          )}
-          {type === "COMMAND" && (
+          </Show>
+          <Show when={type() === "COMMAND"}>
             <FieldRow label="Priority" id={`${id}priority`}>
               <SelectControl
                 id={`${id}priority`}
                 label="Priority"
                 options={PRIORITY_OPTIONS}
-                value={priority}
+                value={priority()}
                 surface={DIALOG_FIELD}
                 onChange={setPriority}
               />
             </FieldRow>
-          )}
+          </Show>
           <FieldRow label="Description" id={`${id}description`}>
             <textarea
               id={`${id}description`}
               name="description"
               rows={2}
-              defaultValue={edited?.description}
-              className={cn(TEXT_FIELD, "resize-none py-1")}
+              defaultValue={edited?.description ?? ""}
+              class={cn(TEXT_FIELD, "resize-none py-1")}
             />
           </FieldRow>
 
-          <h3 className={cn(HEADING, "mt-2")}>Location</h3>
-          <FieldRow label="Save in" isRequired className="min-h-28 flex-1 [contain:size]">
-            <FolderPicker root={root} value={parentId} excludedIds={excludedIds} onChange={setParentId} />
+          <h3 class={cn(HEADING, "mt-2")}>Location</h3>
+          <FieldRow label="Save in" isRequired class="min-h-28 flex-1 [contain:size]">
+            <FolderPicker root={props.root} value={parentId()} excludedIds={excludedIds} onChange={setParentId} />
           </FieldRow>
         </div>
-        <DialogFooter submitLabel={edited ? "Save" : "Create"} message={error} disabled={!canSave} pending={isPending} />
+        <DialogFooter
+          submitLabel={edited ? "Save" : "Create"}
+          onClose={props.onClose}
+          message={error()}
+          disabled={!canSave()}
+          pending={isPending()}
+        />
       </form>
     </ModalDialog>
   );

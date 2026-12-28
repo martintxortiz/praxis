@@ -12,27 +12,27 @@ npm run build   # also checks the types
 
 ## Where things are
 
-| Folder        | What is in it                                                                      | May import from          |
-| ------------- | ---------------------------------------------------------------------------------- | ------------------------ |
-| `app/`        | Addresses and pages. Only puts features together.                                  | everything               |
+| Folder        | What is in it                                                                      | May import from           |
+| ------------- | ---------------------------------------------------------------------------------- | ------------------------- |
+| `app/`        | Addresses and pages. Only puts features together.                                  | everything                |
 | `features/`   | One folder for each part of the product, with its data, its logic and its screens. | features, components, lib |
-| `components/` | Building blocks that know nothing about Praxis: buttons, dialogs, the tree.        | lib                      |
-| `lib/`        | Small functions without any screen: storage, colors, addresses, checking values.   | nothing                  |
+| `components/` | Building blocks that know nothing about Praxis: buttons, dialogs, the tree.        | lib                       |
+| `lib/`        | Small functions without any screen: storage, colors, addresses, checking values.   | nothing                   |
 
-| Feature     | What it does                                                                                                    |
-| ----------- | --------------------------------------------------------------------------------------------------------------- |
-| `nodes`     | Everything stored in a tree: workspaces, channels and folders. Loads and changes them through the API.          |
+| Feature     | What it does                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `nodes`     | Everything stored in a tree: workspaces, channels and folders. Loads and changes them through the API.                         |
 | `channels`  | Live values from the API (`telemetry.ts`, `live.ts`), recorded values (`history.ts`), sending commands, and dragging channels. |
-| `events`    | The bar at the bottom, with the events and alerts of each system. |
-| `schematic` | The schematic workspace, see below.                                                                             |
-| `grid`      | The grid workspace, which is divided into tiles with charts. It uses the editor of the schematic. |
-| `auth`      | The login page and the account menu. |
-| `shell`     | Header with the connection status, and sidebar.                                                                 |
-| `runs`      | The Runs panel. It is empty, because the API does not record runs. |
+| `events`    | The bar at the bottom, with the events and alerts of each system.                                                              |
+| `schematic` | The schematic workspace, see below.                                                                                            |
+| `grid`      | The grid workspace, which is divided into tiles with charts. It uses the editor of the schematic.                              |
+| `auth`      | The login page and the account menu.                                                                                           |
+| `shell`     | Header with the connection status, and sidebar.                                                                                |
+| `runs`      | The Runs panel. It is empty, because the API does not record runs.                                                             |
 
 ## How data flows
 
-- **Reading:** `nodes/nodes-context.tsx` loads the trees. Any component reads them with `useNodes("Channels")`.
+- **Reading:** `nodes/nodes.ts` loads the trees. Any component reads them with `nodesOf("Channels")`.
 - **Changing:** a component calls a function in `nodes/actions.ts` or `schematic/save.ts`. It calls the API, and refreshes the trees. The API checks the input.
 - **From the browser to the API:** everything goes to `/api/v1` at the address of the page. `proxy` in `vite.config.ts` passes it on during development, and the `Caddyfile` in production.
 - **Login:** the API sets a cookie that scripts cannot read. `nodes/api.ts` shows the login when the API answers 401.
@@ -43,17 +43,26 @@ npm run build   # also checks the types
 
 Data from outside (the API, browser storage, a drop, a file) is `unknown` until a function in the code has checked it.
 
+## Solid in short
+
+A component is a function that runs once. After that, only the expressions that read a changed value run again.
+
+- Read a prop as `props.name` where it is used. Taking it apart (`{ name }`) reads it once and it never changes again. `npm run lint` reports this.
+- `untrack(() => props.name)` says that a prop is read once on purpose.
+- Use `<Show>` and `<For>` for conditions and lists, not `if` and `map`. They keep the elements that did not change.
+- Something that is not made with Solid, such as telemetry or the editor, becomes reactive with `follow` in `lib/follow.ts`.
+
 ## The schematic
 
-| Folder     | Job                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------- |
-| `model/`   | What a schematic is, and how it is loaded and saved.                                   |
-| `widgets/` | One file for each kind of widget.                                                      |
-| `symbols/` | The symbol library, and reading SVG.                                                   |
-| `routing/` | Finds the path of a connection.                                                        |
+| Folder     | Job                                                                                     |
+| ---------- | --------------------------------------------------------------------------------------- |
+| `model/`   | What a schematic is, and how it is loaded and saved.                                    |
+| `widgets/` | One file for each kind of widget.                                                       |
+| `symbols/` | The symbol library, and reading SVG.                                                    |
+| `routing/` | Finds the path of a connection.                                                         |
 | `editing/` | `SchematicEditor`: the document, the selection, undo and saving. No screen, no browser. |
-| `canvas/`  | Draws the editor's state, and turns the mouse and keyboard into calls to the editor.   |
-| `panels/`  | The panel on the right: assets and properties.                                         |
+| `canvas/`  | Draws the editor's state, and turns the mouse and keyboard into calls to the editor.    |
+| `panels/`  | The panel on the right: assets and properties.                                          |
 
 Every change goes the same way. `canvas/` or `panels/` calls a method of `SchematicEditor`. The editor creates a new state, and that state is drawn and saved.
 While something is dragged the editor only shows a preview. The document changes once, on the drop.

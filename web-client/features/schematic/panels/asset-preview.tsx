@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { For, Show } from "solid-js";
 import type { Asset } from "../assets";
 import { COLORS, CORNER_RADIUS, FONT_FAMILY } from "../model/style";
 import { svgMatrix } from "../symbols/svg";
@@ -10,33 +11,33 @@ import type { WidgetKind } from "../widgets/registry";
 
 const card = (y: number, height: number) => <rect y={y} width="44" height={height} rx={CORNER_RADIUS} fill="var(--color-surface-hover)" />;
 const text = (x: number, y: number, size: number, color: string, content: string) => (
-  <text x={x} y={y} textAnchor="middle" fill={color} fontFamily={FONT_FAMILY} fontSize={size}>
+  <text x={x} y={y} text-anchor="middle" fill={color} font-family={FONT_FAMILY} font-size={`${size}`}>
     {content}
   </text>
 );
 
 /** One picture for each kind of widget. Symbols have their own drawing. */
-const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
-  box: <rect x="12.5" y="-1.5" width="19" height="25" rx="1.5" fill="none" stroke={COLORS.line} strokeWidth="1.5" />,
-  label: (
+const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, () => JSX.Element> = {
+  box: () => <rect x="12.5" y="-1.5" width="19" height="25" rx="1.5" fill="none" stroke={COLORS.line} stroke-width="1.5" />,
+  label: () => (
     <>
       {card(0, 22)}
       {text(22, 14.5, 10, COLORS.text, "ABC")}
     </>
   ),
-  channel: (
+  channel: () => (
     <>
       {card(0, 22)}
       {text(22, 14.5, 10, COLORS.text, "00.0")}
     </>
   ),
-  chart: (
+  chart: () => (
     <>
       {card(0, 22)}
-      <path d="M4 15L11 9L17 13L25 5L32 11L40 7" fill="none" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M4 15L11 9L17 13L25 5L32 11L40 7" fill="none" stroke="var(--color-accent)" stroke-width="1.5" stroke-linejoin="round" />
     </>
   ),
-  toggle: (
+  toggle: () => (
     <>
       {card(3, 16)}
       <rect x="22" y="3" width="22" height="16" rx="2" fill="var(--color-surface-raised)" />
@@ -44,13 +45,13 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
       {text(33, 13.5, 7, COLORS.text, "OFF")}
     </>
   ),
-  button: (
+  button: () => (
     <>
       {card(3, 16)}
       {text(22, 13.5, 7, COLORS.text, "PUSH")}
     </>
   ),
-  sequence: (
+  sequence: () => (
     <>
       {card(2, 18)}
       <rect x="3" y="5" width="11" height="12" rx="2" fill={SEQUENCE_COLORS.paused} />
@@ -62,34 +63,37 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
 };
 
 /** The picture of an asset in the assets panel. */
-export function AssetPreview({ asset }: { asset: Asset }) {
-  if (asset.symbol) return <SymbolPreview symbol={asset.symbol} className="size-7 shrink-0" />;
-  if (asset.kind === "symbol") return null;
-  return (
-    <svg viewBox="0 0 44 22" aria-hidden="true" className="h-5.5 w-11 shrink-0 overflow-visible">
-      {PREVIEWS[asset.kind]}
-    </svg>
-  );
-}
+export const AssetPreview = (props: { asset: Asset }) => (
+  <Show
+    when={props.asset.symbol}
+    fallback={
+      <svg viewBox="0 0 44 22" aria-hidden="true" class="h-5.5 w-11 shrink-0 overflow-visible">
+        {props.asset.kind !== "symbol" && PREVIEWS[props.asset.kind]()}
+      </svg>
+    }
+  >
+    {(symbol) => <SymbolPreview symbol={symbol()} class="size-7 shrink-0" />}
+  </Show>
+);
+
+const paint = (value: string) => (value === "currentColor" ? COLORS.line : value);
 
 /** Draws a symbol as SVG. `currentColor` becomes the color of lines on the canvas. */
-export function SymbolPreview({ symbol: { drawing, previewViewBox }, className }: { symbol: SchematicSymbol; className: string }) {
-  const paint = (value: string) => (value === "currentColor" ? COLORS.line : value);
-  return (
-    <svg viewBox={previewViewBox} aria-hidden="true" className={className}>
-      {drawing.shapes.map((shape, index) => (
+export const SymbolPreview = (props: { symbol: SchematicSymbol; class: string }) => (
+  <svg viewBox={props.symbol.previewViewBox} aria-hidden="true" class={props.class}>
+    <For each={props.symbol.drawing.shapes}>
+      {(shape) => (
         <path
-          key={index}
           d={shape.d}
           transform={svgMatrix(shape.matrix)}
           fill={paint(shape.fill)}
           stroke={paint(shape.stroke)}
-          strokeWidth={shape.strokeWidth ?? drawing.strokeWidth}
-          strokeDasharray={shape.dash.join(" ") || undefined}
-          strokeLinecap={shape.cap}
-          strokeLinejoin={shape.join}
+          stroke-width={shape.strokeWidth ?? props.symbol.drawing.strokeWidth}
+          stroke-dasharray={shape.dash.join(" ") || undefined}
+          stroke-linecap={shape.cap}
+          stroke-linejoin={shape.join}
         />
-      ))}
-    </svg>
-  );
-}
+      )}
+    </For>
+  </svg>
+);

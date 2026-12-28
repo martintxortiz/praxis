@@ -1,6 +1,8 @@
-import { ContextMenu } from "@base-ui/react/context-menu";
-import { AddAlt, Box, ChevronRight, Copy, Edit, FolderAdd, Send, Share } from "@carbon/icons-react";
-import { MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";
+import { ContextMenu } from "@kobalte/core/context-menu";
+import { Show, untrack } from "solid-js";
+import { Icon } from "@/components/ui/icon";
+import { AddAltIcon, BoxIcon, ChevronRightIcon, CopyIcon, EditIcon, FolderAddIcon, SendIcon, ShareIcon } from "@/components/ui/icons";
+import { MENU, MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";
 import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 import type { TreeNode } from "./tree";
@@ -18,60 +20,63 @@ export interface TreeActions {
 export type CopiedField = "name" | "path" | "id";
 
 /** The context menu of a tree. */
-export function TreeMenu({
-  nodes,
-  onCopy,
-  onCreate,
-  onSend,
-  onEdit,
-  onGroup,
-  onArchive,
-}: TreeActions & {
+export function TreeMenu(props: {
   /** The rows the menu is for. None when it was opened on the empty space below them. */
   nodes: readonly TreeNode[];
+  actions: TreeActions;
   onCopy: (nodes: readonly TreeNode[], field: CopiedField) => void;
 }) {
-  const single = nodes.length === 1 ? nodes[0] : null;
-  const count = single ? "" : ` ${nodes.length} items`;
-  const plural = single ? "" : "s";
+  const single = () => (props.nodes.length === 1 ? props.nodes[0] : undefined);
+  const count = () => (single() ? "" : ` ${props.nodes.length} items`);
+  const plural = () => (single() ? "" : "s");
+  const { onCreate, onSend, onEdit, onGroup, onArchive } = untrack(() => props.actions);
 
-  if (nodes.length === 0) {
-    return (
-      <MenuPopup className="min-w-50">
-        <MenuItem icon={AddAlt} label="New item" onClick={() => onCreate?.()} />
-      </MenuPopup>
-    );
-  }
   return (
-    <MenuPopup className="min-w-50">
-      {single && onCreate && (
-        <>
-          <MenuItem icon={AddAlt} label="New item" onClick={() => onCreate(single.isGroup ? single.id : single.parentId)} />
+    <MenuPopup class="min-w-50">
+      <Show
+        when={props.nodes.length > 0}
+        fallback={<MenuItem icon={AddAltIcon} label="New item" disabled={!onCreate} onSelect={() => onCreate?.()} />}
+      >
+        <Show when={onCreate && single()}>
+          {(node) => (
+            <>
+              <MenuItem icon={AddAltIcon} label="New item" onSelect={() => onCreate?.(node().isGroup ? node().id : node().parentId)} />
+              <MenuSeparator />
+            </>
+          )}
+        </Show>
+        <Show when={onSend && single()?.canSend && single()}>
+          {(node) => <MenuItem icon={SendIcon} label="Send command" onSelect={() => onSend?.(node())} />}
+        </Show>
+        <Show when={onEdit && single()}>{(node) => <MenuItem icon={EditIcon} label="Edit" shortcut="F2" onSelect={() => onEdit?.(node())} />}</Show>
+        <Show when={onGroup}>
+          <MenuItem icon={FolderAddIcon} label={`Group${count()}`} onSelect={() => onGroup?.(props.nodes)} />
+        </Show>
+        <Show when={onArchive}>
+          <MenuItem icon={BoxIcon} label={`Archive${count()}`} onSelect={() => onArchive?.(props.nodes)} />
           <MenuSeparator />
-        </>
-      )}
-      {single?.canSend && onSend && <MenuItem icon={Send} label="Send command" onClick={() => onSend(single)} />}
-      {single && onEdit && <MenuItem icon={Edit} label="Edit" shortcut="F2" onClick={() => onEdit(single)} />}
-      {onGroup && <MenuItem icon={FolderAdd} label={`Group${count}`} onClick={() => onGroup(nodes)} />}
-      {onArchive && (
-        <>
-          <MenuItem icon={Box} label={`Archive${count}`} onClick={() => onArchive(nodes)} />
-          <MenuSeparator />
-        </>
-      )}
-      <MenuItem icon={Share} label={`Share${count}`} disabled />
-      <ContextMenu.SubmenuRoot>
-        <ContextMenu.SubmenuTrigger className={cn(POPUP_ITEM, "data-[popup-open]:bg-surface-raised-hover")}>
-          <Copy size={16} className={POPUP_ICON} />
-          <span className="whitespace-nowrap">Copy</span>
-          <ChevronRight size={16} className="ml-auto shrink-0 text-neutral-400 group-data-[highlighted]:text-neutral-300" />
-        </ContextMenu.SubmenuTrigger>
-        <MenuPopup className="min-w-36" sideOffset={8} alignOffset={-4}>
-          <MenuItem icon={Copy} label={`Name${plural}`} shortcut={isMac() ? "⌘C" : "Ctrl+C"} onClick={() => onCopy(nodes, "name")} />
-          <MenuItem icon={Copy} label={`Path${plural}`} onClick={() => onCopy(nodes, "path")} />
-          <MenuItem icon={Copy} label={`ID${plural}`} onClick={() => onCopy(nodes, "id")} />
-        </MenuPopup>
-      </ContextMenu.SubmenuRoot>
+        </Show>
+        <MenuItem icon={ShareIcon} label={`Share${count()}`} disabled />
+        <ContextMenu.Sub gutter={8} shift={-4}>
+          <ContextMenu.SubTrigger class={cn(POPUP_ITEM, "data-[expanded]:bg-surface-raised-hover")}>
+            <Icon icon={CopyIcon} class={POPUP_ICON} />
+            <span class="whitespace-nowrap">Copy</span>
+            <Icon icon={ChevronRightIcon} class="ml-auto text-neutral-400 group-data-[highlighted]:text-neutral-300" />
+          </ContextMenu.SubTrigger>
+          <ContextMenu.Portal>
+            <ContextMenu.SubContent class={cn(MENU, "min-w-36")}>
+              <MenuItem
+                icon={CopyIcon}
+                label={`Name${plural()}`}
+                shortcut={isMac() ? "⌘C" : "Ctrl+C"}
+                onSelect={() => props.onCopy(props.nodes, "name")}
+              />
+              <MenuItem icon={CopyIcon} label={`Path${plural()}`} onSelect={() => props.onCopy(props.nodes, "path")} />
+              <MenuItem icon={CopyIcon} label={`ID${plural()}`} onSelect={() => props.onCopy(props.nodes, "id")} />
+            </ContextMenu.SubContent>
+          </ContextMenu.Portal>
+        </ContextMenu.Sub>
+      </Show>
     </MenuPopup>
   );
 }

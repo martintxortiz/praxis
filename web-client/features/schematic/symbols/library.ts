@@ -33,7 +33,7 @@ function setCustom(next: ReadonlyMap<string, SchematicSymbol>): boolean {
 if (typeof window !== "undefined") subscribeStored(STORAGE_KEY, () => showCustom(readCustom()));
 
 export const symbolLibrary = {
-  /** `list` returns the same array until something changes, so React can subscribe to it. */
+  /** `list` returns the same array until something changes, so what shows it only updates then. */
   list: () => list,
   listBuiltIn: () => builtInList,
   get: (id: string) => all.get(id),

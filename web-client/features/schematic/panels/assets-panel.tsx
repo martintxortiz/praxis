@@ -1,16 +1,29 @@
-import { ContextMenu } from "@base-ui/react/context-menu";
-import { Add, ChevronRight, CollapseAll, Download, Edit, Folder, Reset, TrashCan, Upload } from "@carbon/icons-react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { ContextMenu } from "@kobalte/core/context-menu";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createDialog } from "@/components/ui/dialog";
+import { Icon } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
+import {
+  AddIcon,
+  ChevronRightIcon,
+  CollapseAllIcon,
+  DownloadIcon,
+  EditIcon,
+  FolderIcon,
+  ResetIcon,
+  TrashCanIcon,
+  UploadIcon,
+} from "@/components/ui/icons";
 import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
-import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { FOCUS_RING } from "@/components/ui/styles";
+import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { downloadText } from "@/lib/files";
+import { follow } from "@/lib/follow";
 import { parseJson, toggled } from "@/lib/values";
 import { assetDrag, findAssets, type Asset } from "../assets";
 import type { EditorView } from "../editor-view";
@@ -22,38 +35,39 @@ import { SymbolDialog, removeSymbol, saveSymbols } from "./symbol-dialog";
 const INDENT = treeIndent(0);
 
 /** Lists everything that can be put on the workspace, by dragging or clicking. SVG and JSON files can be dropped here to add symbols to schematics. */
-export function AssetsPanel({ view }: { view: EditorView }) {
+export function AssetsPanel(props: { view: EditorView }) {
+  const view = untrack(() => props.view);
   const { type } = view.editor;
   const hasSymbols = type === "schematic";
-  const symbols = useSyncExternalStore(symbolLibrary.subscribe, symbolLibrary.list, symbolLibrary.listBuiltIn);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
-  const [closedFolders, setClosedFolders] = useState<ReadonlySet<string>>(new Set());
-  const [dialog, setDialog] = useState<{ readonly isOpen: boolean; readonly symbol?: SchematicSymbol }>({ isOpen: false });
+  const symbols = follow(symbolLibrary.subscribe, symbolLibrary.list);
+  let fileInput: HTMLInputElement | undefined;
+  const [query, setQuery] = createSignal("");
+  const [closedFolders, setClosedFolders] = createSignal<ReadonlySet<string>>(new Set());
+  const [dialog, openDialog] = createDialog<SchematicSymbol | undefined>();
 
-  const isSearching = query.trim() !== "";
-  const folders = findAssets(type, symbols, query);
-  const folderNames = [...findAssets(type, symbols).keys()];
-  const hasOpenFolder = folderNames.some((name) => !closedFolders.has(name));
+  const isSearching = () => query().trim() !== "";
+  const folders = createMemo(() => [...findAssets(type, symbols(), query())]);
+  const folderNames = createMemo(() => [...findAssets(type, symbols()).keys()]);
+  const hasOpenFolder = () => folderNames().some((name) => !closedFolders().has(name));
 
   const importFiles = async (files: FileList) => showToast(importToast(await importSymbols([...files])));
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      class="flex min-h-0 flex-1 flex-col"
       onDragOver={(e) => {
-        if (!hasSymbols || !e.dataTransfer.types.includes("Files")) return;
+        if (!hasSymbols || !e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
       }}
       onDrop={(e) => {
-        if (!hasSymbols || e.dataTransfer.files.length === 0) return;
+        if (!hasSymbols || !e.dataTransfer?.files.length) return;
         e.preventDefault();
         void importFiles(e.dataTransfer.files);
       }}
     >
       <input
-        ref={fileInputRef}
+        ref={(element) => (fileInput = element)}
         type="file"
         accept=".svg,.json,image/svg+xml,application/json"
         multiple
@@ -65,121 +79,139 @@ export function AssetsPanel({ view }: { view: EditorView }) {
         }}
       />
 
-      <SearchHeader label="Search assets" query={query} onQueryChange={setQuery}>
+      <SearchHeader label="Search assets" query={query()} onQueryChange={setQuery}>
         <IconButton
-          icon={CollapseAll}
-          label={hasOpenFolder ? "Collapse all" : "Expand all"}
+          icon={CollapseAllIcon}
+          label={hasOpenFolder() ? "Collapse all" : "Expand all"}
           onClick={() => {
             setQuery("");
-            setClosedFolders(new Set(hasOpenFolder ? folderNames : []));
+            setClosedFolders(new Set(hasOpenFolder() ? folderNames() : []));
           }}
         />
-        {hasSymbols && (
-          <>
-            <IconButton icon={Upload} label="Import symbols" onClick={() => fileInputRef.current?.click()} />
-            <IconButton icon={Download} label="Export symbols" onClick={() => exportSymbols("praxis-symbols", symbols)} />
-            <IconButton icon={Add} label="New symbol" onClick={() => setDialog({ isOpen: true })} />
-          </>
-        )}
+        <Show when={hasSymbols}>
+          <IconButton icon={UploadIcon} label="Import symbols" onClick={() => fileInput?.click()} />
+          <IconButton icon={DownloadIcon} label="Export symbols" onClick={() => exportSymbols("praxis-symbols", symbols())} />
+          <IconButton icon={AddIcon} label="New symbol" onClick={() => openDialog(undefined)} />
+        </Show>
       </SearchHeader>
 
-      {folders.size === 0 ? (
-        <div role="status" className="px-2.5 py-2 text-[13px] text-neutral-400">
-          No matches
-        </div>
-      ) : (
-        <ScrollArea className="px-1 pt-px pb-1 scroll-py-px">
-          <div className="flex flex-col gap-px">
-            {[...folders].map(([name, assets]) => {
-              const isOpen = isSearching || !closedFolders.has(name);
-              return (
-                <div key={name} className="flex flex-col gap-px">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => !isSearching && setClosedFolders(toggled(closedFolders, name))}
-                    style={{ paddingLeft: INDENT }}
-                    className={cn(TREE_ROW, "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200")}
-                  >
-                    <span className="flex shrink-0 items-center gap-0.5">
-                      <ChevronRight size={16} className={cn("shrink-0 text-neutral-500", isOpen && "rotate-90")} />
-                      <Folder size={16} className="shrink-0 text-neutral-400" />
-                    </span>
-                    <OverflowText>{name}</OverflowText>
-                  </button>
-                  {isOpen && (
-                    <TreeBranch indent={INDENT}>
-                      <div role="group" aria-label={name} style={{ paddingLeft: treeIndent(1) }} className="flex flex-wrap gap-0.5 py-0.5 pr-1">
-                        {assets.map((asset) => (
-                          <AssetTile
-                            key={asset.symbol?.id ?? asset.kind}
-                            asset={asset}
-                            onAdd={() => view.addAsset({ kind: asset.kind, symbolId: asset.symbol?.id })}
-                            onEdit={(symbol) => setDialog({ isOpen: true, symbol })}
-                          />
-                        ))}
-                      </div>
-                    </TreeBranch>
-                  )}
-                </div>
-              );
-            })}
+      <Show
+        when={folders().length > 0}
+        fallback={
+          <div role="status" class="px-2.5 py-2 text-[13px] text-neutral-400">
+            No matches
+          </div>
+        }
+      >
+        <ScrollArea class="px-1 pt-px pb-1 scroll-py-px">
+          <div class="flex flex-col gap-px">
+            <For each={folders()} keyed={([name]) => name}>
+              {(folder) => {
+                const name = () => folder()[0];
+                const isOpen = () => isSearching() || !closedFolders().has(name());
+                return (
+                  <div class="flex flex-col gap-px">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen() ? "true" : "false"}
+                      onClick={() => !isSearching() && setClosedFolders(toggled(closedFolders(), name()))}
+                      style={{ "padding-left": `${INDENT}px` }}
+                      class={cn(TREE_ROW, "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200")}
+                    >
+                      <span class="flex shrink-0 items-center gap-0.5">
+                        <Icon icon={ChevronRightIcon} class={cn("text-neutral-500", isOpen() && "rotate-90")} />
+                        <Icon icon={FolderIcon} class="text-neutral-400" />
+                      </span>
+                      <OverflowText>{name()}</OverflowText>
+                    </button>
+                    <Show when={isOpen()}>
+                      <TreeBranch indent={INDENT}>
+                        <div
+                          role="group"
+                          aria-label={name()}
+                          style={{ "padding-left": `${treeIndent(1)}px` }}
+                          class="flex flex-wrap gap-0.5 py-0.5 pr-1"
+                        >
+                          {/* The key changes with the drawing, because a tile shows one that never changes. */}
+                          <For each={folder()[1]} keyed={({ kind, symbol }) => symbol ?? kind}>
+                            {(asset) => (
+                              <AssetTile
+                                asset={asset()}
+                                onAdd={() => view.addAsset({ kind: asset().kind, symbolId: asset().symbol?.id })}
+                                onEdit={openDialog}
+                              />
+                            )}
+                          </For>
+                        </div>
+                      </TreeBranch>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
           </div>
         </ScrollArea>
-      )}
+      </Show>
 
-      <SymbolDialog symbol={dialog.symbol} isOpen={dialog.isOpen} onOpenChange={(isOpen) => setDialog({ ...dialog, isOpen })} />
+      <Show when={dialog()} keyed>
+        {({ content, isOpen, close }) => <SymbolDialog symbol={content} isOpen={isOpen()} onClose={close} />}
+      </Show>
     </div>
   );
 }
 
 /** One asset. Symbols also have a context menu to edit, export and remove them. */
-function AssetTile({ asset, onAdd, onEdit }: { asset: Asset; onAdd: () => void; onEdit: (symbol: SchematicSymbol) => void }) {
-  const { kind, name, symbol } = asset;
-  const tile = (
+function AssetTile(props: { asset: Asset; onAdd: () => void; onEdit: (symbol: SchematicSymbol) => void }) {
+  const { kind, name, symbol } = untrack(() => props.asset);
+  const tile = () => (
     <button
       type="button"
-      draggable
-      onClick={onAdd}
+      draggable="true"
+      onClick={() => props.onAdd()}
       onDragStart={(e) => {
+        if (!e.dataTransfer) return;
         assetDrag.write(e.dataTransfer, { kind, symbolId: symbol?.id });
         e.dataTransfer.effectAllowed = "copy";
       }}
-      className={cn(
+      class={cn(
         "flex w-16 cursor-grab flex-col items-center gap-1 rounded-[2px] px-1 py-1 text-neutral-400 select-none hover:bg-surface-hover hover:text-neutral-200 active:cursor-grabbing",
         FOCUS_RING,
       )}
     >
-      <OverflowText className="w-full text-center text-[11px] leading-tight">{name}</OverflowText>
-      <span className="flex h-7 items-center justify-center">
-        <AssetPreview asset={asset} />
+      <OverflowText class="w-full text-center text-[11px] leading-tight">{name}</OverflowText>
+      <span class="flex h-7 items-center justify-center">
+        <AssetPreview asset={props.asset} />
       </span>
     </button>
   );
-  if (!symbol) return tile;
-
-  const isBuiltIn = symbolLibrary.isBuiltIn(symbol.id);
   return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger>{tile}</ContextMenu.Trigger>
-      <MenuPopup>
-        <MenuItem icon={Edit} label="Edit symbol" onClick={() => onEdit(symbol)} />
-        <MenuItem icon={Download} label="Export SVG" onClick={() => downloadText(`${symbol.id}.svg`, symbol.svg, "image/svg+xml")} />
-        <MenuItem icon={Download} label="Export JSON" onClick={() => exportSymbols(symbol.id, [symbol])} />
-        {symbolLibrary.isCustom(symbol.id) && (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              icon={isBuiltIn ? Reset : TrashCan}
-              label={isBuiltIn ? "Reset to default" : "Delete symbol"}
-              onClick={() => removeSymbol(symbol.id)}
-            />
-          </>
-        )}
-      </MenuPopup>
-    </ContextMenu.Root>
+    <Show when={symbol} keyed fallback={tile()}>
+      {(symbol) => (
+        <ContextMenu>
+          <ContextMenu.Trigger>{tile()}</ContextMenu.Trigger>
+          <SymbolMenu symbol={symbol} onEdit={() => props.onEdit(symbol)} />
+        </ContextMenu>
+      )}
+    </Show>
   );
 }
+
+const SymbolMenu = (props: { symbol: SchematicSymbol; onEdit: () => void }) => (
+  <MenuPopup>
+    <MenuItem icon={EditIcon} label="Edit symbol" onSelect={props.onEdit} />
+    <MenuItem icon={DownloadIcon} label="Export SVG" onSelect={() => downloadText(`${props.symbol.id}.svg`, props.symbol.svg, "image/svg+xml")} />
+    <MenuItem icon={DownloadIcon} label="Export JSON" onSelect={() => exportSymbols(props.symbol.id, [props.symbol])} />
+    <Show when={symbolLibrary.isCustom(props.symbol.id)}>
+      <MenuSeparator />
+      <Show
+        when={symbolLibrary.isBuiltIn(props.symbol.id)}
+        fallback={<MenuItem icon={TrashCanIcon} label="Delete symbol" onSelect={() => removeSymbol(props.symbol.id)} />}
+      >
+        <MenuItem icon={ResetIcon} label="Reset to default" onSelect={() => removeSymbol(props.symbol.id)} />
+      </Show>
+    </Show>
+  </MenuPopup>
+);
 
 const exportSymbols = (filename: string, symbols: readonly SchematicSymbol[]) =>
   downloadText(`${filename}.json`, saveSymbolFile(symbols), "application/json");

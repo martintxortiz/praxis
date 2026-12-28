@@ -2,7 +2,7 @@ import { failure, success, type Result } from "@/lib/result";
 import { isText } from "@/lib/values";
 import { fetchNode, fetchNodes, patchNodes, postNode } from "./api";
 import { hasUnit, isChannelKey, isChannelType, isDataType, planArchive, type DataType, type NodeType, type Priority, type TreeName } from "./node";
-import { refreshNodes } from "./refresh";
+import { refreshNodes } from "./nodes";
 
 /** Changes to the trees. */
 

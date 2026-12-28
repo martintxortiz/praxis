@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { createMemo, createSignal, createUniqueId } from "solid-js";
 import { ColorField } from "@/components/ui/color-picker";
 import { CheckboxControl, FieldRow, SegmentedControl, type Option } from "@/components/ui/form-controls";
 import { BARE_INPUT, INPUT, INPUT_BOX, PANEL_FIELD } from "@/components/ui/styles";
@@ -16,122 +17,115 @@ interface FieldProps<T> {
 /** The value they all have, or undefined when they differ. */
 export const commonValue = <T,>(values: readonly T[]): T | undefined => (values.every((value) => value === values[0]) ? values[0] : undefined);
 
-export function TextRow({ label, values, placeholder, onChange }: FieldProps<string> & { placeholder?: string }) {
-  const id = useId();
-  const value = commonValue(values);
+export function TextRow(props: FieldProps<string> & { placeholder?: string }) {
+  const id = createUniqueId();
+  const value = createMemo(() => commonValue(props.values));
   return (
-    <FieldRow label={label} id={id}>
+    <FieldRow label={props.label} id={id}>
       <input
         id={id}
         type="text"
-        autoComplete="off"
-        value={value ?? ""}
-        placeholder={value === undefined ? "Mixed" : placeholder}
-        onChange={(e) => onChange(e.target.value)}
+        autocomplete="off"
+        value={value() ?? ""}
+        placeholder={value() === undefined ? "Mixed" : props.placeholder}
+        onInput={(e) => props.onChange(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
         }}
-        className={cn(PANEL_FIELD, INPUT, "h-7")}
+        class={cn(PANEL_FIELD, INPUT, "h-7")}
       />
     </FieldRow>
   );
 }
 
-export function CheckboxRow({ label, values, onChange }: FieldProps<boolean>) {
-  const id = useId();
+export function CheckboxRow(props: FieldProps<boolean>) {
+  const id = createUniqueId();
   return (
-    <FieldRow label={label} id={id}>
-      <div className="flex h-7 items-center">
-        <CheckboxControl id={id} value={commonValue(values)} onChange={onChange} />
+    <FieldRow label={props.label} id={id}>
+      <div class="flex h-7 items-center">
+        <CheckboxControl id={id} value={commonValue(props.values)} onChange={props.onChange} />
       </div>
     </FieldRow>
   );
 }
 
-export function ChoiceRow<T extends string>({
-  label,
-  values,
-  options,
-  onChange,
-}: Omit<FieldProps<T>, "values"> & {
-  /** Null for items that match none of the options. */
-  values: readonly (T | null)[];
-  options: readonly Option<T>[];
-}) {
-  return (
-    <FieldRow label={label}>
-      <SegmentedControl label={label} options={options} value={commonValue(values)} onChange={onChange} />
-    </FieldRow>
-  );
-}
+export const ChoiceRow = <T extends string>(
+  props: Omit<FieldProps<T>, "values"> & {
+    /** Null for items that match none of the options. */
+    values: readonly (T | null)[];
+    options: readonly Option<T>[];
+  },
+) => (
+  <FieldRow label={props.label}>
+    <SegmentedControl label={props.label} options={props.options} value={commonValue(props.values)} onChange={props.onChange} />
+  </FieldRow>
+);
 
-export function ColorRow({
-  label,
-  values,
-  fallback,
-  canClear = false,
-  onChange,
-}: Omit<FieldProps<string | null>, "onChange"> & { fallback: string; canClear?: boolean; onChange: (value: string) => void }) {
-  const id = useId();
+export function ColorRow(
+  props: Omit<FieldProps<string | null>, "onChange"> & { fallback: string; canClear?: boolean; onChange: (value: string) => void },
+) {
+  const id = createUniqueId();
   return (
-    <FieldRow label={label} id={id}>
-      <ColorField id={id} label={label} value={commonValue(values)} fallback={fallback} canClear={canClear} onChange={onChange} />
+    <FieldRow label={props.label} id={id}>
+      <ColorField
+        id={id}
+        label={props.label}
+        value={commonValue(props.values)}
+        fallback={props.fallback}
+        canClear={props.canClear ?? false}
+        onChange={props.onChange}
+      />
     </FieldRow>
   );
 }
 
 /** Arrow keys change the number by `step`, or by `fastStep` with Shift. Out-of-range numbers are corrected by the property itself. */
-export function NumberRow({
-  label,
-  values,
-  unit = "px",
-  step = 1,
-  fastStep = 4,
-  children,
-  onChange,
-}: FieldProps<number> & { unit?: string; step?: number; fastStep?: number; children?: ReactNode }) {
-  const id = useId();
+export function NumberRow(props: FieldProps<number> & { unit?: string; step?: number; fastStep?: number; children?: JSX.Element }) {
+  const id = createUniqueId();
   /** What is being typed, which is not always a valid number. */
-  const [draft, setDraft] = useState<string | null>(null);
-  const value = commonValue(values);
-  const typed = draft?.trim() ? Number(draft) : NaN;
+  const [draft, setDraft] = createSignal<string | null>(null);
+  const value = createMemo(() => commonValue(props.values));
+  const unit = () => props.unit ?? "px";
+
+  const handleKey = (e: KeyboardEvent & { readonly currentTarget: HTMLInputElement }) => {
+    if (e.key === "Enter" || e.key === "Escape") return e.currentTarget.blur();
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const change = e.shiftKey ? (props.fastStep ?? 4) : (props.step ?? 1);
+    const typed = draft()?.trim() ? Number(draft()) : NaN;
+    setDraft(null);
+    props.onChange((Number.isFinite(typed) ? typed : props.values[0]) + (e.key === "ArrowUp" ? change : -change));
+  };
 
   return (
-    <FieldRow label={label} id={id}>
-      <div className="flex min-w-0 items-center gap-1">
-        <div className={cn(PANEL_FIELD, INPUT_BOX, "flex-1 gap-1.5 px-2")}>
+    <FieldRow label={props.label} id={id}>
+      <div class="flex min-w-0 items-center gap-1">
+        <div class={cn(PANEL_FIELD, INPUT_BOX, "flex-1 gap-1.5 px-2")}>
           <input
             id={id}
             type="text"
             role="spinbutton"
-            aria-valuenow={value}
-            aria-valuetext={value === undefined ? "Mixed" : `${value} ${unit}`}
-            inputMode="decimal"
-            autoComplete="off"
-            value={draft ?? value ?? ""}
-            placeholder={value === undefined ? "Mixed" : "0"}
-            onChange={(e) => {
-              const text = e.target.value;
+            aria-valuenow={value()}
+            aria-valuetext={value() === undefined ? "Mixed" : `${value()} ${unit()}`}
+            inputmode="decimal"
+            autocomplete="off"
+            value={draft() ?? value() ?? ""}
+            placeholder={value() === undefined ? "Mixed" : "0"}
+            onInput={(e) => {
+              const text = e.currentTarget.value;
               setDraft(text);
-              if (text.trim() && Number.isFinite(Number(text))) onChange(Number(text));
+              if (text.trim() && Number.isFinite(Number(text))) props.onChange(Number(text));
             }}
             onFocus={(e) => e.currentTarget.select()}
             onBlur={() => setDraft(null)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape") return e.currentTarget.blur();
-              if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-              e.preventDefault();
-              const change = e.shiftKey ? fastStep : step;
-              setDraft(null);
-              onChange((Number.isFinite(typed) ? typed : values[0]) + (e.key === "ArrowUp" ? change : -change));
-            }}
-            className={cn(BARE_INPUT, "font-mono placeholder:font-sans")}
+            onKeyDown={handleKey}
+            class={cn(BARE_INPUT, "font-mono placeholder:font-sans")}
           />
-          <span aria-hidden="true" className="shrink-0 text-xs text-neutral-400 select-none">
-            {unit}
+          <span aria-hidden="true" class="shrink-0 text-xs text-neutral-400 select-none">
+            {unit()}
           </span>
         </div>
-        {children}
+        {props.children}
       </div>
     </FieldRow>
   );

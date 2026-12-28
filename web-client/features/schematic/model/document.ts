@@ -1,4 +1,4 @@
-import type { SerializedDockview } from "dockview-react";
+import type { SerializedDockview } from "dockview";
 import { clamp, isFiniteNumber, isRecord, isText, randomId, roundTo, uniqueById } from "../../../lib/values.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { saveSymbol } from "../symbols/symbol.ts";

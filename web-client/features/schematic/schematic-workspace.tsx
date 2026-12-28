@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { untrack } from "solid-js";
 import { showToast } from "@/components/ui/toast";
 import type { StoredNode } from "@/features/nodes/node";
 import { CanvasView } from "./canvas/canvas-view";
@@ -22,10 +22,11 @@ function openSchematic(node: StoredNode): CanvasView {
   return view;
 }
 
-export function SchematicWorkspace({ node }: { node: StoredNode }) {
-  const [view] = useState(() => openSchematic(node));
+/** Shows one schematic. Newer versions of the node come in through `props.node`. */
+export function SchematicWorkspace(props: { node: StoredNode }) {
+  const view = untrack(() => openSchematic(props.node));
   return (
-    <EditorFrame node={node} view={view}>
+    <EditorFrame node={props.node} view={view}>
       <SchematicCanvas view={view} />
     </EditorFrame>
   );

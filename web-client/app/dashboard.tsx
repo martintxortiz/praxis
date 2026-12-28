@@ -1,97 +1,107 @@
-import { Component, lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { createMemo, createSignal, Errored, lazy, Loading, Show } from "solid-js";
 import { PageFrame } from "@/components/page-frame";
 import { ErrorMessage } from "@/components/ui/error-message";
-import { Loading } from "@/components/ui/loading";
 import { BUTTON } from "@/components/ui/styles";
 import { Toaster } from "@/components/ui/toast";
 import { EventBar } from "@/features/events/event-bar";
 import { NodeTree } from "@/features/nodes/node-tree";
-import { NodesProvider } from "@/features/nodes/nodes-context";
 import { RunTree } from "@/features/runs/run-tree";
 import { Header } from "@/features/shell/header";
 import { Sidebar } from "@/features/shell/sidebar";
-import { TelemetryToasts } from "@/features/shell/telemetry-toasts";
+import { announceTelemetryProblems } from "@/features/shell/telemetry-toasts";
 import { cn } from "@/lib/cn";
-import { currentPath, onNavigate } from "@/lib/router";
+import { currentPath } from "@/lib/router";
 import { HOME, TOAST_TEST, parseItemPath } from "@/lib/routes";
 import { WorkspacePage } from "./workspace";
 
 const ToastGallery = import.meta.env.DEV ? lazy(() => import("./toast-gallery").then((m) => ({ default: m.Gallery }))) : PageFrame;
 
 /** The page of every address except the login, or null when there is none. */
-function pageAt(path: string): ReactNode {
+function pageAt(path: string): (() => JSX.Element) | null {
   const item = parseItemPath(path);
-  if (item?.tab === "explorer") return <WorkspacePage key={item.id} id={item.id} />;
+  if (item?.tab === "explorer") return () => <WorkspacePage id={item.id} />;
   // Empty pages. Channels and devices are shown in the sidebar, and channels on workspaces.
-  if (path === HOME || item?.tab === "channels" || item?.tab === "devices") return <PageFrame />;
+  if (path === HOME || item?.tab === "channels" || item?.tab === "devices") return () => <PageFrame />;
   if (import.meta.env.DEV && path === TOAST_TEST) {
-    return (
+    return () => (
       <PageFrame>
-        <Suspense fallback={<Loading label="Loading test page" />}>
+        <Loading>
           <ToastGallery />
-        </Suspense>
+        </Loading>
       </PageFrame>
     );
   }
   return null;
 }
 
+announceTelemetryProblems();
+
 /** A page with the frame around it: header, sidebar and event bar. The frame stays while the page changes. */
 export function Dashboard() {
-  const path = useSyncExternalStore(onNavigate, currentPath);
-  const page = pageAt(path);
-  if (!page) return <FullPage text="Page not found" />;
+  const page = createMemo(() => pageAt(currentPath()));
   return (
-    <ErrorBoundary fallback={(retry) => <FullPage text="Praxis stopped working because of an error" onRetry={retry} />}>
-      <NodesProvider>
-        <div className="flex h-screen w-full flex-col overflow-hidden bg-surface text-white">
+    <Contained fallback={(retry) => <FullPage text="Praxis stopped working because of an error" onRetry={retry} />}>
+      <Show when={page()} fallback={<FullPage text="Page not found" />}>
+        <div class="flex h-screen w-full flex-col overflow-hidden bg-surface text-white">
           {/* Only visible while it has the keyboard focus. */}
-          <a href="#content" className={cn(BUTTON, "fixed top-1 left-10 z-60 not-focus:sr-only")}>
+          <a href="#content" class={cn(BUTTON, "fixed top-1 left-10 z-60 not-focus:sr-only")}>
             Skip to content
           </a>
           <Header />
-          <div className="flex min-h-0 flex-1">
+          <div class="flex min-h-0 flex-1">
             <Sidebar
               panels={{
-                explorer: <NodeTree treeName="Workspaces" />,
-                channels: <NodeTree treeName="Channels" />,
-                runs: <RunTree />,
-                devices: <NodeTree treeName="Devices" />,
+                explorer: () => <NodeTree treeName="Workspaces" />,
+                channels: () => <NodeTree treeName="Channels" />,
+                runs: () => <RunTree />,
+                devices: () => <NodeTree treeName="Devices" />,
               }}
             />
-            <div id="content" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none">
-              <ErrorBoundary
-                key={path}
-                fallback={(retry) => (
-                  <PageFrame>
-                    <ErrorMessage text="This page stopped working because of an error" onRetry={retry} />
-                  </PageFrame>
+            <div id="content" tabindex={-1} class="flex min-h-0 min-w-0 flex-1 outline-none">
+              <Show when={page()} keyed>
+                {(render) => (
+                  <Contained
+                    fallback={(retry) => (
+                      <PageFrame>
+                        <ErrorMessage text="This page stopped working because of an error" onRetry={retry} />
+                      </PageFrame>
+                    )}
+                  >
+                    {render()}
+                  </Contained>
                 )}
-              >
-                {page}
-              </ErrorBoundary>
+              </Show>
             </div>
           </div>
           <EventBar />
         </div>
         <Toaster />
-        <TelemetryToasts />
-      </NodesProvider>
-    </ErrorBoundary>
+      </Show>
+    </Contained>
   );
 }
 
 const FullPage = (props: { text: string; onRetry?: () => void }) => (
-  <main className="flex h-screen">
-    <ErrorMessage {...props} />
+  <main class="flex h-screen">
+    <ErrorMessage text={props.text} onRetry={props.onRetry} />
   </main>
 );
 
-/** Takes the place of what crashed. Everything around it keeps working. */
-class ErrorBoundary extends Component<{ fallback: (retry: () => void) => ReactNode; children: ReactNode }, { hasCrashed: boolean }> {
-  state = { hasCrashed: false };
-  static getDerivedStateFromError = () => ({ hasCrashed: true });
-  render() {
-    return this.state.hasCrashed ? this.props.fallback(() => this.setState({ hasCrashed: false })) : this.props.children;
-  }
+/** The fallback takes the place of what crashed. Everything around it keeps working. */
+function Contained(props: { fallback: (retry: () => void) => JSX.Element; children: JSX.Element }) {
+  // Retrying makes everything inside again. The reset of `Errored` would keep the state that led to the crash.
+  const [attempt, setAttempt] = createSignal(1);
+  return (
+    <Show when={attempt()} keyed>
+      <Errored
+        fallback={(error) => {
+          console.error(error());
+          return props.fallback(() => setAttempt((count) => count + 1));
+        }}
+      >
+        {props.children}
+      </Errored>
+    </Show>
+  );
 }

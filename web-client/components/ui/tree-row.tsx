@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
 import { cn } from "@/lib/cn";
 import { FOCUS_RING } from "./styles";
 
@@ -18,14 +18,13 @@ export const rowHeight = () => ROW_REM * parseFloat(getComputedStyle(document.do
 
 const INDENT = 23;
 
+/** How far the content of a row is from the left, in pixels. */
 export const treeIndent = (depth: number, base = 6) => base + depth * INDENT;
 
 /** The rows inside a folder, with a line that shows how far the folder reaches. `indent` is that of the folder. */
-export function TreeBranch({ indent, children }: { indent: number; children: ReactNode }) {
-  return (
-    <div className="relative flex flex-col gap-px">
-      <span aria-hidden="true" className="pointer-events-none absolute top-0 bottom-0 w-px bg-line-subtle" style={{ left: indent + 8 }} />
-      {children}
-    </div>
-  );
-}
+export const TreeBranch = (props: { indent: number; children: JSX.Element }) => (
+  <div class="relative flex flex-col gap-px">
+    <span aria-hidden="true" class="pointer-events-none absolute top-0 bottom-0 w-px bg-line-subtle" style={{ left: `${props.indent + 8}px` }} />
+    {props.children}
+  </div>
+);

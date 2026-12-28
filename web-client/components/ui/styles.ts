@@ -3,7 +3,7 @@
 /** Outline of the control that has the keyboard focus. */
 export const FOCUS_RING = "focus-visible:outline-1 focus-visible:outline-accent";
 
-export const FADE = "transition-opacity duration-100 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0";
+export const FADE = "transition-opacity duration-100 starting:opacity-0 data-[closed]:opacity-0";
 
 /** Menus and select lists. Their rows match the tree: 26px high, 16px icons, 8px gap. */
 export const POPUP = "flex flex-col rounded-[2px] bg-surface-raised p-1 text-[13px] text-neutral-200 shadow-lg shadow-black/40 outline-none";

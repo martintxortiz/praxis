@@ -142,7 +142,7 @@ export class SchematicEditor {
       isPropertiesOpen: false,
       saveError: null,
     };
-    queueMicrotask(() => this.warnAboutSkipped(skipped)); // Later, because editors are made while React renders.
+    queueMicrotask(() => this.warnAboutSkipped(skipped)); // Later, because editors are made while a page is created.
   }
 
   private warnAboutSkipped(skipped: number) {
@@ -150,7 +150,7 @@ export class SchematicEditor {
     this.notify({ type: "warning", text: `${countItems(skipped)} could not be read and will be removed by the next change.`, stays: true });
   }
 
-  // State. `subscribe` and `getState` are what React's useSyncExternalStore needs.
+  // State. Components follow it through `editor-state.ts`.
 
   readonly getState = () => this.current;
 

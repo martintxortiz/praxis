@@ -1,41 +1,35 @@
-import { ContextMenu } from "@base-ui/react/context-menu";
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { ContextMenu } from "@kobalte/core/context-menu";
+import { onSettled, Show, untrack } from "solid-js";
 import { channelDrag } from "@/features/channels/drag";
 import { assetDrag, createAsset } from "../assets";
+import { editorState } from "../editor-state";
 import { createChannelWidgets } from "../model/document";
 import type { Point } from "../model/geometry";
-import { useEditorState } from "../use-editor-state";
 import type { Widget } from "../widgets/registry";
 import { CanvasContents } from "./canvas-contents";
 import { CanvasMenu } from "./canvas-menu";
 import type { CanvasView } from "./canvas-view";
-import { useEnableEditDialog } from "./enable-edit-dialog";
+import { createEnableEditDialog } from "./enable-edit-dialog";
 import { doubleClick, press, selectForMenu } from "./tools";
 
 /** The drawing area. Everything on it is drawn by `CanvasView`; this connects it to the page. */
-export function SchematicCanvas({ view }: { view: CanvasView }) {
+export function SchematicCanvas(props: { view: CanvasView }) {
+  const view = untrack(() => props.view);
   const { editor } = view;
-  const isEditing = useEditorState(editor, (state) => state.isEditing);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const menuRef = useRef<ContextMenu.Root.Actions>(null);
-  const [menuPoint, setMenuPoint] = useState<Point | null>(null);
-  const { ask, dialog } = useEnableEditDialog();
+  const isEditing = editorState(editor, (state) => state.isEditing);
+  let canvas: HTMLCanvasElement | undefined;
+  /** What may open the menu. On touch screens that is a long press. */
+  let pressed: MouseEvent | undefined;
+  let menuPoint: Point = { x: 0, y: 0 };
+  const { ask, dialog } = createEnableEditDialog();
+  onSettled(() => (canvas ? view.mount(canvas, (paste) => ask(paste)) : undefined));
 
-  useEffect(() => {
-    if (canvasRef.current) return view.mount(canvasRef.current, (paste) => ask(paste));
-  }, [view, ask]);
-  // Closes the menu when the mode changes, or when the user leaves the page.
-  useLayoutEffect(() => () => menuRef.current?.close(), [isEditing]);
-
-  const openMenu = (event: Event): boolean => {
-    const pointer = "touches" in event ? (event as TouchEvent).touches[0] : (event as MouseEvent);
-    if (event.target !== canvasRef.current || !pointer || view.isDragging) return false;
-    const point = view.toCanvas(pointer);
+  const openMenu = () => {
+    if (!pressed) return;
+    menuPoint = view.toCanvas(pressed);
     // The menu key opens it for the selection, wherever the pointer is.
-    const isFromKeyboard = "pointerType" in event && event.pointerType === "";
-    if (isEditing && !isFromKeyboard) selectForMenu(view, point);
-    setMenuPoint(point);
-    return true;
+    const isFromKeyboard = "pointerType" in pressed && pressed.pointerType === "";
+    if (editor.getState().isEditing && !isFromKeyboard) selectForMenu(view, menuPoint);
   };
 
   const add = (widgets: readonly Widget[]) => {
@@ -44,6 +38,7 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
   };
 
   const drop = (e: DragEvent) => {
+    if (!e.dataTransfer) return;
     const point = view.toCanvas(e);
     const asset = assetDrag.read(e.dataTransfer);
     const channels = channelDrag.read(e.dataTransfer);
@@ -52,31 +47,31 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
     e.preventDefault();
     leaveTextFields();
     if (widget) add([widget]);
-    else if (channels && isEditing) add(createChannelWidgets(channels, point));
+    else if (channels && editor.getState().isEditing) add(createChannelWidgets(channels, point));
     else if (channels) ask(() => add(createChannelWidgets(channels, point)), channels);
   };
 
   return (
-    <ContextMenu.Root
-      actionsRef={menuRef}
-      onOpenChange={(open, details) => {
-        if (open && !openMenu(details.event)) details.cancel();
-      }}
-    >
-      <ContextMenu.Trigger
+    <ContextMenu onOpenChange={(isOpening) => isOpening && openMenu()}>
+      <ContextMenu.Trigger<"div">
+        onPointerDown={(e) => (pressed = e)}
+        onContextMenu={(e) => {
+          pressed = e;
+          if (e.target !== canvas || view.isDragging) e.preventDefault(); // Neither this menu nor that of the browser opens.
+        }}
         onDragOver={(e) => {
-          if (!assetDrag.isIn(e.dataTransfer) && !channelDrag.isIn(e.dataTransfer)) return;
+          if (!e.dataTransfer || (!assetDrag.isIn(e.dataTransfer) && !channelDrag.isIn(e.dataTransfer))) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
         }}
         onDrop={drop}
-        className="relative flex min-h-0 flex-1 cursor-default overflow-hidden bg-surface select-none"
+        class="relative flex min-h-0 flex-1 cursor-default overflow-hidden bg-surface select-none"
       >
         <canvas
-          ref={canvasRef}
+          ref={(element) => (canvas = element)}
           role="group"
           aria-label="Schematic"
-          tabIndex={-1}
+          tabindex={-1}
           onMouseDown={(e) => {
             leaveTextFields();
             if (e.button < 2) e.preventDefault();
@@ -84,23 +79,23 @@ export function SchematicCanvas({ view }: { view: CanvasView }) {
           }}
           onMouseMove={(e) => view.movePointer(e)}
           onMouseLeave={() => view.movePointer(null)}
-          onDoubleClick={(e) => doubleClick(view, e)}
-          className="block h-full w-full outline-none"
+          onDblClick={(e) => doubleClick(view, e)}
+          class="block h-full w-full outline-none"
         >
           <CanvasContents view={view} />
         </canvas>
-        {isEditing && <EditingFrame />}
+        <Show when={isEditing()}>
+          <EditingFrame />
+        </Show>
       </ContextMenu.Trigger>
-      {menuPoint && <CanvasMenu view={view} point={menuPoint} />}
-      {dialog}
-    </ContextMenu.Root>
+      <CanvasMenu view={view} onPaste={() => void view.pasteAt(menuPoint)} />
+      {dialog()}
+    </ContextMenu>
   );
 }
 
 /** Blue frame around the viewport while editing. */
-export const EditingFrame = () => (
-  <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />
-);
+export const EditingFrame = () => <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />;
 
 /** Pressing on the canvas does not move the focus by itself, and shortcuts do not work while a text field has it. */
 function leaveTextFields() {

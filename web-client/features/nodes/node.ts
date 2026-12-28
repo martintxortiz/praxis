@@ -42,18 +42,12 @@ export interface StoredNode {
 
 type Leaf<T extends TreeName = TreeName> = Node<T> & { readonly type: LeafType<T> };
 
-export const isTreeName = (name: unknown): name is TreeName => typeof name === "string" && Object.hasOwn(LEAF_TYPES, name);
 export const isChannelType = (type: unknown): type is LeafType<"Channels"> => LEAF_TYPES.Channels.some((other) => other === type);
 /** Only measured numbers have a unit. Commands are sent, not measured. */
 export const hasUnit = (type: unknown, dataType: DataType) =>
   isChannelType(type) && type !== "COMMAND" && (dataType === "float" || dataType === "int");
 export const isDataType = (type: unknown): type is DataType => DATA_TYPES.some((other) => other === type);
 export const isPriority = (priority: unknown): priority is Priority => PRIORITIES.some((other) => other === priority);
-export const isNodeType = (type: unknown): type is NodeType =>
-  type === "GROUP" ||
-  Object.values(LEAF_TYPES)
-    .flat()
-    .some((other) => other === type);
 export const isLeaf = <T extends TreeName>(node: Node<T>): node is Leaf<T> => node.type !== "ROOT" && node.type !== "GROUP";
 
 /** What identifies a channel: its key, or its id for channels that were made without one. */

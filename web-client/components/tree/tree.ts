@@ -1,4 +1,4 @@
-import type { CarbonIconType } from "@carbon/icons-react";
+import type { IconShape } from "../ui/icon.tsx";
 
 /** Parent of the items at the top level. */
 export const ROOT = "__root__";
@@ -10,9 +10,9 @@ export interface TreeItem {
   /** Second name that can be searched for. */
   readonly key?: string;
   readonly isGroup: boolean;
-  readonly icon?: CarbonIconType;
+  readonly icon?: IconShape;
   /** Second icon, with what it means. */
-  readonly detail?: { readonly icon: CarbonIconType; readonly label: string };
+  readonly detail?: { readonly icon: IconShape; readonly label: string };
   /** Shows the name in the monospaced font. */
   readonly isMono?: boolean;
   /** The key is its ID: it is shown after the name, and copied. */

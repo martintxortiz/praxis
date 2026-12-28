@@ -20,6 +20,16 @@
   --color-disconnected: #ef4444;
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --animate-dot: dot 800ms linear infinite;
+  @keyframes dot {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0.2;
+    }
+  }
 }
 
 /* Pure-black surface palette with deeper grays, white text, and higher-contrast status accents. */
@@ -54,7 +64,7 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Every scrollbar, except in drop-down lists. Those use PopupScrollArea. */
+/* Every scrollbar. */
 @layer base {
   * {
     scrollbar-width: thin;

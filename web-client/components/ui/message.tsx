@@ -1,7 +1,8 @@
-import { CheckmarkFilled, ErrorFilled, InformationFilled, WarningAltFilled, type CarbonIconType } from "@carbon/icons-react";
-import { CircularDots } from "loading-dev";
-import { useCallback, useState } from "react";
+import { For, Show } from "solid-js";
 import { cn } from "@/lib/cn";
+import { Icon, type IconShape } from "./icon";
+import { CheckmarkFilledIcon, ErrorFilledIcon, InformationFilledIcon, WarningAltFilledIcon } from "./icons";
+import { Spinner } from "./spinner";
 
 /** What the app tells the user, in a toast or at the bottom of a dialog. It looks the same in both. */
 export interface Message {
@@ -20,54 +21,45 @@ export interface MessageDetail {
   readonly text: string;
 }
 
-const LOOKS: Record<Exclude<Message["type"], "loading">, { readonly icon: CarbonIconType; readonly className: string }> = {
-  info: { icon: InformationFilled, className: "text-neutral-400" },
-  success: { icon: CheckmarkFilled, className: "text-connected" },
-  warning: { icon: WarningAltFilled, className: "text-connecting" },
-  error: { icon: ErrorFilled, className: "text-danger" },
+const LOOKS: Record<Exclude<Message["type"], "loading">, { readonly icon: IconShape; readonly class: string }> = {
+  info: { icon: InformationFilledIcon, class: "text-neutral-400" },
+  success: { icon: CheckmarkFilledIcon, class: "text-connected" },
+  warning: { icon: WarningAltFilledIcon, class: "text-connecting" },
+  error: { icon: ErrorFilledIcon, class: "text-danger" },
 };
 
 /** Sits in the middle of the first line. */
-export function MessageIcon({ type }: Pick<Message, "type">) {
-  if (type === "loading") {
-    return (
-      <span aria-hidden="true" className="mt-0.5 flex shrink-0 text-neutral-400">
-        <CircularDots size={16} />
-      </span>
-    );
-  }
-  const { icon: Icon, className } = LOOKS[type];
-  return <Icon size={16} aria-hidden="true" className={cn("mt-0.5 shrink-0", className)} />;
-}
+export const MessageIcon = (props: { type: Message["type"] }) => (
+  <span class="mt-0.5 flex shrink-0 text-neutral-400">
+    <Show when={props.type !== "loading" && LOOKS[props.type]} fallback={<Spinner />}>
+      {(look) => <Icon icon={look().icon} class={look().class} />}
+    </Show>
+  </span>
+);
 
 /** Only has inline elements, so that it fits in a paragraph. */
-export const MessageText = ({ title, text }: Pick<Message, "title" | "text">) => (
+export const MessageText = (props: Pick<Message, "title" | "text">) => (
   <>
-    {title && <span className="block truncate font-medium">{title}</span>}
-    <span className={cn("block", title && "text-neutral-400")}>{text}</span>
+    <Show when={props.title}>
+      <span class="block truncate font-medium">{props.title}</span>
+    </Show>
+    <span class={cn("block", props.title && "text-neutral-400")}>{props.text}</span>
   </>
 );
 
-export const MessageDetails = ({ details }: { details: readonly MessageDetail[] }) => (
-  <ul className="flex flex-col gap-2">
-    {details.map(({ names, text }) => (
-      <li key={text}>
-        {names.join(", ")}
-        <span className="block text-neutral-400">{text}</span>
-      </li>
-    ))}
+export const MessageDetails = (props: { details: readonly MessageDetail[] }) => (
+  <ul class="flex flex-col gap-2">
+    <For each={props.details}>
+      {({ names, text }) => (
+        <li>
+          {names.join(", ")}
+          <span class="block text-neutral-400">{text}</span>
+        </li>
+      )}
+    </For>
   </ul>
 );
 
-/** The same message without any looks, for screen readers and to tell messages apart. */
+/** The same message without any looks, to tell messages apart. */
 export const plainText = ({ title, text, details = [] }: Omit<Message, "type">) =>
   [title, text, ...details.map((detail) => `${detail.names.join(", ")}: ${detail.text}`)].filter(Boolean).join(" ");
-
-/** Whether the text does not fit in its element. Give the element a `key` that changes with the text. */
-export function useIsCut() {
-  const [isCut, setIsCut] = useState(false);
-  const ref = useCallback((element: HTMLElement | null) => {
-    if (element) setIsCut(element.scrollHeight > element.clientHeight);
-  }, []);
-  return [ref, isCut] as const;
-}

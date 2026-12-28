@@ -1,6 +1,8 @@
-import { ChevronRight, Folder } from "@carbon/icons-react";
-import { CircularDots } from "loading-dev";
+import { Show } from "solid-js";
+import { Icon } from "@/components/ui/icon";
+import { ChevronRightIcon, FolderIcon } from "@/components/ui/icons";
 import { OverflowText } from "@/components/ui/overflow-text";
+import { Spinner } from "@/components/ui/spinner";
 import { TREE_ROW, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import type { DropTarget, TreeNode } from "./tree";
@@ -27,14 +29,7 @@ function rowColors(look: RowLook): string {
 
 export const rowClass = (look: RowLook) => cn(TREE_ROW, look.isMenuOpen && "outline-1 -outline-offset-1 outline-accent/70", rowColors(look));
 
-export function RowContent({
-  node,
-  look,
-  depth,
-  isOpen,
-  isPending,
-  hasFolderBeside,
-}: {
+export function RowContent(props: {
   node: TreeNode;
   look: RowLook;
   depth: number;
@@ -43,41 +38,45 @@ export function RowContent({
   /** Leaves room for an arrow, so that names line up. */
   hasFolderBeside: boolean;
 }) {
-  const { dropAt } = look;
-  const Icon = node.isGroup ? Folder : node.icon;
-  const iconColor = isHighlighted(look) ? "text-white" : "text-neutral-400";
+  const color = (muted: string) => (isHighlighted(props.look) ? "text-white" : muted);
   return (
     <>
-      {(dropAt === "before" || dropAt === "after") && (
+      <Show when={props.look.dropAt === "before" || props.look.dropAt === "after"}>
         <span
           aria-hidden="true"
-          className={cn("pointer-events-none absolute right-1.5 z-10 h-0.5 rounded-full bg-accent", dropAt === "before" ? "-top-px" : "-bottom-px")}
-          style={{ left: treeIndent(depth) }}
+          class={cn(
+            "pointer-events-none absolute right-1.5 z-10 h-0.5 rounded-full bg-accent",
+            props.look.dropAt === "before" ? "-top-px" : "-bottom-px",
+          )}
+          style={{ left: `${treeIndent(props.depth)}px` }}
         />
-      )}
-      <span className="flex shrink-0 items-center gap-0.5 empty:hidden">
-        {node.isGroup && node.children.length > 0 ? (
-          <ChevronRight
-            size={16}
-            aria-hidden="true"
-            className={cn("shrink-0", isOpen && "rotate-90", isHighlighted(look) ? "text-white" : "text-neutral-500")}
-          />
-        ) : (
-          hasFolderBeside && <span aria-hidden="true" className="w-4 shrink-0" />
-        )}
-        {isPending ? (
-          <CircularDots size={16} className={cn("shrink-0", iconColor)} />
-        ) : (
-          Icon && <Icon size={16} className={cn("shrink-0", iconColor)} />
-        )}
-        {node.detail && (
-          <span role="img" aria-label={node.detail.label} title={node.detail.label}>
-            <node.detail.icon size={16} aria-hidden="true" className={cn("shrink-0", isHighlighted(look) ? "text-white" : "text-neutral-500")} />
-          </span>
-        )}
+      </Show>
+      <span class="flex shrink-0 items-center gap-0.5 empty:hidden">
+        <Show
+          when={props.node.isGroup && props.node.children.length > 0}
+          fallback={
+            <Show when={props.hasFolderBeside}>
+              <span class="w-4 shrink-0" />
+            </Show>
+          }
+        >
+          <Icon icon={ChevronRightIcon} class={cn(props.isOpen && "rotate-90", color("text-neutral-500"))} />
+        </Show>
+        <Show when={!props.isPending} fallback={<Spinner class={color("text-neutral-400")} />}>
+          <Show when={props.node.isGroup ? FolderIcon : props.node.icon}>{(icon) => <Icon icon={icon()} class={color("text-neutral-400")} />}</Show>
+        </Show>
+        <Show when={props.node.detail}>
+          {(detail) => (
+            <span role="img" aria-label={detail().label} title={detail().label}>
+              <Icon icon={detail().icon} class={color("text-neutral-500")} />
+            </span>
+          )}
+        </Show>
       </span>
-      <OverflowText className={node.isMono ? "font-mono" : undefined}>{node.name}</OverflowText>
-      {node.showsKey && <span className="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{node.key}</span>}
+      <OverflowText class={cn(props.node.isMono && "font-mono")}>{props.node.name}</OverflowText>
+      <Show when={props.node.showsKey}>
+        <span class="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{props.node.key}</span>
+      </Show>
     </>
   );
 }

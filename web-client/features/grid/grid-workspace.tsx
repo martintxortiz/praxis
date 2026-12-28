@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { untrack } from "solid-js";
 import { showToast } from "@/components/ui/toast";
 import type { StoredNode } from "@/features/nodes/node";
 import { SchematicEditor } from "@/features/schematic/editing/editor";
@@ -18,10 +18,10 @@ function openGrid(node: StoredNode): GridView {
 }
 
 /** Workspace that is divided into tiles, mainly for charts. */
-export function GridWorkspace({ node }: { node: StoredNode }) {
-  const [view] = useState(() => openGrid(node));
+export function GridWorkspace(props: { node: StoredNode }) {
+  const view = untrack(() => openGrid(props.node));
   return (
-    <EditorFrame node={node} view={view}>
+    <EditorFrame node={props.node} view={view}>
       <GridTiles view={view} />
     </EditorFrame>
   );
