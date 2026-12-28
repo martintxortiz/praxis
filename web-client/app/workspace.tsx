@@ -20,6 +20,7 @@ const VIEWS: Record<LeafType<"Workspaces">, () => Promise<View>> = {
 };
 
 async function loadWorkspace(id: string): Promise<Result<{ readonly node: StoredNode; readonly View: View }>> {
+  void VIEWS.SCHEMATIC(); // Every type needs most of this code, so it does not wait for the node.
   const node = await loadNode(id);
   if (!node.ok) return node;
   const { type, isArchived } = node.value;
