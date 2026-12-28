@@ -7,8 +7,8 @@ import secrets
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
-from typing import NamedTuple
+from collections.abc import Callable, Mapping
+from typing import Any, NamedTuple
 
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import ClientConnection, connect
@@ -66,7 +66,7 @@ class Device:
         self._messages = 0
         self._sent_at: deque[float] = deque(maxlen=MAX_FRAMES)
         self._last_time = 0
-        self._commands: dict[str, tuple[type, Callable]] = {}
+        self._commands: dict[str, tuple[type, Callable[[Any], object]]] = {}
         self._outbox: deque[str] = deque()
         self._waiting: list[Command] = []
         self._changed = threading.Condition()
@@ -96,7 +96,7 @@ class Device:
             self._types[name] = type
             self._definitions[name] = self._new_channels[name] = definition
 
-    def register_command(self, name: str, *, type: type[float | int | bool | str], handler: Callable) -> None:
+    def register_command[T: (float, int, bool, str)](self, name: str, *, type: type[T], handler: Callable[[T], object]) -> None:
         _check_definition(name, type)
         with self._changed:
             if name in self._types or name in self._commands:
@@ -108,7 +108,7 @@ class Device:
             self._outbox.append(self._announcement())
             self._changed.notify_all()
 
-    def push(self, values: dict[str, Value], *, timestamp_ns: int | None = None) -> None:
+    def push(self, values: Mapping[str, Value], *, timestamp_ns: int | None = None) -> None:
         if timestamp_ns is not None:
             _check_timestamp(timestamp_ns)
         now = time.time_ns()
@@ -146,7 +146,7 @@ class Device:
             raise TypeError(f"{name} is a {expected.__name__} channel, but got {value!r}")
         if isinstance(value, str):
             _check_text(value, MAX_TEXT_LENGTH)
-        if expected is int and abs(value) >= 2**53:
+        if isinstance(value, int) and expected is int and abs(value) >= 2**53:
             raise ValueError(f"{name}: {value} is too big to be stored exactly")
         return value
 
@@ -245,12 +245,12 @@ class Device:
             self._new_channels = dict(self._definitions)
             self._defined_at = self._next_seq
 
-    def _deadline(self, command: dict) -> float:
+    def _deadline(self, command: dict[str, Any]) -> float:
         after = command.get("after", {"messages": 0, "ms": 0})
         index = after["messages"] - 1 - (self._messages - len(self._sent_at))
         if not 0 <= index < len(self._sent_at):
             return -math.inf
-        return self._sent_at[index] + after["ms"] / 1000 + command["start_within"]
+        return self._sent_at[index] + float(after["ms"] / 1000 + command["start_within"])
 
     def _next_message(self) -> str:
         with self._changed:
@@ -274,7 +274,7 @@ class Device:
         finally:
             socket.close()
 
-    def _receive(self, answer: dict) -> None:
+    def _receive(self, answer: dict[str, Any]) -> None:
         if "error" in answer:
             logger.error("The API rejected a message: %s", answer["error"])
         elif "command" in answer:
