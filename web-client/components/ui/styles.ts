@@ -17,4 +17,6 @@ export const BARE_INPUT = "w-full min-w-0 bg-transparent text-[13px] text-neutra
 
 export const BUTTON = `${FOCUS_RING} inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] bg-surface-raised px-3 text-[13px] whitespace-nowrap text-neutral-200 hover:bg-surface-raised-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-surface-raised`;
 
+export const LIST_ROW = "flex h-7 items-center gap-2 rounded-[2px] pl-2 text-[13px] text-neutral-200 hover:bg-surface-hover";
+
 export const SECTION_HEADER = "flex h-7 shrink-0 items-center px-2 text-xs leading-none text-neutral-400 uppercase";

@@ -1,18 +1,16 @@
 import { createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
-import { PageFrame } from "@/components/page-frame";
+import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { buildTree, ROOT, type TreeItem, type TreeNode } from "@/components/tree/tree";
 import { NO_PREFS } from "@/components/tree/tree-prefs";
 import { TreeView } from "@/components/tree/tree-view";
 import { DeleteDialog } from "@/components/ui/delete-dialog";
 import { createDialog, type DialogProps } from "@/components/ui/dialog";
 import { CheckboxControl } from "@/components/ui/form-controls";
-import { IconButton } from "@/components/ui/icon-button";
 import { ResetIcon, TrashCanIcon } from "@/components/ui/icons";
 import { LoadError } from "@/components/ui/load-error";
 import { Loading } from "@/components/ui/loading";
-import { DIALOG_FIELD, SECTION_HEADER } from "@/components/ui/styles";
+import { DIALOG_FIELD } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
-import { cn } from "@/lib/cn";
 import { CONNECTION_LOST, failure, success, type Result } from "@/lib/result";
 import { formatCount, formatDay, isFiniteNumber, isRecord } from "@/lib/values";
 import { patchNodes, request, unlessLoggedOut } from "./api";
@@ -72,7 +70,7 @@ export function ArchivePage() {
         isGroup: type === "GROUP",
         isMono: type !== "GROUP" && NODE_TREES[tree].isMono,
         icon: NODE_TYPES[type].icon,
-        note: isInside ? undefined : [place, formatDay(updatedAt)].filter(Boolean).join(", "),
+        notes: isInside ? undefined : [place, formatDay(updatedAt)],
       };
     });
     return buildTree([...sections.filter(({ id }) => all.some((node) => node.tree === id)), ...items]);
@@ -109,12 +107,15 @@ export function ArchivePage() {
           </Show>
         }
       >
-        <section class="group/panel mx-auto flex min-h-0 w-full max-w-160 flex-1 flex-col p-4">
-          <div class={cn(SECTION_HEADER, "bg-surface-section pr-0")}>
-            <h2 class="flex-1">Archive</h2>
-            <IconButton icon={ResetIcon} label="Restore" disabled={selected().length === 0} onClick={() => void restore(selected())} />
-            <IconButton icon={TrashCanIcon} label="Delete" disabled={selected().length === 0} onClick={() => askToDelete(selected())} />
-          </div>
+        <PageSection
+          title="Archive"
+          actions={
+            <>
+              <PageButton icon={ResetIcon} label="Restore" disabled={selected().length === 0} onClick={() => void restore(selected())} />
+              <PageButton icon={TrashCanIcon} label="Delete" disabled={selected().length === 0} onClick={() => askToDelete(selected())} />
+            </>
+          }
+        >
           <TreeView
             label="Archived items"
             tree={tree()}
@@ -124,7 +125,7 @@ export function ArchivePage() {
             actions={{ onRestore: (targets) => void restore(targets), onDelete: askToDelete }}
             onSelectionChange={setSelected}
           />
-        </section>
+        </PageSection>
       </Show>
       <Show when={dialog()} keyed>
         {(dialog) => <DeleteArchivedDialog isOpen={dialog.isOpen()} onClose={dialog.close} {...dialog.content} />}

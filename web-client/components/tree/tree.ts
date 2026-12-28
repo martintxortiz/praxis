@@ -12,7 +12,7 @@ export interface TreeItem {
   readonly detail?: { readonly icon: IconShape; readonly label: string };
   readonly isMono?: boolean;
   readonly showsKey?: boolean;
-  readonly note?: string;
+  readonly notes?: readonly string[];
   readonly canSend?: boolean;
 }
 

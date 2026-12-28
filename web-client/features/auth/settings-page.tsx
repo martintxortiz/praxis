@@ -1,16 +1,18 @@
 import type { ComponentProps, JSX } from "@solidjs/web";
 import { createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
-import { PageFrame } from "@/components/page-frame";
+import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { COPY_BLOCKED } from "@/components/tree/tree-view";
 import { createDialog, DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
 import { ErrorMessage } from "@/components/ui/error-message";
 import { FieldRow } from "@/components/ui/form-controls";
 import { IconButton } from "@/components/ui/icon-button";
-import { AddAltIcon, CopyIcon, EditIcon, TrashCanIcon } from "@/components/ui/icons";
+import { Icon, type IconShape } from "@/components/ui/icon";
+import { AddAltIcon, CopyIcon, EditIcon, PasswordIcon, TrashCanIcon, UserIcon } from "@/components/ui/icons";
 import { LoadError } from "@/components/ui/load-error";
 import { Loading } from "@/components/ui/loading";
 import { OverflowText } from "@/components/ui/overflow-text";
-import { DIALOG_FIELD, INPUT, SECTION_HEADER } from "@/components/ui/styles";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { DIALOG_FIELD, INPUT, LIST_ROW } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
 import { request, unlessLoggedOut } from "@/features/nodes/api";
 import { cn } from "@/lib/cn";
@@ -38,6 +40,7 @@ export const UsersPage = () => (
   <AccessPage
     title="Users"
     path="/users"
+    icon={UserIcon}
     add={{
       title: "Add user",
       submitLabel: "Add",
@@ -70,6 +73,7 @@ export const ApiKeysPage = () => (
   <AccessPage
     title="API keys"
     path="/api-keys"
+    icon={PasswordIcon}
     add={{ title: "Create API key", submitLabel: "Create", method: "POST", content: () => <NameField placeholder="Such as Stand PC" /> }}
     remove={(name) => ({
       title: `Remove the key ${name}`,
@@ -81,7 +85,14 @@ export const ApiKeysPage = () => (
   />
 );
 
-function AccessPage(props: { title: string; path: string; add: Task; edit?: (name: string) => Task; remove: (name: string) => Task }) {
+function AccessPage(props: {
+  title: string;
+  path: string;
+  icon: IconShape;
+  add: Task;
+  edit?: (name: string) => Task;
+  remove: (name: string) => Task;
+}) {
   const path = untrack(() => props.path);
   const [list, setList] = createSignal<Result<readonly string[]>>();
   const [dialog, open] = createDialog<Task>();
@@ -126,30 +137,31 @@ function AccessPage(props: { title: string; path: string; add: Task; edit?: (nam
         }
       >
         {(names) => (
-          <section class="mx-auto w-full max-w-120 p-4">
-            <div class={cn(SECTION_HEADER, "justify-between bg-surface-section pr-0")}>
-              <h2>{props.title}</h2>
-              <IconButton icon={AddAltIcon} label={props.add.title} onClick={() => open(props.add)} />
-            </div>
-            <ul>
-              <For each={names()}>
-                {(name) => (
-                  <Row>
-                    <OverflowText class="flex-1">{name}</OverflowText>
-                    <Show when={props.edit?.(name)}>
-                      {(task) => <IconButton icon={EditIcon} label={task().title} onClick={() => open(task())} />}
-                    </Show>
-                    <IconButton
-                      icon={TrashCanIcon}
-                      label={props.remove(name).title}
-                      disabled={path === "/users" && name === "admin"}
-                      onClick={() => open(props.remove(name))}
-                    />
-                  </Row>
-                )}
-              </For>
-            </ul>
-          </section>
+          <PageSection title={props.title} actions={<PageButton icon={AddAltIcon} label={props.add.title} onClick={() => open(props.add)} />}>
+            <ScrollArea class="-mx-px p-px">
+              <ul class="flex flex-col gap-px">
+                <For each={names()} fallback={<li class="px-2 text-[13px] text-neutral-400">No {props.title} yet</li>}>
+                  {(name) => (
+                    <li class={LIST_ROW}>
+                      <Icon icon={props.icon} class="text-neutral-400" />
+                      <OverflowText class="flex-1">{name}</OverflowText>
+                      <div class="flex shrink-0">
+                        <Show when={props.edit?.(name)}>
+                          {(task) => <IconButton icon={EditIcon} label={task().title} onClick={() => open(task())} />}
+                        </Show>
+                        <IconButton
+                          icon={TrashCanIcon}
+                          label={props.remove(name).title}
+                          disabled={path === "/users" && name === "admin"}
+                          onClick={() => open(props.remove(name))}
+                        />
+                      </div>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </ScrollArea>
+          </PageSection>
         )}
       </Show>
       <Show when={dialog()} keyed>
@@ -158,10 +170,6 @@ function AccessPage(props: { title: string; path: string; add: Task; edit?: (nam
     </PageFrame>
   );
 }
-
-const Row = (props: { children: JSX.Element }) => (
-  <li class="flex h-7 items-center pl-2 text-[13px] text-neutral-200 hover:bg-surface-hover">{props.children}</li>
-);
 
 function TaskDialog(props: DialogProps & { task: Task; run: (task: Task, form: FormData) => Promise<Result<string | null>> }) {
   const [error, setError] = createSignal<string | null>(null);

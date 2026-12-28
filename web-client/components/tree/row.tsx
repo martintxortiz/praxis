@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { Icon } from "@/components/ui/icon";
 import { ChevronRightIcon, FolderIcon } from "@/components/ui/icons";
 import { OverflowText } from "@/components/ui/overflow-text";
@@ -67,8 +67,14 @@ export function RowContent(props: { node: TreeNode; look: RowLook; depth: number
       <Show when={props.node.showsKey}>
         <span class="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{props.node.key}</span>
       </Show>
-      <Show when={props.node.note}>
-        <OverflowText class="ml-auto shrink-[9999] pl-2 text-neutral-500">{props.node.note}</OverflowText>
+      <Show when={props.node.notes}>
+        {(notes) => (
+          <span class="ml-auto flex w-1/2 shrink-0 tabular-nums">
+            <For each={notes()}>
+              {(note) => <OverflowText class={cn("flex-1 pl-2 last:text-right", color("text-neutral-500"))}>{note}</OverflowText>}
+            </For>
+          </span>
+        )}
       </Show>
     </>
   );

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
-import { PageFrame } from "@/components/page-frame";
+import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { DeleteDialog } from "@/components/ui/delete-dialog";
 import { createDialog, type DialogProps } from "@/components/ui/dialog";
 import { ErrorMessage } from "@/components/ui/error-message";
@@ -8,8 +8,9 @@ import { TrashCanIcon } from "@/components/ui/icons";
 import { LoadError } from "@/components/ui/load-error";
 import { Loading } from "@/components/ui/loading";
 import { OverflowText } from "@/components/ui/overflow-text";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { DIALOG_FIELD, INPUT, SECTION_HEADER } from "@/components/ui/styles";
+import { DIALOG_FIELD, INPUT, LIST_ROW } from "@/components/ui/styles";
 import { request, unlessLoggedOut } from "@/features/nodes/api";
 import { cn } from "@/lib/cn";
 import { failure, success, type Result } from "@/lib/result";
@@ -78,52 +79,54 @@ export function DataPage() {
         }
       >
         {(sources) => (
-          <section class="mx-auto w-full max-w-120 p-4">
-            <div class={cn(SECTION_HEADER, "justify-between bg-surface-section pr-0")}>
-              <h2>Data</h2>
-              <IconButton icon={TrashCanIcon} label="Delete all recorded data" disabled={sources().length === 0} onClick={() => open(null)} />
-            </div>
-            <Show when={sources().length > 0} fallback={<p class="px-2 py-2 text-[13px] text-neutral-400">No recorded data yet</p>}>
-              <p class="px-2 pt-3 pb-2 text-[13px] text-neutral-200">{formatBytes(totalBytes(sources()))}</p>
-              <div aria-hidden="true" class="mx-2 mb-2 flex h-2 gap-0.5 overflow-hidden rounded-full">
+          <PageSection
+            title="Data"
+            detail={sources().length > 0 ? formatBytes(totalBytes(sources())) : undefined}
+            actions={<PageButton icon={TrashCanIcon} label="Delete all" disabled={sources().length === 0} onClick={() => open(null)} />}
+          >
+            <Show when={sources().length > 0} fallback={<p class="px-2 text-[13px] text-neutral-400">No recorded data yet</p>}>
+              <div aria-hidden="true" class="mx-2 mb-4 flex h-3 shrink-0 gap-0.5 overflow-hidden rounded-[2px]">
                 <For each={segmentsOf(sources(), colors())}>
                   {({ color, bytes, label }) => (
                     <span title={label} class="min-w-0.5 basis-0" style={{ "background-color": color, "flex-grow": bytes }} />
                   )}
                 </For>
               </div>
-              <ul>
-                <For each={sources()} keyed={({ device }) => device}>
-                  {(source) => (
-                    <li class="flex h-7 items-center gap-2 pl-2 text-[13px] text-neutral-200 hover:bg-surface-hover">
-                      <span
-                        aria-hidden="true"
-                        class="size-2 shrink-0 rounded-full"
-                        style={{ "background-color": colors().get(source().device) ?? OTHER_COLOR }}
-                      />
-                      <OverflowText class="flex-1">
-                        {source().name}
-                        <Show when={!source().name.includes(source().device)}>
-                          <span class="pl-2 font-mono text-neutral-500">{source().device}</span>
+              <ScrollArea class="-mx-px p-px">
+                <ul class="flex flex-col gap-px">
+                  <For each={sources()} keyed={({ device }) => device}>
+                    {(source) => (
+                      <li class={LIST_ROW}>
+                        <span
+                          aria-hidden="true"
+                          class="size-2 shrink-0 rounded-full"
+                          style={{ "background-color": colors().get(source().device) ?? OTHER_COLOR }}
+                        />
+                        <OverflowText class="flex-1">{source().name}</OverflowText>
+                        <OverflowText class="flex-1 font-mono text-neutral-400 @max-md:hidden">
+                          {source().name.includes(source().device) ? "" : source().device}
+                        </OverflowText>
+                        <OverflowText class="flex-1 text-neutral-400 tabular-nums @max-2xl:hidden">
+                          {[...new Set(source().days)].join(" to ")}
+                        </OverflowText>
+                        <span class="w-20 shrink-0 text-right tabular-nums">{formatBytes(source().bytes)}</span>
+                        <Show
+                          when={!source().isDeleting}
+                          fallback={
+                            <span role="status" aria-label={`Deleting the data of ${source().name}`} class="flex size-7 items-center justify-center">
+                              <Spinner class="text-neutral-400" />
+                            </span>
+                          }
+                        >
+                          <IconButton icon={TrashCanIcon} label={`Delete the data of ${source().name}`} onClick={() => open(source())} />
                         </Show>
-                      </OverflowText>
-                      <span class="shrink-0 text-neutral-400 tabular-nums">{formatBytes(source().bytes)}</span>
-                      <Show
-                        when={!source().isDeleting}
-                        fallback={
-                          <span role="status" aria-label={`Deleting the data of ${source().name}`} class="flex size-7 items-center justify-center">
-                            <Spinner class="text-neutral-400" />
-                          </span>
-                        }
-                      >
-                        <IconButton icon={TrashCanIcon} label={`Delete the data of ${source().name}`} onClick={() => open(source())} />
-                      </Show>
-                    </li>
-                  )}
-                </For>
-              </ul>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </ScrollArea>
             </Show>
-          </section>
+          </PageSection>
         )}
       </Show>
       <Show when={dialog()} keyed>
