@@ -1,5 +1,3 @@
-"use client";
-
 import { Popover } from "@base-ui/react/popover";
 import { Wikis } from "@carbon/icons-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";

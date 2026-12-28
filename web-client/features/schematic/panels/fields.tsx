@@ -1,5 +1,3 @@
-"use client";
-
 import { useId, useState, type ReactNode } from "react";
 import { ColorField } from "@/components/ui/color-picker";
 import { CheckboxControl, FieldRow, SegmentedControl, type Option } from "@/components/ui/form-controls";

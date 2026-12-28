@@ -1,5 +1,3 @@
-"use client";
-
 import { Dialog } from "@base-ui/react/dialog";
 import { Close } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";

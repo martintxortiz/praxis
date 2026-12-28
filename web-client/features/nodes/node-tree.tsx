@@ -1,17 +1,16 @@
-"use client";
-
-import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useOptimistic, useTransition } from "react";
+import { useMemo, useOptimistic, useSyncExternalStore, useTransition } from "react";
 import { ROOT, buildTree, topmost, type Drop, type TreeItem, type TreeNode } from "@/components/tree/tree";
-import { withOpened, type TreePrefs } from "@/components/tree/tree-prefs";
+import { withOpened } from "@/components/tree/tree-prefs";
 import { TreeView } from "@/components/tree/tree-view";
 import { useTreePrefs } from "@/components/tree/use-tree-prefs";
 import { useDialog } from "@/components/ui/dialog";
 import { LoadError } from "@/components/ui/load-error";
+import { Loading } from "@/components/ui/loading";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { CommandDialog } from "@/features/channels/command-dialog";
 import { channelDrag } from "@/features/channels/drag";
 import { CONNECTION_LOST } from "@/lib/result";
+import { currentPath, navigate, onNavigate } from "@/lib/router";
 import { HOME, itemPath, parseItemPath } from "@/lib/routes";
 import { ArchiveDialog } from "./archive-dialog";
 import { archiveNodes, moveNodes } from "./actions";
@@ -19,6 +18,7 @@ import { canSend, channelKey, isLeaf, planArchive, readbackKey, type DataType, t
 import { NodeDialog } from "./node-dialog";
 import { DATA_TYPE_LOOKS, NODE_TREES, NODE_TYPES } from "./node-trees";
 import { useNodesContext } from "./nodes-context";
+import { refreshNodes } from "./refresh";
 
 type OpenDialog =
   | { readonly kind: "node"; readonly edited?: Node; readonly grouped?: readonly TreeNode[]; readonly parentId?: string }
@@ -28,13 +28,13 @@ type OpenDialog =
 export const notMovedToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t move ${what}`, text: error });
 
 /** One of the trees in the sidebar, with the dialogs that create, edit, send and archive its items. */
-export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName; nodes: readonly Node[] | null; initialPrefs: TreePrefs }) {
+export function NodeTree({ treeName }: { treeName: TreeName }) {
+  const { trees, pendingIds, whilePending } = useNodesContext();
+  const nodes: readonly Node[] | null | undefined = trees[treeName];
   const { tab, hasPages, isMono } = NODE_TREES[treeName];
-  const router = useRouter();
-  const activePath = parseItemPath(usePathname());
+  const activePath = parseItemPath(useSyncExternalStore(onNavigate, currentPath));
   const activeId = activePath?.tab === tab ? activePath.id : undefined;
-  const { pendingIds, whilePending } = useNodesContext();
-  const [prefs, setPrefs] = useTreePrefs(tab, initialPrefs);
+  const [prefs, setPrefs] = useTreePrefs(tab);
   const { dialog, open, dialogProps } = useDialog<OpenDialog>();
   const [, startMove] = useTransition();
   /** Shows moved nodes in their new place until the server has answered. */
@@ -71,7 +71,8 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
     return buildTree(items, prefs.order);
   }, [current, root?.id, prefs.order, isMono]);
 
-  if (!current) return <LoadError what={treeName.toLowerCase()} />;
+  if (current === undefined) return <Loading label={`Loading ${treeName.toLowerCase()}`} />;
+  if (!current) return <LoadError what={treeName.toLowerCase()} onRetry={refreshNodes} />;
 
   /** Moves items on screen first, and on the server after that. A failed move goes back by itself. */
   const move = ({ movedIds, parentId }: Drop) => {
@@ -92,7 +93,7 @@ export function NodeTree({ treeName, nodes, initialPrefs }: { treeName: TreeName
     const { archivedIds } = planArchive(current, ids, includesContents);
     const result = await whilePending(archivedIds, () => archiveNodes(treeName, ids, includesContents).catch(() => CONNECTION_LOST));
     if (!result.ok) return result.error;
-    if (activeId && result.value.includes(activeId)) router.replace(HOME);
+    if (activeId && result.value.includes(activeId)) navigate(HOME, { replace: true });
     return null;
   };
 

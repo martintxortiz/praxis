@@ -1,15 +1,12 @@
-"use client";
-
 import { Channels, ExpandAll, IotConnect, Settings, ViewNext, type CarbonIconType } from "@carbon/icons-react";
-import { usePathname } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/icon-button";
-import { ResizablePanel } from "@/components/ui/resizable-panel";
+import { ResizablePanel, type PanelSize } from "@/components/ui/resizable-panel";
 import { cn } from "@/lib/cn";
+import { currentPath, onNavigate } from "@/lib/router";
 import { parseItemPath, type SidebarTab } from "@/lib/routes";
 import { writeStored } from "@/lib/storage";
 import { useStored } from "@/lib/use-stored";
-import { SIDEBAR_OPEN_KEY, SIDEBAR_WIDTH } from "./sidebar-storage";
 
 const TABS: readonly { readonly id: SidebarTab; readonly label: string; readonly icon: CarbonIconType }[] = [
   { id: "explorer", label: "Explorer", icon: ExpandAll },
@@ -18,46 +15,21 @@ const TABS: readonly { readonly id: SidebarTab; readonly label: string; readonly
   { id: "devices", label: "Devices", icon: IotConnect },
 ];
 
-interface Choice {
-  readonly tab: SidebarTab;
-  /** The page it was chosen on. Opening another page shows the tab that page belongs to. */
-  readonly path: string;
-}
+const OPEN_KEY = "praxis:sidebar-open";
+const WIDTH: PanelSize = { storageKey: "praxis:sidebar-width", initial: 300, min: 180, max: 600 };
 
 /** The activity bar on the far left, and the panel it switches. */
 export function Sidebar({ panels }: { panels: Record<SidebarTab, ReactNode> }) {
-  const [choice, setChoice] = useState<Choice>({ tab: "explorer", path: "" });
-  const props = { panels, choice, setChoice };
-  // While a page is being prerendered its address is not known yet, so no tab is active.
-  return (
-    <Suspense fallback={<SidebarParts {...props} path={null} />}>
-      <CurrentSidebar {...props} />
-    </Suspense>
-  );
-}
-
-interface SidebarProps {
-  readonly panels: Record<SidebarTab, ReactNode>;
-  readonly choice: Choice;
-  readonly setChoice: (choice: Choice) => void;
-}
-
-const CurrentSidebar = (props: SidebarProps) => <SidebarParts {...props} path={usePathname()} />;
-
-function SidebarParts({ panels, choice, setChoice, path }: SidebarProps & { path: string | null }) {
-  const activeTab = path === null ? null : choice.path === path ? choice.tab : (parseItemPath(path)?.tab ?? choice.tab);
-  const stored = useStored(SIDEBAR_OPEN_KEY, (raw) => raw !== false);
-  const isOpen = stored ?? true;
-
-  // The script in app/layout.tsx sets this attribute before the first paint. After that it is kept up to date here.
-  useEffect(() => {
-    if (stored !== null) document.documentElement.dataset.sidebarClosed = String(!stored);
-  }, [stored]);
+  const path = useSyncExternalStore(onNavigate, currentPath);
+  /** The tab, and the page it was chosen on. Opening another page shows the tab that page belongs to. */
+  const [choice, setChoice] = useState<{ readonly tab: SidebarTab; readonly path: string }>({ tab: "explorer", path: "" });
+  const activeTab = choice.path === path ? choice.tab : (parseItemPath(path)?.tab ?? choice.tab);
+  const isOpen = useStored(OPEN_KEY, (raw) => raw !== false);
 
   const chooseTab = (tab: SidebarTab) => {
     const closes = isOpen && tab === activeTab;
-    writeStored(SIDEBAR_OPEN_KEY, !closes);
-    if (!closes) setChoice({ tab, path: path ?? "" });
+    writeStored(OPEN_KEY, !closes);
+    if (!closes) setChoice({ tab, path });
   };
 
   return (
@@ -70,13 +42,12 @@ function SidebarParts({ panels, choice, setChoice, path }: SidebarProps & { path
         </div>
         <IconButton icon={Settings} label="Settings" disabled />
       </nav>
-      <ResizablePanel label="Sidebar" side="left" size={SIDEBAR_WIDTH} maxSize="calc(100% - 232px)" data-sidebar="">
-        {path !== null &&
-          TABS.map(({ id, label }) => (
-            <div key={id} role="region" aria-label={label} className={cn("min-h-0 flex-1 flex-col", id === activeTab ? "flex" : "hidden")}>
-              {panels[id]}
-            </div>
-          ))}
+      <ResizablePanel label="Sidebar" side="left" size={WIDTH} maxSize="calc(100% - 232px)" hidden={!isOpen}>
+        {TABS.map(({ id, label }) => (
+          <div key={id} role="region" aria-label={label} className={cn("min-h-0 flex-1 flex-col", id === activeTab ? "flex" : "hidden")}>
+            {panels[id]}
+          </div>
+        ))}
       </ResizablePanel>
     </>
   );

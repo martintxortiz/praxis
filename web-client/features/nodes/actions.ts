@@ -1,25 +1,10 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
 import { failure, success, type Result } from "@/lib/result";
-import { isRecord, isText } from "@/lib/values";
+import { isText } from "@/lib/values";
 import { fetchNode, fetchNodes, patchNodes, postNode } from "./api";
-import {
-  hasUnit,
-  isChannelKey,
-  isChannelType,
-  isDataType,
-  isNodeType,
-  isPriority,
-  isTreeName,
-  planArchive,
-  type DataType,
-  type NodeType,
-  type Priority,
-  type TreeName,
-} from "./node";
+import { hasUnit, isChannelKey, isChannelType, isDataType, planArchive, type DataType, type NodeType, type Priority, type TreeName } from "./node";
+import { refreshNodes } from "./refresh";
 
-/** Changes to the trees. The browser calls these over the network, so their input is checked like any other request. */
+/** Changes to the trees. */
 
 interface NodeForm {
   readonly name: string;
@@ -33,27 +18,14 @@ interface NodeForm {
   readonly priority: Priority;
 }
 
-const INVALID = failure("Invalid request.");
-
-function readForm(input: unknown): Result<NodeForm> {
-  if (!isRecord(input) || typeof input.name !== "string" || typeof input.description !== "string" || typeof input.unit !== "string") return INVALID;
-  if (!isDataType(input.dataType) || !isPriority(input.priority)) return INVALID;
-  const name = input.name.trim();
-  if (!name) return failure("Name is required.");
-  if (!isText(input.parentId)) return failure("Parent is required.");
-  const { parentId, dataType, priority } = input;
-  return success({ name, parentId, description: input.description.trim(), unit: input.unit.trim(), dataType, priority });
-}
+const trimmed = (form: NodeForm): NodeForm => ({ ...form, name: form.name.trim(), description: form.description.trim(), unit: form.unit.trim() });
 
 /** Returns the id of the new node. */
 export async function createNode(input: NodeForm & { readonly type: NodeType; readonly key: string }): Promise<Result<string>> {
-  const form = readForm(input);
-  if (!form.ok) return form;
   const { type, key } = input;
-  if (!isNodeType(type)) return INVALID;
   if (isChannelType(type) && !isChannelKey(key)) return failure("Name can only contain letters, numbers, and underscores.");
 
-  const { name, parentId, description, unit, dataType, priority } = form.value;
+  const { name, parentId, description, unit, dataType, priority } = trimmed(input);
   const content = {
     type: isChannelType(type) ? dataType : undefined,
     key: isChannelType(type) ? key : undefined,
@@ -64,15 +36,12 @@ export async function createNode(input: NodeForm & { readonly type: NodeType; re
   // A channel has the same name everywhere, which is the one it is sent with.
   const result = await postNode({ type, name: isChannelType(type) ? key : name, parent_id: parentId, content });
   if (!result.ok) return result;
-  refreshTrees();
+  await refreshNodes();
   return success(result.value.id);
 }
 
 export async function updateNode(id: string, input: NodeForm): Promise<Result> {
-  const form = readForm(input);
-  if (!form.ok) return form;
-  if (!isText(id)) return INVALID;
-  const { name, parentId, description, unit, dataType, priority } = form.value;
+  const { name, parentId, description, unit, dataType, priority } = trimmed(input);
   const node = await fetchNode(id);
   if (!node.ok) return node;
   // The API replaces the content as a whole: send everything back, and only when needed, so an open schematic is not overwritten.
@@ -98,17 +67,13 @@ export async function updateNode(id: string, input: NodeForm): Promise<Result> {
   return changeNodes([{ id, ...changes }]);
 }
 
-export async function moveNodes(ids: readonly string[], parentId: string): Promise<Result> {
-  if (!areIds(ids) || !isText(parentId)) return INVALID;
-  return changeNodes(ids.map((id) => ({ id, parent_id: parentId })));
-}
+export const moveNodes = (ids: readonly string[], parentId: string) => changeNodes(ids.map((id) => ({ id, parent_id: parentId })));
 
 /** Archives nodes with everything inside them, or moves what is inside up a level first. Returns the archived ids. */
 export async function archiveNodes(tree: TreeName, ids: readonly string[], includesContents: boolean): Promise<Result<readonly string[]>> {
-  if (!isTreeName(tree) || !areIds(ids)) return INVALID;
   const nodes = await fetchNodes(tree);
   if (!nodes.ok) return nodes;
-  const { moves, archivedIds } = planArchive(nodes.value, ids, includesContents === true);
+  const { moves, archivedIds } = planArchive(nodes.value, ids, includesContents);
   const result = await changeNodes([
     ...moves.map(({ id, parentId }) => ({ id, parent_id: parentId })),
     ...archivedIds.map((id) => ({ id, archived: true })),
@@ -116,14 +81,10 @@ export async function archiveNodes(tree: TreeName, ids: readonly string[], inclu
   return result.ok ? success(archivedIds) : result;
 }
 
-const areIds = (ids: unknown): ids is readonly string[] => Array.isArray(ids) && ids.length > 0 && ids.every(isText);
-
 async function changeNodes(changes: Parameters<typeof patchNodes>[0]): Promise<Result> {
   const result = await patchNodes(changes);
   // Also after a refusal, because that may come from a tree that is out of date. Without an answer there is nothing newer to show,
-  // and the open page would be replaced by an error.
-  if (result.ok || result.status !== undefined) refreshTrees();
+  // and the tree would be replaced by an error.
+  if (result.ok || result.status !== undefined) await refreshNodes();
   return result.ok ? success(undefined) : result;
 }
-
-const refreshTrees = () => revalidatePath("/dashboard", "layout");

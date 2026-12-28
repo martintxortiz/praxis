@@ -1,16 +1,13 @@
-"use client";
-
 import { Menu } from "@base-ui/react/menu";
 import { Checkmark, Logout, User } from "@carbon/icons-react";
-import { useEffect } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
 import { CONNECTION_LOST } from "@/lib/result";
-import { THEME_KEY, THEME_LABELS, THEMES, applyTheme, parseTheme, setTheme } from "@/lib/theme";
+import { LOGIN } from "@/lib/routes";
+import { THEME_KEY, THEME_LABELS, THEMES, parseTheme, setTheme } from "@/lib/theme";
 import { useStored } from "@/lib/use-stored";
-import { LOGIN } from "./session";
 
 async function logOut() {
   const response = await fetch("/api/v1/logout", { method: "POST" }).catch(() => null);
@@ -20,13 +17,7 @@ async function logOut() {
 }
 
 export function AccountMenu() {
-  const stored = useStored(THEME_KEY, parseTheme);
-  const theme = stored ?? "default";
-
-  // Keeps the root attribute synchronized with storage after hydration.
-  useEffect(() => {
-    if (stored !== null) applyTheme(stored);
-  }, [stored]);
+  const theme = useStored(THEME_KEY, parseTheme);
 
   return (
     <Menu.Root modal={false}>

@@ -1,5 +1,3 @@
-"use client";
-
 import { Toast } from "@base-ui/react/toast";
 import { Close } from "@carbon/icons-react";
 import { useState } from "react";

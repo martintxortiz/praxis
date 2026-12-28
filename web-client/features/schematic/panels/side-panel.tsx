@@ -1,5 +1,3 @@
-"use client";
-
 import { memo, useDeferredValue } from "react";
 import { ResizablePanel, type PanelSize } from "@/components/ui/resizable-panel";
 import type { EditorView } from "../editor-view";

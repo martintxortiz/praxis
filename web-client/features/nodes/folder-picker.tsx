@@ -1,5 +1,3 @@
-"use client";
-
 import { ChevronRight, Folder, Search } from "@carbon/icons-react";
 import { useState, type KeyboardEvent } from "react";
 import { flatten, rowAfterKey, searchTree, type TreeNode } from "@/components/tree/tree";

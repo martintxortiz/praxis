@@ -1,6 +1,3 @@
-"use client";
-
-import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type FormEvent } from "react";
 import type { TreeNode } from "@/components/tree/tree";
 import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
@@ -9,6 +6,7 @@ import { DIALOG_FIELD, INPUT, SECTION_HEADER } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { CONNECTION_LOST } from "@/lib/result";
+import { navigate } from "@/lib/router";
 import { itemPath } from "@/lib/routes";
 import { createNode, moveNodes, updateNode } from "./actions";
 import { FolderPicker, hasFolder, type RootFolder } from "./folder-picker";
@@ -58,7 +56,6 @@ export function NodeDialog({
   onSaved: (parentId: string, createdId?: string) => void;
 }) {
   const id = useId();
-  const router = useRouter();
   const { tab, hasPages } = NODE_TREES[treeName];
   const options = typeOptions(treeName);
   const [type, setType] = useState<NodeType>(grouped ? "GROUP" : edited && edited.type !== "ROOT" ? edited.type : options[0].value);
@@ -109,7 +106,7 @@ export function NodeDialog({
       if (edited) showToast(updatedToast(treeName, type, name));
       onSaved(parentId, result.value);
       // Whoever closed the dialog in the meantime went on with something else.
-      if (result.value && type !== "GROUP" && hasPages && isOpenRef.current) router.push(itemPath(tab, result.value));
+      if (result.value && type !== "GROUP" && hasPages && isOpenRef.current) navigate(itemPath(tab, result.value));
       if (isOpenRef.current) onOpenChange(false); // Otherwise this could close a dialog that was opened later.
     });
   };

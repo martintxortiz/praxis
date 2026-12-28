@@ -1,5 +1,3 @@
-"use client";
-
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Combobox } from "@base-ui/react/combobox";
 import { Radio } from "@base-ui/react/radio";

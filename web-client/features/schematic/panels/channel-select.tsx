@@ -1,5 +1,3 @@
-"use client";
-
 import { useId } from "react";
 import { FieldRow, SearchSelectControl, type Option } from "@/components/ui/form-controls";
 import { channelKey, isLeaf, type Node } from "@/features/nodes/node";

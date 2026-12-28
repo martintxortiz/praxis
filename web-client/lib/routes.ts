@@ -1,6 +1,9 @@
 /** Page addresses, and which sidebar tab each of them belongs to. */
 
 export const HOME = "/dashboard";
+export const LOGIN = "/login";
+/** Only in development. */
+export const TOAST_TEST = "/dashboard/toasts";
 
 const TAB_PATHS = {
   explorer: "/dashboard/workspace",

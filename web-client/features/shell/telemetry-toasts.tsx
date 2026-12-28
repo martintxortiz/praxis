@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect } from "react";
 import { closeToast, showToast } from "@/components/ui/toast";
 import { channelHistory } from "@/features/channels/history";

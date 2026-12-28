@@ -1,5 +1,3 @@
-"use client";
-
 import "dockview-react/dist/styles/dockview.css";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import {

@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useId, useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
 import { DialogFooter, ModalDialog, useIsOpenRef } from "@/components/ui/dialog";
 import { FieldRow, SelectControl } from "@/components/ui/form-controls";

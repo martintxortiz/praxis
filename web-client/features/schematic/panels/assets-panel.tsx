@@ -1,5 +1,3 @@
-"use client";
-
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Add, ChevronRight, CollapseAll, Download, Edit, Folder, Reset, TrashCan, Upload } from "@carbon/icons-react";
 import { useRef, useState, useSyncExternalStore } from "react";

@@ -1,15 +1,13 @@
-"use client";
-
-import { useRouter } from "next/navigation";
 import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
-import { telemetry } from "@/features/channels/telemetry";
+import { loadNodes } from "./api";
 import type { Node, TreeName } from "./node";
+import { onNodesRefresh } from "./refresh";
 
-/** Null when the nodes could not be loaded. */
-type NodePromises = { readonly [T in TreeName]: Promise<readonly Node<T>[] | null> };
+/** Undefined while the nodes load, and null when they could not be loaded. */
+type Trees = { readonly [T in TreeName]?: readonly Node<T>[] | null };
 
 interface NodesContext {
-  readonly promises: NodePromises;
+  readonly trees: Trees;
   readonly pendingIds: ReadonlySet<string>;
   /** Shows these nodes as busy until the work is done. */
   readonly whilePending: <R>(ids: readonly string[], work: () => Promise<R>) => Promise<R>;
@@ -17,8 +15,18 @@ interface NodesContext {
 
 const Context = createContext<NodesContext | null>(null);
 
-/** Makes the trees available to the whole dashboard. They are promises, so that nothing has to wait for them. */
-export function NodesProvider({ promises, children }: { promises: NodePromises; children: ReactNode }) {
+/** Makes the trees available to the whole dashboard. Each one appears as soon as it is there. */
+export function NodesProvider({ children }: { children: ReactNode }) {
+  const [trees, setTrees] = useState<Trees>({});
+  useEffect(() => {
+    const load = async (tree: TreeName) => {
+      const nodes = await loadNodes(tree);
+      setTrees((current) => ({ ...current, [tree]: nodes }));
+    };
+    const loadAll = async () => void (await Promise.all([load("Workspaces"), load("Channels"), load("Devices")]));
+    void loadAll();
+    return onNodesRefresh(loadAll);
+  }, []);
   /** One entry for each piece of work, because several can involve the same node. */
   const [pending, setPending] = useState<readonly (readonly string[])[]>([]);
   const whilePending = useCallback(async <R,>(ids: readonly string[], work: () => Promise<R>) => {
@@ -30,9 +38,7 @@ export function NodesProvider({ promises, children }: { promises: NodePromises; 
       setPending((current) => current.filter((other) => other !== entry));
     }
   }, []);
-  const router = useRouter();
-  useEffect(() => telemetry.onTreeChange(() => router.refresh()), [router]);
-  return <Context value={{ promises, pendingIds: new Set(pending.flat()), whilePending }}>{children}</Context>;
+  return <Context value={{ trees, pendingIds: new Set(pending.flat()), whilePending }}>{children}</Context>;
 }
 
 export function useNodesContext() {
@@ -41,5 +47,7 @@ export function useNodesContext() {
   return context;
 }
 
-/** The nodes of a tree. Suspends while they load, so it needs a <Suspense> around it. */
-export const useNodes = <T extends TreeName>(tree: T): readonly Node<T>[] => use(useNodesContext().promises[tree]) ?? [];
+const NONE: readonly never[] = [];
+
+/** The nodes of a tree. None while they load. */
+export const useNodes = <T extends TreeName>(tree: T): readonly Node<T>[] => useNodesContext().trees[tree] ?? NONE;

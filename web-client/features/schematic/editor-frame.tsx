@@ -1,7 +1,5 @@
-"use client";
-
 import { Edit } from "@carbon/icons-react";
-import { Suspense, useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { PageFrame } from "@/components/page-frame";
 import { IconButton } from "@/components/ui/icon-button";
 import { channelUnits } from "@/features/channels/units";
@@ -45,9 +43,7 @@ export function EditorFrame({ node, view, children }: { node: StoredNode; view: 
       }
     >
       {children}
-      <Suspense>
-        <ChannelUnits view={view} />
-      </Suspense>
+      <ChannelUnits view={view} />
     </PageFrame>
   );
 }

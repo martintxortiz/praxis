@@ -1,7 +1,5 @@
-"use client";
-
 import { CircleSolid, DiamondSolid, TriangleSolid, type CarbonIconType } from "@carbon/icons-react";
-import { Suspense, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { ResizablePanel, type PanelSize } from "@/components/ui/resizable-panel";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -139,12 +137,9 @@ function EventTable({ events }: { events: readonly LiveEvent[] }) {
               <OverflowText>{text}</OverflowText>
             </td>
             <td className="overflow-hidden px-2 text-left">
-              {/* The names come from the database, and an alert never waits for that. */}
               {device && (
                 <OverflowText>
-                  <Suspense fallback={device}>
-                    <DeviceName id={device} />
-                  </Suspense>
+                  <DeviceName id={device} />
                 </OverflowText>
               )}
             </td>
@@ -178,5 +173,5 @@ function Moment({ at }: { at: number }) {
   );
 }
 
-/** Its ID when it is archived, because then it is not in the tree. */
+/** Its ID while the names load, and when it is archived, because then it is not in the tree. */
 const DeviceName = ({ id }: { id: string }) => useNodes("Devices").find((node) => node.key === id)?.name ?? id;

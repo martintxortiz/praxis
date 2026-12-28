@@ -126,8 +126,8 @@ test("the symbol library keeps symbols that the browser could not store", async 
   assert.deepEqual(symbolLibrary.list(), symbolLibrary.listBuiltIn());
 });
 
-test("the server keeps no values", async () => {
-  const { readStored, writeStored } = await import("./storage.ts?server");
+test("without a browser, nothing is kept", async () => {
+  const { readStored, writeStored } = await import("./storage.ts?nowindow");
   assert.equal(writeStored("open", false), false);
   assert.equal(readStored("open"), undefined);
 });

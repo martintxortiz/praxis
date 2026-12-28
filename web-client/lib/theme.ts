@@ -33,11 +33,3 @@ export const subscribeTheme = (listener: () => void) => subscribeStored(THEME_KE
 if (typeof window !== "undefined") {
   subscribeTheme(() => applyTheme(readTheme()));
 }
-
-/**
- * Runs in the browser before the first paint so the stored theme applies without flashing the default palette.
- */
-export const THEME_SCRIPT = `try {
-  const theme = JSON.parse(localStorage.getItem("${THEME_KEY}"));
-  if (theme === "high-contrast") document.documentElement.dataset.theme = theme;
-} catch {}`;

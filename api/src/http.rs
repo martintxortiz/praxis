@@ -95,7 +95,7 @@ impl From<rejection::QueryRejection> for ApiError {
     }
 }
 
-/// Next.js forwards the public host when it rewrites a request to the internal API address.
+/// The web server in front of the API forwards the public host when it passes a request on to the internal address.
 pub fn is_own_page(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else { return false };
     let Some((scheme @ ("http" | "https"), address)) = origin.split_once("://") else { return false };
@@ -109,7 +109,7 @@ pub fn is_own_page(headers: &HeaderMap) -> bool {
 /// Ends every request in time, and finishes a change also when whoever asked for it is gone. axum would stop in the middle, such as
 /// between sending a command and recording how it ended.
 pub async fn finish(request: Request, next: Next) -> Response {
-    // Server actions and command line clients can omit both browser headers.
+    // Command line clients can omit both browser headers.
     let headers = request.headers();
     if !request.method().is_safe()
         && (headers.get("sec-fetch-site").is_some_and(|site| site != "same-origin")

@@ -1,5 +1,3 @@
-"use client";
-
 import { Dialog } from "@base-ui/react/dialog";
 import { useCallback, useState } from "react";
 import { DialogFooter, ModalDialog } from "@/components/ui/dialog";

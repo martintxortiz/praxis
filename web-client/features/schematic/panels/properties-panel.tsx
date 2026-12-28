@@ -1,7 +1,5 @@
-"use client";
-
 import { ArrowLeft, ArrowsHorizontal, Reset, RotateClockwise, RotateCounterclockwise } from "@carbon/icons-react";
-import { Suspense, memo, useDeferredValue, type ReactNode } from "react";
+import { memo, useDeferredValue, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -220,9 +218,7 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
       {usesChannels && allHave("command") && (
         <>
           <Heading>Command</Heading>
-          <Suspense>
-            <CommandRows editor={editor} widgets={items.filter((item) => "command" in item)} />
-          </Suspense>
+          <CommandRows editor={editor} widgets={items.filter((item) => "command" in item)} />
           {staleRow}
           {allHave("actuation") && <ChoiceRow label="Sends" options={ACTUATIONS} {...bind("actuation")} />}
         </>
@@ -230,9 +226,7 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
       {usesChannels && !allHave("command") && (
         <>
           <Heading>Source</Heading>
-          <Suspense>
-            <ChannelRow editor={editor} widgets={items.filter((item) => "channel" in item)} />
-          </Suspense>
+          <ChannelRow editor={editor} widgets={items.filter((item) => "channel" in item)} />
           {staleRow}
           {allAre("box") && valuesOf("channel").some(Boolean) && (
             <>

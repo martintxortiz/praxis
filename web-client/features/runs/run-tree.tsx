@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { buildTree } from "@/components/tree/tree";
 import { NO_PREFS } from "@/components/tree/tree-prefs";

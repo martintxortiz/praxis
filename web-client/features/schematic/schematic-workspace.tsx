@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { showToast } from "@/components/ui/toast";
 import type { StoredNode } from "@/features/nodes/node";
@@ -11,8 +9,8 @@ import { saveWorkspace } from "./save";
 import { sendFromSchematic } from "./send-command";
 
 /**
- * Schematics opened since the page was loaded. Next.js can show an earlier version of a page when the user returns to it.
- * Keeping the editors means that recent changes, the undo history and the zoom are still there.
+ * Schematics opened since the page was loaded, so that recent changes, the undo history and the zoom are still there
+ * when the user returns to one.
  */
 const opened = new Map<string, CanvasView>();
 

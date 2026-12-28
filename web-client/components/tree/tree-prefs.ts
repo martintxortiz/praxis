@@ -1,25 +1,18 @@
+import { readStored, writeStored } from "../../lib/storage.ts";
 import { isRecord, parseJson } from "../../lib/values.ts";
 import { ROOT, type Drop, type SiblingOrder, type Tree } from "./tree.ts";
 
-/** How the user arranged a tree. Kept in a cookie, so that the server already renders it that way. */
+/** How the user arranged a tree. */
 export interface TreePrefs {
   /** Closed folders. */
   readonly collapsed: readonly string[];
   readonly order: SiblingOrder;
 }
 
-export const treeCookie = (name: string) => `praxis_tree_${name}`;
-
 const texts = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((item) => typeof item === "string") : []);
 const entries = (raw: unknown): [string, unknown][] => (isRecord(raw) ? Object.entries(raw) : []);
 
-export function readTreePrefs(cookie: string | undefined): TreePrefs {
-  let saved = parseJson(cookie);
-  if (saved === undefined && cookie) {
-    try {
-      saved = parseJson(decodeURIComponent(cookie));
-    } catch {}
-  }
+export function readTreePrefs(saved: unknown): TreePrefs {
   const { collapsed, order } = isRecord(saved) ? saved : {};
   return {
     collapsed: texts(collapsed),
@@ -28,6 +21,24 @@ export function readTreePrefs(cookie: string | undefined): TreePrefs {
 }
 
 export const NO_PREFS = readTreePrefs(undefined);
+
+const storageKey = (name: string) => `praxis:tree-${name}`;
+
+export const loadTreePrefs = (name: string) => readTreePrefs(readStored(storageKey(name)) ?? readCookie(name));
+export const saveTreePrefs = (name: string, prefs: TreePrefs) => void writeStored(storageKey(name), prefs);
+
+/** The Next.js version kept the arrangement here. Those cookies last a year, so this can go in 2028. */
+function readCookie(name: string): unknown {
+  const value = document.cookie
+    .split("; ")
+    .find((cookie) => cookie.startsWith(`praxis_tree_${name}=`))
+    ?.split("=")[1];
+  try {
+    return value && parseJson(decodeURIComponent(value));
+  } catch {
+    return undefined;
+  }
+}
 
 export const withOpened = (prefs: TreePrefs, id: string): TreePrefs =>
   prefs.collapsed.includes(id) ? { ...prefs, collapsed: prefs.collapsed.filter((other) => other !== id) } : prefs;

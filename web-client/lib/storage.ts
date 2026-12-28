@@ -1,8 +1,8 @@
 import { parseJson } from "./values.ts";
 
-/** Values remembered in this browser. Storage can be missing (server) or blocked (privacy settings), so nothing here throws. */
+/** Values remembered in this browser. Storage can be blocked (privacy settings) or missing (in the tests), so nothing here throws. */
 
-/** What the browser could not store, with null for a value that could not be removed. Kept until a reload. Always empty on the server. */
+/** What the browser could not store, with null for a value that could not be removed. Kept until a reload. */
 const unsaved = new Map<string, unknown>();
 
 // Another tab changed or cleared the storage, so its value is newer. This runs before all subscribers, because it is added first.
@@ -26,8 +26,7 @@ export function readStored(key: string): unknown {
 
 /** Saves a value as JSON, or removes it when null. Returns whether the browser stored that. If not, it lasts until a reload. */
 export function writeStored(key: string, value: unknown): boolean {
-  // The memory of the server is shared between users.
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined") return false; // in the tests
   let isStored = true;
   try {
     if (value === null) window.localStorage.removeItem(key);

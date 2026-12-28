@@ -84,8 +84,6 @@ services:
     build:
       context: ./web-client
       dockerfile: Dockerfile
-      args:
-        PRAXIS_API_URL: ${PRAXIS_API_URL:-http://api:8000}
     restart: unless-stopped
     expose:
       - "3000"
@@ -93,7 +91,6 @@ services:
       api:
         condition: service_healthy
     environment:
-      NODE_ENV: production
       PRAXIS_API_URL: ${PRAXIS_API_URL:-http://api:8000}
     logging: # up to 1 GB
       driver: json-file
@@ -101,7 +98,7 @@ services:
         max-size: "100m"
         max-file: "10"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
       interval: 15s
       timeout: 5s
       retries: 5

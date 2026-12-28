@@ -1,7 +1,5 @@
-"use client";
-
 import { Add, ChevronRight, TrashCan, View, ViewOff } from "@carbon/icons-react";
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { FOCUS_RING, SECTION_HEADER } from "@/components/ui/styles";
@@ -106,9 +104,7 @@ function CurveSection({
       </div>
       {isOpen && (
         <>
-          <Suspense>
-            <CurveChannelRow curves={curves} onEdit={onEdit} />
-          </Suspense>
+          <CurveChannelRow curves={curves} onEdit={onEdit} />
           <TextRow label="Name" placeholder={commonValue(curves.map(({ channel }) => channel))} {...bind("name")} />
           {curves.some(({ channel }) => channel) && <NumberRow label="Stale after" unit="s" fastStep={10} {...bind("staleAfter")} />}
           <ColorRow label="Line color" fallback={DEFAULT_COLOR} {...bind("lineColor")} />

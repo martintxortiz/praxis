@@ -1,34 +1,32 @@
-import "server-only";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { connection } from "next/server";
-import { cache } from "react";
-import { LOGIN, SESSION_COOKIE } from "@/features/auth/session";
-import { errorMessage, failure, success, type Result } from "@/lib/result";
+import { CONNECTION_LOST, errorMessage, failure, success, type Result } from "@/lib/result";
+import { LOGIN } from "@/lib/routes";
 import { isRecord, isText } from "@/lib/values";
 import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
 
-/** Requests for the trees. The browser never makes these itself: it calls the server actions, which check the input. */
+/** Requests for the trees. */
 
 const TIMEOUT_MS = 10_000;
 
 export async function request(path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown): Promise<Result<unknown>> {
-  const session = (await cookies()).get(SESSION_COOKIE)?.value ?? "";
   let response: Response;
   try {
-    response = await fetch(new URL(`/api/v1${path}`, process.env.PRAXIS_API_URL || "http://127.0.0.1:8000"), {
+    response = await fetch(`/api/v1${path}`, {
       method,
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { "Content-Type": "application/json", Cookie: `${SESSION_COOKIE}=${session}` },
+      headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    return failure("Couldn’t reach the Praxis API.");
+    return CONNECTION_LOST;
   }
-  if (response.status === 401) redirect(LOGIN); // The session ended.
+  if (response.status === 401) location.replace(LOGIN); // The session ended. Before that, the browser asks about changes that are not saved.
+  if (response.status === 204) return success(null);
   const data: unknown = await response.json().catch(() => null);
-  return response.ok ? success(data) : failure(errorMessage(data) ?? `Request failed (${response.status})`, response.status);
+  if (response.ok) return success(data);
+  // The API explains its errors, so one without a text comes from the proxy in front of it.
+  const text = response.status >= 500 ? "Couldn’t reach the Praxis API." : `Request failed (${response.status})`;
+  return failure(errorMessage(data) ?? text, response.status);
 }
 
 function readStoredNode(result: Result<unknown>): Result<StoredNode> {
@@ -67,10 +65,15 @@ export async function fetchNodes<T extends TreeName>(tree: T): Promise<Result<No
   return nodes ? success(nodes) : failure("Unexpected response from the Praxis API.");
 }
 
-/** The nodes of a tree for rendering a page, or null when they cannot be loaded. Fetched once per request. */
-export const getNodes = cache(async <T extends TreeName>(tree: T): Promise<readonly Node<T>[] | null> => {
-  await connection(); // Always fetch when the page is requested, never while building.
-  const result = await fetchNodes(tree);
+/** Without a session the login replaces the page, so what was loading keeps waiting instead of showing an error. */
+const unlessLoggedOut = <T>(result: Result<T>) => (!result.ok && result.status === 401 ? new Promise<never>(() => {}) : result);
+
+/** A node for the page that shows it. */
+export const loadNode = async (id: string) => unlessLoggedOut(await fetchNode(id));
+
+/** The nodes of a tree for the page, or null when they cannot be loaded. */
+export async function loadNodes<T extends TreeName>(tree: T): Promise<readonly Node<T>[] | null> {
+  const result = await unlessLoggedOut(await fetchNodes(tree));
   if (!result.ok) console.error(`Failed to load ${tree}: ${result.error}`);
   return result.ok ? result.value : null;
-});
+}

@@ -3,7 +3,7 @@
 Praxis records telemetry from test hardware, shows it live in the browser, and sends commands back to the hardware.
 
 ```
-device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
+device --/ws/ingest/{device_id}--> API --/ws/live--> web server --> browser
                                     |
                                     +--> TimescaleDB
 ```
@@ -11,7 +11,7 @@ device --/ws/ingest/{device_id}--> API --/ws/live--> Next.js --> browser
 | Folder | What it is |
 | --- | --- |
 | [`api`](api/README.md) | The Rust API. It stores telemetry, relays it to browsers, and passes commands to devices. |
-| [`web-client`](web-client/README.md) | The Next.js dashboard, with editors for schematics and grids. |
+| [`web-client`](web-client/README.md) | The dashboard in the browser, with editors for schematics and grids. |
 | [`device`](device/README.md) | The Python library that connects a device to the API. |
 | [`simulator`](simulator/README.md) | Simulated test stands, and the fluid library that they use. |
 | `db` | The PostgreSQL 17 image with TimescaleDB, and the backup script. |
@@ -101,7 +101,7 @@ A device connects to `wss://host/api/v1/ws/ingest`. The device library and the s
 
 ### Keep live values during a restart of the web client
 
-Live values and commands pass through Next.js, so they stop while `web` restarts. The proxy can send them to the API directly. Give `api` a second domain: the host name of `web`, port `8000` and the path `/api/v1`. The proxy must keep that path, because the API expects it.
+Live values and commands pass through the web server, so they stop while `web` restarts. The proxy can send them to the API directly. Give `api` a second domain: the host name of `web`, port `8000` and the path `/api/v1`. The proxy must keep that path, because the API expects it.
 
 ### Disk space
 

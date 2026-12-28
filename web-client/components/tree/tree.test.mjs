@@ -35,21 +35,27 @@ test("items are listed under their folders, in the saved order first", () => {
 test("every row knows its place, and how many rows below it are inside it", () => {
   const rows = (isOpen) =>
     rowsOf(tree.roots, isOpen).map((row) => [row.node.id, row.depth, row.position, row.siblingCount, row.hasFolderBeside, row.contentCount]);
-  assert.deepEqual(rows(() => true), [
-    ["tanks", 0, 1, 2, true, 4],
-    ["lox", 1, 1, 3, true, 0],
-    ["ch4", 1, 2, 3, true, 0],
-    ["inner", 1, 3, 3, true, 1],
-    ["deep", 2, 1, 1, false, 0],
-    ["loose", 0, 2, 2, true, 0],
-  ]);
-  assert.deepEqual(rows((id) => id !== "inner").map(([id, , , , , contentCount]) => [id, contentCount]), [
-    ["tanks", 3],
-    ["lox", 0],
-    ["ch4", 0],
-    ["inner", 0],
-    ["loose", 0],
-  ]);
+  assert.deepEqual(
+    rows(() => true),
+    [
+      ["tanks", 0, 1, 2, true, 4],
+      ["lox", 1, 1, 3, true, 0],
+      ["ch4", 1, 2, 3, true, 0],
+      ["inner", 1, 3, 3, true, 1],
+      ["deep", 2, 1, 1, false, 0],
+      ["loose", 0, 2, 2, true, 0],
+    ],
+  );
+  assert.deepEqual(
+    rows((id) => id !== "inner").map(([id, , , , , contentCount]) => [id, contentCount]),
+    [
+      ["tanks", 3],
+      ["lox", 0],
+      ["ch4", 0],
+      ["inner", 0],
+      ["loose", 0],
+    ],
+  );
 });
 
 test("searching keeps the folders of what matches", () => {
@@ -104,11 +110,11 @@ test("the pointer position on a row decides where a drop goes", () => {
 });
 
 test("unreadable preferences are ignored, and deleted items are forgotten", () => {
-  assert.deepEqual(readTreePrefs("{broken"), readTreePrefs(undefined));
-  assert.deepEqual(readTreePrefs('{"collapsed":["a",1],"order":{"a":["b",null]}}'), {
+  assert.deepEqual(readTreePrefs("broken"), readTreePrefs(undefined));
+  assert.deepEqual(readTreePrefs({ collapsed: ["a", 1], order: { a: ["b", null] } }), {
     collapsed: ["a"],
     order: { a: ["b"] },
   });
-  const prefs = readTreePrefs('{"order":{"gone":["lox"],"tanks":["lox","gone"]}}');
+  const prefs = readTreePrefs({ order: { gone: ["lox"], tanks: ["lox", "gone"] } });
   assert.deepEqual(withDrop(prefs, tree, drop(["loose"], "tanks", "before")).order, { tanks: ["lox"], [ROOT]: ["loose", "tanks"] });
 });

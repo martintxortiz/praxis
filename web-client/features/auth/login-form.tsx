@@ -1,5 +1,3 @@
-"use client";
-
 import { useState, type FormEvent } from "react";
 import { DIALOG_FIELD, FOCUS_RING, INPUT } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";

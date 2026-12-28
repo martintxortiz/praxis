@@ -33,6 +33,13 @@ class NodesApiTests(ApiTestCase):
             self.assertIsNone(node["updated_by"])
             self.assertFalse(node["archived"])
 
+    def test_every_node_needs_a_name(self) -> None:
+        folder = {"type": "GROUP", "parent_id": self.workspaces_root["id"]}
+        node = self.client.post("/api/v1/nodes", json={"name": "Stand", **folder}).json()
+        for name in ["", "  "]:
+            self.assertEqual(self.client.post("/api/v1/nodes", json={"name": name, **folder}).status_code, 422)
+            self.assertEqual(self.client.patch(f"/api/v1/nodes/{node['id']}", json={"name": name}).status_code, 422)
+
     def test_channels_tree_types_and_restrictions(self) -> None:
         group = self.client.post(
             "/api/v1/nodes",

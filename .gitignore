@@ -3,19 +3,10 @@
 .env.*
 !.env.example
 
-# Node / Next.js
+# Node
 node_modules/
-.next/
-out/
-build/
 coverage/
-*.tsbuildinfo
-next-env.d.ts
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-.vercel
 
 # Rust
 target/

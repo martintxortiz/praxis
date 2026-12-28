@@ -1,8 +1,5 @@
-"use client";
-
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { AddAlt, CollapseAll, SettingsAdjust } from "@carbon/icons-react";
-import Link from "next/link";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { IconButton } from "@/components/ui/icon-button";
@@ -206,7 +203,7 @@ export function TreeView({
 
     if (!isGroup) {
       return hrefOf ? (
-        <Link key={id} href={hrefOf(id)} aria-current={isActive ? "page" : undefined} {...row} />
+        <a key={id} href={hrefOf(id)} aria-current={isActive ? "page" : undefined} {...row} />
       ) : (
         <button key={id} type="button" {...row} />
       );

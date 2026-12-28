@@ -67,15 +67,6 @@ body {
   color: #fff;
 }
 
-html[data-sidebar-closed="true"] [data-sidebar] {
-  display: none;
-}
-
-html[data-sidebar-closed="true"] [data-activity-tab][aria-pressed="true"] {
-  background-color: transparent;
-  color: var(--color-neutral-400);
-}
-
 .dockview-theme-dark.dockview-theme-praxis {
   --dv-group-view-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-background-color: transparent;

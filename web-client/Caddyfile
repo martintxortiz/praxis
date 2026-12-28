@@ -1,0 +1,40 @@
+# Serves the built files, and passes everything under /api/v1 on to the API, so that the browser only needs one address.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# The proxy in front (Traefik in Coolify) knows which address and protocol the browser used.
+		# The API needs both to tell the pages of Praxis from other sites.
+		trusted_proxies static private_ranges
+	}
+}
+
+:3000 {
+	encode
+	header {
+		# Without X-Frame-Options, another site could show Praxis in a hidden frame and trick a user into sending a command.
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+
+	handle /api/v1/* {
+		reverse_proxy {$PRAXIS_API_URL}
+	}
+
+	# The name of an asset changes with its content. One that is missing belongs to another version.
+	handle /assets/* {
+		root /srv
+		@exists file
+		header @exists Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root /srv
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}

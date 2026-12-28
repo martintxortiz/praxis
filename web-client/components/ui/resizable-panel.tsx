@@ -1,5 +1,3 @@
-"use client";
-
 import { useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { writeStored } from "@/lib/storage";
@@ -31,8 +29,8 @@ export function ResizablePanel({
   maxSize,
   collapsed = false,
   className,
+  hidden,
   children,
-  ...rest
 }: {
   label: string;
   side: "left" | "right" | "bottom";
@@ -42,8 +40,8 @@ export function ResizablePanel({
   /** Fit the remaining controls and keep the saved size for when the panel reopens. */
   collapsed?: boolean;
   className?: string;
+  hidden?: boolean;
   children: ReactNode;
-  [data: `data-${string}`]: string;
 }) {
   const isBottom = side === "bottom";
   const panelRef = useRef<HTMLElement>(null);
@@ -71,15 +69,8 @@ export function ResizablePanel({
       ref={panelRef}
       aria-label={label}
       className={cn("group/panel relative flex min-h-0 shrink-0 flex-col border-line", BORDERS[side], className)}
-      // Before the stored width is known, the script in app/layout.tsx may already have set the variable.
-      style={
-        collapsed
-          ? undefined
-          : isBottom
-            ? { height: size ?? initial, maxHeight: maxSize }
-            : { width: size ?? `var(--panel-width, ${initial}px)`, maxWidth: maxSize }
-      }
-      {...rest}
+      style={collapsed ? undefined : isBottom ? { height: size, maxHeight: maxSize } : { width: size, maxWidth: maxSize }}
+      hidden={hidden}
     >
       {children}
       <div
@@ -88,7 +79,7 @@ export function ResizablePanel({
         tabIndex={0}
         aria-orientation={isBottom ? "horizontal" : "vertical"}
         aria-label={`Resize ${label.toLowerCase()}`}
-        aria-valuenow={Math.round(size ?? initial)}
+        aria-valuenow={Math.round(size)}
         aria-valuemin={min}
         aria-valuemax={max}
         onPointerDown={(e) => {

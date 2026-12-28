@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { OVERFLOW_DELAY_MS, overflowAnimation } from "./marquee";

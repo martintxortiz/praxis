@@ -1,12 +1,8 @@
 node_modules/
-.next/
-out/
-build/
+dist/
 coverage/
 .env
 .env.*
 !.env.example
-*.tsbuildinfo
-next-env.d.ts
 npm-debug.log*
 .git/

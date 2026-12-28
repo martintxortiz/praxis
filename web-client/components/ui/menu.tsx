@@ -1,5 +1,3 @@
-"use client";
-
 import { ContextMenu } from "@base-ui/react/context-menu";
 import type { CarbonIconType } from "@carbon/icons-react";
 import type { ComponentProps, ReactNode } from "react";

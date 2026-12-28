@@ -204,6 +204,7 @@ pub async fn create_node(
     JsonInput(input): JsonInput<NodeCreate>,
 ) -> ApiResult<(StatusCode, JsonBody<Node>)> {
     let NodeCreate { name, node_type, mut content, parent_id } = input;
+    check_name(&name)?;
     let root: Option<String> = sqlx::query_scalar(
         "WITH RECURSIVE lineage AS (
              SELECT id, parent_id, name FROM node WHERE id = $1
@@ -386,6 +387,7 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
         node.content = content;
     }
     if let Some(name) = update.name {
+        check_name(&name)?;
         is_changed |= node.name != name;
         node.name = name;
     }
@@ -394,6 +396,11 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
         node.archived = archived;
     }
     Ok(is_changed)
+}
+
+/// The trees show nothing else of a node, so one without a name could not be found again.
+fn check_name(name: &str) -> ApiResult<()> {
+    if name.trim().is_empty() { Err(ApiError::invalid("Name is required")) } else { Ok(()) }
 }
 
 /// The data type of a channel, or None when it has no valid one.

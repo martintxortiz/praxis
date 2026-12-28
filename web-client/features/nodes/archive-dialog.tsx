@@ -1,5 +1,3 @@
-"use client";
-
 import { Dialog } from "@base-ui/react/dialog";
 import { useState, useTransition, type FormEvent } from "react";
 import type { TreeNode } from "@/components/tree/tree";

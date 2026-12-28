@@ -1,6 +1,6 @@
 # Praxis web client
 
-Mission control dashboard: workspaces (schematics and grids), channels, runs and devices.
+Mission control dashboard: workspaces (schematics and grids), channels, runs and devices. Vite builds it into static files, so there is no server that renders pages.
 
 ```bash
 npm ci
@@ -32,13 +32,14 @@ npm run build   # also checks the types
 
 ## How data flows
 
-- **Reading:** `app/dashboard/layout.tsx` asks `nodes/api.ts` for the trees on the server. Any component reads them with `useNodes("Channels")`.
-- **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
-- **From the browser to the API:** the login, live values, commands and history go to `/api/v1` at the address of the page. `rewrites` in `next.config.ts` passes them on. Everything else goes through a server action.
-- **Login:** the API sets a cookie that scripts cannot read. `nodes/api.ts` passes it on, and shows the login when the API answers 401. `proxy.ts` shows the login to visitors without the cookie.
+- **Reading:** `nodes/nodes-context.tsx` loads the trees. Any component reads them with `useNodes("Channels")`.
+- **Changing:** a component calls a function in `nodes/actions.ts` or `schematic/save.ts`. It calls the API, and refreshes the trees. The API checks the input.
+- **From the browser to the API:** everything goes to `/api/v1` at the address of the page. `proxy` in `vite.config.ts` passes it on during development, and the `Caddyfile` in production.
+- **Login:** the API sets a cookie that scripts cannot read. `nodes/api.ts` shows the login when the API answers 401.
+- **Addresses:** `app/dashboard.tsx` chooses the page of an address. `lib/router.ts` follows links without loading the page again.
 - **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. `latest` keeps the last value, and `telemetry.isStale(channel, staleMs)` says whether it is older than that. `subscribe` takes the same time as its third argument and also calls the listener at that moment. Widgets use `isStale` of `widgets/source.ts`, which takes the time from their properties. `telemetry.peaks(channel)` returns the lowest and highest value since the previous message, for signals that are faster than the screen.
-- **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
-- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: in a dialog with the `message` of `DialogFooter`, which has a fixed place so that nothing moves, or with `showToast`. Both show a `Message` (`components/ui/message.tsx`), with a "Details" button when it does not fit. Try every toast and error at `/dashboard/toasts`, in development only. Add new ones there too (`app/dashboard/toasts/gallery.tsx`).
+- **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without components.
+- **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: in a dialog with the `message` of `DialogFooter`, which has a fixed place so that nothing moves, or with `showToast`. Both show a `Message` (`components/ui/message.tsx`), with a "Details" button when it does not fit. Try every toast and error at `/dashboard/toasts`, in development only. Add new ones there too (`app/toast-gallery.tsx`).
 
 Data from outside (the API, browser storage, a drop, a file) is `unknown` until a function in the code has checked it.
 
@@ -63,9 +64,9 @@ Follow the steps in order. If you forget one, TypeScript almost always reports i
 
 - **A kind of widget:** write its definition in `schematic/widgets/`, add it to `registry.ts`, and give it a picture in `panels/asset-preview.tsx`. Loading, saving, undo and resizing follow from the definition. A property that no other widget has also needs a row in `panels/properties-panel.tsx`.
 - **A type of node:** add it to `NodeType` and `Tree::allows` in `api/src/rules.rs`, run `cargo test write_rules -- --ignored` in `api`, which writes `lib/rules.ts`, and add it to `NODE_TYPES` in `nodes/node-trees.ts`.
-- **A type of workspace:** a type of node, and its page in `VIEWS` in `app/dashboard/workspace/[id]/workspace-view.tsx`.
-- **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard/layout.tsx`.
-- **A page for channels:** fill in `app/dashboard/channel/[id]/page.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.
+- **A type of workspace:** a type of node, and its page in `VIEWS` in `app/workspace.tsx`.
+- **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard.tsx`.
+- **A page for channels:** add it to `pageAt` in `app/dashboard.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.
 
 ## What is on screen
 

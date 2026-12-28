@@ -1,5 +1,3 @@
-"use client";
-
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { DialogFooter, ModalDialog } from "@/components/ui/dialog";
 import { CheckboxControl, SelectControl, type Option } from "@/components/ui/form-controls";

@@ -1,18 +1,17 @@
-"use client";
-
 import type { CarbonIconType } from "@carbon/icons-react";
 import { CircularDots } from "loading-dev";
-import { usePathname } from "next/navigation";
+import { useSyncExternalStore } from "react";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { isLeaf, type TreeName } from "@/features/nodes/node";
 import { NODE_TREES, NODE_TYPES } from "@/features/nodes/node-trees";
 import { useNodes, useNodesContext } from "@/features/nodes/nodes-context";
 import { cn } from "@/lib/cn";
+import { currentPath, onNavigate } from "@/lib/router";
 import { parseItemPath } from "@/lib/routes";
 
 /** Name of the open item, in the header and on the browser tab. */
 export function PageTitle() {
-  const path = parseItemPath(usePathname());
+  const path = parseItemPath(useSyncExternalStore(onNavigate, currentPath));
   switch (path?.tab) {
     case "explorer":
       return <NodeTitle tree="Workspaces" id={path.id} />;

@@ -1,5 +1,3 @@
-import Link from "next/link";
-import { Suspense } from "react";
 import { Logo } from "@/components/ui/logo";
 import { FOCUS_RING } from "@/components/ui/styles";
 import { AccountMenu } from "@/features/auth/account-menu";
@@ -15,9 +13,9 @@ export function Header() {
     <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line pr-1">
       <div className="flex min-w-0 items-center">
         <div className="flex w-9 shrink-0 items-center justify-center">
-          <Link href={HOME} aria-label="Praxis home" className={cn("flex size-7 shrink-0 items-center justify-center rounded-[2px]", FOCUS_RING)}>
+          <a href={HOME} aria-label="Praxis home" className={cn("flex size-7 shrink-0 items-center justify-center rounded-[2px]", FOCUS_RING)}>
             <Logo />
-          </Link>
+          </a>
         </div>
 
         {/* <button type="button" className={cn("flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[2px] px-2 hover:bg-surface-hover", FOCUS_RING)}> */}
@@ -26,9 +24,7 @@ export function Header() {
         {/* <span className="text-xs text-neutral-600">/</span> */}
         {/* </button> */}
 
-        <Suspense fallback={null}>
-          <PageTitle />
-        </Suspense>
+        <PageTitle />
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">

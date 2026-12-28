@@ -1,5 +1,3 @@
-"use client";
-
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { channelDrag } from "@/features/channels/drag";

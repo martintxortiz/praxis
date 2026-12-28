@@ -1,5 +1,3 @@
-"use client";
-
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { AddAlt, Box, ChevronRight, Copy, Edit, FolderAdd, Send, Share } from "@carbon/icons-react";
 import { MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";

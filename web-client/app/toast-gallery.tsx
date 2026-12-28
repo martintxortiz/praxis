@@ -232,10 +232,7 @@ export function Gallery() {
         <Row buttons={SYMBOL_TOASTS} />
       </Section>
 
-      <Section
-        title="Pages that fail"
-        note="The links open in a new tab. In development, Next.js shows its own report on top of a crash. Close it to see the page."
-      >
+      <Section title="Pages that fail" note="The links open in a new tab.">
         <Row buttons={{ "Page crash": () => setCrashed(true) }} />
         <PageLink href="/dashboard/workspace/00000000-0000-0000-0000-000000000000">Workspace that does not exist</PageLink>
         <PageLink href="/dashboard/workspace/nonsense">Invalid workspace address</PageLink>
@@ -243,7 +240,7 @@ export function Gallery() {
       </Section>
       <Section title="Inside panels">
         <Sample label="Tree that could not be loaded">
-          <LoadError what="channels" />
+          <LoadError what="channels" onRetry={() => answer(undefined)} />
         </Sample>
         <Sample label="Loading">
           <Loading label="Loading" />
