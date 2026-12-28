@@ -7,6 +7,7 @@ use std::{
 };
 
 use axum::{
+    Extension,
     extract::{
         State,
         ws::{Message as Packet, WebSocket, WebSocketUpgrade},
@@ -27,7 +28,8 @@ use tokio::{
 
 use crate::{
     App, SILENCE, Shared,
-    http::{ApiError, ApiResult},
+    auth::Login,
+    http::{ApiError, ApiResult, is_own_page},
     hub::Viewer,
     lock,
     protocol::{ChannelKey, Value},
@@ -39,33 +41,29 @@ const HEARTBEAT: Duration = Duration::from_secs(1);
 const INTERVAL: Duration = Duration::from_millis(20);
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
 
-/// Whether a page of Praxis itself opens the WebSocket. Browsers do not protect those from other sites, so the API has to.
-///
-/// The page and the API have the same address for the browser. A proxy in between passes that on as X-Forwarded-Host.
-fn is_own_page(headers: &HeaderMap) -> bool {
-    let read = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).filter(|value| !value.is_empty());
-    let page = read(header::ORIGIN.as_str()).and_then(|origin| origin.split_once("://")).map(|(_, address)| address);
-    let is_page = |address: &str| page.is_some_and(|page| page.eq_ignore_ascii_case(address));
-    read(header::HOST.as_str()).is_some_and(is_page) || read("x-forwarded-host").is_some_and(is_page)
-}
-
 /// Sends current values to a viewer, see `LiveMessage`. The viewer sends `{"channels": [key]}` to choose the channels, which
 /// replaces its previous choice.
-pub async fn live(State(app): State<Shared>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> ApiResult<Response> {
+pub async fn live(
+    State(app): State<Shared>,
+    Extension(login): Extension<Login>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
     if !is_own_page(&headers) {
         tracing::warn!("Rejected a live connection from {:?}", headers.get(header::ORIGIN));
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Only pages of Praxis can connect here"));
     }
-    Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket)))
+    Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket, login)))
 }
 
-/// Runs the connection of one browser until either side ends it.
-async fn serve(app: Shared, socket: WebSocket) {
+/// Runs the connection of one browser until either side ends it, or the user logs out.
+async fn serve(app: Shared, socket: WebSocket, login: Login) {
     let viewer = Arc::new(Viewer::default());
     let (mut sink, mut stream) = socket.split();
     tokio::select! {
         () = receive_choices(&app, &viewer, &mut stream) => {}
         () = send_changes(&app, &viewer, &mut sink) => {}
+        () = app.auth.until_refused(|access| access.has_login(&login)) => {}
     }
 }
 

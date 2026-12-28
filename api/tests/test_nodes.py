@@ -8,7 +8,7 @@ from server import ApiTestCase, setUpModule  # noqa: F401, unittest calls setUpM
 class NodesApiTests(ApiTestCase):
     def setUp(self) -> None:
         self.sql("DELETE FROM node WHERE type <> 'ROOT'")
-        self.client = httpx.Client(base_url=f"http://{self.address}")
+        self.client = httpx.Client(base_url=f"http://{self.address}", cookies=self.http.cookies)
         self.addCleanup(self.client.close)
 
         roots = {
@@ -78,52 +78,14 @@ class NodesApiTests(ApiTestCase):
         data_only = self.client.get("/api/v1/nodes", params={"tree": "Channels", "type": ["DATA"]}).json()
         self.assertEqual([n["name"] for n in data_only], ["lox_tank_pressure"])
 
-    def test_created_by_and_updated_by(self) -> None:
-        # Omitted created_by defaults to null (UI renders "Unknown").
-        anon = self.client.post(
-            "/api/v1/nodes",
-            json={"name": "bus_a_voltage", "type": "DATA", "parent_id": self.channels_root["id"], "content": {"type": "float"}},
-        ).json()
-        self.assertIsNone(anon["created_by"])
-        self.assertIsNone(anon["updated_by"])
+    def test_the_login_decides_who_made_a_change(self) -> None:
+        body = {"name": "bus_a_voltage", "type": "DATA", "parent_id": self.channels_root["id"], "content": {"type": "float"}}
+        created = self.client.post("/api/v1/nodes", json=body | {"created_by": "alice"}).json()
+        self.assertEqual((created["created_by"], created["updated_by"]), ("tester", "tester"))
 
-        # Provided created_by initializes both created_by and updated_by.
-        authored = self.client.post(
-            "/api/v1/nodes",
-            json={
-                "name": "altitude_agl",
-                "type": "DATA",
-                "content": {"type": "float"},
-                "parent_id": self.channels_root["id"],
-                "created_by": "alice",
-            },
-        ).json()
-        self.assertEqual(authored["created_by"], "alice")
-        self.assertEqual(authored["updated_by"], "alice")
-
-        # PATCH with updated_by preserves created_by and updates updated_by.
-        patched = self.client.patch(
-            f"/api/v1/nodes/{authored['id']}",
-            json={"name": "altitude_msl", "updated_by": "bob"},
-        ).json()
-        self.assertEqual(patched["name"], "altitude_msl")
-        self.assertEqual(patched["created_by"], "alice")
-        self.assertEqual(patched["updated_by"], "bob")
-
-        # PATCH omitting updated_by keeps existing updated_by.
-        archived = self.client.patch(
-            f"/api/v1/nodes/{authored['id']}",
-            json={"archived": True},
-        ).json()
-        self.assertEqual(archived["updated_by"], "bob")
-        self.assertTrue(archived["archived"])
-
-        # PATCH with explicit null clears updated_by back to null.
-        cleared = self.client.patch(
-            f"/api/v1/nodes/{authored['id']}",
-            json={"updated_by": None},
-        ).json()
-        self.assertIsNone(cleared["updated_by"])
+        self.sql("UPDATE node SET created_by = 'alice', updated_by = 'alice' WHERE type <> 'ROOT'")
+        changed = self.client.patch(f"/api/v1/nodes/{created['id']}", json={"archived": True, "updated_by": "bob"}).json()
+        self.assertEqual((changed["created_by"], changed["updated_by"]), ("alice", "tester"))
 
     def test_archive_toggle_and_filtering_with_groups(self) -> None:
         group = self.client.post(

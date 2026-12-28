@@ -1,6 +1,9 @@
 import "server-only";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { cache } from "react";
+import { LOGIN, SESSION_COOKIE } from "@/features/auth/session";
 import { errorMessage, failure, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
 import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
@@ -10,18 +13,20 @@ import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
 const TIMEOUT_MS = 10_000;
 
 export async function request(path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown): Promise<Result<unknown>> {
+  const session = (await cookies()).get(SESSION_COOKIE)?.value ?? "";
   let response: Response;
   try {
     response = await fetch(new URL(`/api/v1${path}`, process.env.PRAXIS_API_URL || "http://127.0.0.1:8000"), {
       method,
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: `${SESSION_COOKIE}=${session}` },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     return failure("Couldn’t reach the Praxis API.");
   }
+  if (response.status === 401) redirect(LOGIN); // The session ended.
   const data: unknown = await response.json().catch(() => null);
   return response.ok ? success(data) : failure(errorMessage(data) ?? `Request failed (${response.status})`, response.status);
 }

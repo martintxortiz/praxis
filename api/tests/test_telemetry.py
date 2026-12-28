@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 import unittest
@@ -11,6 +12,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 START = 1_798_000_000_123_456_000
+KEY = "praxis_test"
 
 
 def receive_until(viewer, is_done, seconds: float = 4) -> dict:
@@ -34,6 +36,22 @@ class TelemetryTests(ApiTestCase):
         super().setUpClass()
         cls.ws = f"ws://{cls.address}/api/v1/ws"
         cls.origin = f"http://{cls.address}"
+        cls.allow(*range(1_000_000_001, 1_000_000_010), *range(2_000_000_001, 2_000_000_030))
+
+    @classmethod
+    def allow(cls, *devices: int) -> None:
+        """Gives all of them the same key, and waits until the API knows."""
+        hash = hashlib.sha256(KEY.encode()).hexdigest()
+        for device in devices:
+            cls.sql(f"INSERT INTO device_key (device, key_hash) VALUES ('{device}', '\\x{hash}')")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                with cls.device(str(devices[-1])):
+                    return
+            except InvalidStatus:
+                time.sleep(0.2)
+        raise AssertionError("The API did not read the keys")
 
     def wait_until(self, is_done) -> None:
         """For what the API writes in the background."""
@@ -47,12 +65,14 @@ class TelemetryTests(ApiTestCase):
         records = self.http.get("/commands", params={"key": key}).raise_for_status().json()
         return [(r["device"], r["value"], r["priority"], r["outcome"], r["error"], r["answered_at"] is not None) for r in records]
 
-    def device(self, name: str, live_from: int = 0, session: str = ""):
-        return connect(f"{self.ws}/ingest/{name}?live_from={live_from}&session={session}")
+    @classmethod
+    def device(cls, name: str, live_from: int = 0, session: str = ""):
+        headers = {"Authorization": f"Bearer {KEY}"}
+        return connect(f"{cls.ws}/ingest/{name}?live_from={live_from}&session={session}", additional_headers=headers)
 
     @contextmanager
     def viewer(self, *channels: str):
-        with connect(f"{self.ws}/live", origin=self.origin) as viewer:
+        with connect(f"{self.ws}/live", origin=self.origin, additional_headers=self.cookie) as viewer:
             viewer.send(json.dumps({"channels": channels}))
             yield viewer
 
@@ -128,6 +148,7 @@ class TelemetryTests(ApiTestCase):
         self.assertEqual(self.http.get(f"/devices/{id}").json(), {"id": id, "name": "Pad controller"})
         self.assertEqual(self.http.get("/devices/2999999999").status_code, 404)
 
+        self.allow(id)
         for device_id in (id, 2_000_000_011):
             with self.device(str(device_id)) as device:
                 self.send(device, 0, {f"v_{device_id}": 1})
@@ -215,11 +236,13 @@ class TelemetryTests(ApiTestCase):
             self.send(device, 0, {"b_ok": 1}, time_ns=2**63 - 1)  # and the connection still works
             self.wait_for_ack(device, 0)
         for path, origin in [("ingest/2000000006", self.origin), ("ingest/simulator", None), ("ingest/123", None), ("live", "http://evil.example"), ("live", None)]:
-            with self.assertRaises(InvalidStatus, msg=(path, origin)), connect(f"{self.ws}/{path}", origin=origin):
+            with self.assertRaises(InvalidStatus, msg=(path, origin)), connect(
+                f"{self.ws}/{path}", origin=origin, additional_headers=self.cookie
+            ):
                 pass
 
     def test_a_proxy_can_be_between_the_page_and_the_api(self) -> None:
-        headers = {"X-Forwarded-Host": "praxis.example.com"}
+        headers = self.cookie | {"X-Forwarded-Host": "praxis.example.com"}
         with connect(f"{self.ws}/live", origin="https://praxis.example.com", additional_headers=headers) as viewer:
             self.assertEqual(json.loads(viewer.recv(timeout=5))["values"], {})
         with self.assertRaises(InvalidStatus), connect(f"{self.ws}/live", origin="https://evil.example", additional_headers=headers):
@@ -470,6 +493,7 @@ class TelemetryTests(ApiTestCase):
                 self.sql("ALTER TABLE command_log_away RENAME TO command_log")
                 self.sql("ALTER TABLE node_away RENAME TO node")
             self.wait_until(lambda: self.sent("c_urgent") == [("1000000001", True, "normal", "succeeded", None, True)])
+            self.assertEqual(self.query("SELECT sender FROM command_log WHERE key = 'c_urgent'"), [("tester",)])
 
     def test_commands_follow_changes_of_the_tree(self) -> None:
         with self.device("1000000001") as device:

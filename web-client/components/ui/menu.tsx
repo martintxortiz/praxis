@@ -6,7 +6,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { FADE, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 
-/** The parts of a context menu, on top of Base UI's `ContextMenu.Root` and `ContextMenu.Trigger`. */
+/** The parts of a menu, inside Base UI's `ContextMenu.Root`, or `Menu.Root` for one that opens from a button. */
 
 /** Only call this in the browser, such as in an open menu. */
 export const isMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -15,7 +15,7 @@ export function MenuPopup({
   className,
   children,
   ...position
-}: { className?: string; children: ReactNode } & Pick<ComponentProps<typeof ContextMenu.Positioner>, "sideOffset" | "alignOffset">) {
+}: { className?: string; children: ReactNode } & Pick<ComponentProps<typeof ContextMenu.Positioner>, "align" | "sideOffset" | "alignOffset">) {
   return (
     <ContextMenu.Portal>
       <ContextMenu.Positioner className="z-50 outline-none" {...position}>

@@ -1,8 +1,9 @@
 //! The Praxis API: receives telemetry of devices, stores it, and passes it on to browsers.
 //!
-//! Each connection has its own task, and so has everything in the background: `recorder`, `journal` and `watch`. They share `App`.
+//! Each connection has its own task, and so has everything in the background: `recorder`, `journal`, `watch` and `auth`. They share `App`.
 //! Its locks are only held for a moment and never while waiting for the network or the database.
 
+mod auth;
 mod catalog;
 mod clock;
 mod commands;
@@ -48,7 +49,9 @@ use tokio::{
     time,
 };
 
-use crate::{catalog::CatalogStore, db::Pools, events::EventLog, hub::Hub, journal::Journal, protocol::DeviceId, recorder::Recorder};
+use crate::{
+    auth::AuthStore, catalog::CatalogStore, db::Pools, events::EventLog, hub::Hub, journal::Journal, protocol::DeviceId, recorder::Recorder,
+};
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:8000";
 /// The web client accepts schematics of up to 8 MB.
@@ -64,6 +67,7 @@ const FINISH_JOURNAL: Duration = Duration::from_secs(5);
 /// Everything the tasks share. Take only one lock at a time, so that two tasks never wait for each other.
 pub struct App {
     pools: Pools,
+    auth: AuthStore,
     catalog: CatalogStore,
     hub: Mutex<Hub>,
     events: Mutex<EventLog>,
@@ -98,8 +102,14 @@ async fn health(State(app): State<Shared>) -> Json<Health> {
 
 /// Every address of the API.
 fn router(app: Shared) -> Router {
-    let api = Router::new()
+    // For everyone. A device shows its key instead of logging in.
+    let open = Router::new()
         .route("/health", get(health))
+        .route("/login", post(auth::login).layer(DefaultBodyLimit::max(8 * 1024)))
+        .route("/ws/ingest/{device}", get(ingest::ingest));
+    // Add new routes here, so that they need a login.
+    let private = Router::new()
+        .route("/logout", post(auth::logout))
         .route("/nodes", get(nodes::list_nodes).post(nodes::create_node).patch(nodes::update_nodes))
         .route("/nodes/{id}", get(nodes::get_node).patch(nodes::update_node))
         .route("/devices", get(nodes::list_devices))
@@ -108,9 +118,13 @@ fn router(app: Shared) -> Router {
         .route("/channels/{key}/history", get(history::channel_history))
         .route("/commands", get(commands::list_commands))
         .route("/commands/{key}", post(commands::send_command))
-        .route("/ws/ingest/{device}", get(ingest::ingest))
-        .route("/ws/live", get(live::live));
-    Router::new().nest("/api/v1", api).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)).layer(middleware::from_fn(http::finish)).with_state(app)
+        .route("/ws/live", get(live::live))
+        .route_layer(middleware::from_fn_with_state(Arc::clone(&app), auth::require_login));
+    Router::new()
+        .nest("/api/v1", open.merge(private))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(http::finish))
+        .with_state(app)
 }
 
 fn address() -> Result<SocketAddr, Box<dyn Error>> {
@@ -123,9 +137,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(address()?).await?;
     let pools = db::connect().await?;
     db::migrate(&pools.background).await?;
+    auth::create_first_user(&pools.background).await?;
 
     let (journal, records) = Journal::new();
     let (recorder, queue) = Recorder::new();
+    let auth = AuthStore::load(pools.background.clone()).await?;
     let catalog = CatalogStore::load(pools.background.clone()).await?;
     let events = EventLog::load(journal.clone(), &pools.background, &catalog.get()).await?;
     let mut hub = Hub::default();
@@ -141,6 +157,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
     let app = Arc::new(App {
         pools,
+        auth,
         catalog,
         hub: Mutex::new(hub),
         events: Mutex::new(events),
@@ -154,6 +171,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     background.spawn(recorder::run(Arc::clone(&app), queue));
     background.spawn(journal::run(app.pools.background.clone(), records));
     background.spawn(watch::run(Arc::clone(&app)));
+    background.spawn(auth::run(Arc::clone(&app)));
 
     tracing::info!("Listening on http://{}", listener.local_addr()?);
     let (stop, mut stopping) = signals::channel(false);
@@ -221,11 +239,13 @@ fn is_healthy() -> Result<bool, Box<dyn Error>> {
 #[tokio::main]
 async fn main() -> ExitCode {
     let _ = dotenvy::dotenv(); // the file is optional
-    if env::args().nth(1).as_deref() == Some("health") {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    if arguments == ["health"] {
         return if is_healthy().unwrap_or(false) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     tracing_subscriber::fmt().with_ansi(std::io::stdout().is_terminal()).init(); // no color codes in the log of Docker
-    match run().await {
+    let ended = if arguments.is_empty() { run().await } else { auth::manage(&arguments).await };
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error}");

@@ -1,4 +1,6 @@
-/** Colours and sizes shared across the schematic. Values used by one widget only live in that widget's file. */
+import { readTheme, type Theme } from "../../../lib/theme.ts";
+
+/** Canonical defaults shared across the schematic and saved widget fallbacks. */
 export const COLORS = {
   surface: "#101010",
   card: "#1e1e1e",
@@ -9,6 +11,54 @@ export const COLORS = {
   muted: "#858585",
   stale: "#f84d4d",
 } as const;
+
+export interface CanvasColors {
+  readonly surface: string;
+  readonly card: string;
+  readonly accent: string;
+  readonly line: string;
+  readonly title: string;
+  readonly text: string;
+  readonly muted: string;
+  readonly stale: string;
+  readonly grid: string;
+  readonly legend: string;
+  readonly hidden: string;
+  readonly track: string;
+  readonly toggleActive: string;
+  readonly sequenceIdle: string;
+}
+
+const CANVAS_PALETTES: Record<Theme, CanvasColors> = {
+  default: {
+    ...COLORS,
+    grid: "#2b2b2b",
+    legend: "#292929e6",
+    hidden: "#5a5a5a",
+    track: "#151515",
+    toggleActive: "#383838",
+    sequenceIdle: "#272727",
+  },
+  "high-contrast": {
+    surface: "#000000",
+    card: "#101010",
+    accent: "#295ad9",
+    line: "#ffffff",
+    title: "#ababab",
+    text: "#ffffff",
+    muted: "#888888",
+    stale: "#ff4848",
+    grid: "#1f1f1f",
+    legend: "#1d1d1de6",
+    hidden: "#565656",
+    track: "#060606",
+    toggleActive: "#2f2f2f",
+    sequenceIdle: "#1b1b1b",
+  },
+};
+
+/** Active canvas palette for the selected theme. */
+export const canvasColors = (theme: Theme = readTheme()): CanvasColors => CANVAS_PALETTES[theme];
 
 export const FONT_FAMILY = '"IBM Plex Mono", monospace';
 export const CORNER_RADIUS = 2;

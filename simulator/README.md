@@ -4,6 +4,8 @@ Simulated test stands that connect to Praxis like real devices, and the fluid li
 
 Every simulator connects to `ws://127.0.0.1:8000/api/v1/ws/ingest`. Set `PRAXIS_INGEST_URL` to use another API.
 
+Every simulator needs the key of its device. Create one with `cargo run -- add-key <device ID>` in `api`, and set it as `PRAXIS_DEVICE_KEY`.
+
 After you stop a simulator, Praxis reports its device as not connected. Archive the device in the Devices tree to end the alert.
 
 ## Genesis

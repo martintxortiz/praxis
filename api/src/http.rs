@@ -5,7 +5,7 @@ use std::time::Duration;
 use axum::{
     Json as JsonBody,
     extract::{FromRequest, FromRequestParts, Request, rejection},
-    http::{Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -95,9 +95,28 @@ impl From<rejection::QueryRejection> for ApiError {
     }
 }
 
+/// Next.js forwards the public host when it rewrites a request to the internal API address.
+pub fn is_own_page(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else { return false };
+    let Some((scheme @ ("http" | "https"), address)) = origin.split_once("://") else { return false };
+    if scheme == "http" && headers.get("x-forwarded-proto").is_some_and(|proto| proto == "https") {
+        return false;
+    }
+    let host = headers.get("x-forwarded-host").or_else(|| headers.get(header::HOST));
+    !address.is_empty() && host.is_some_and(|host| host.as_bytes().eq_ignore_ascii_case(address.as_bytes()))
+}
+
 /// Ends every request in time, and finishes a change also when whoever asked for it is gone. axum would stop in the middle, such as
 /// between sending a command and recording how it ended.
 pub async fn finish(request: Request, next: Next) -> Response {
+    // Server actions and command line clients can omit both browser headers.
+    let headers = request.headers();
+    if !request.method().is_safe()
+        && (headers.get("sec-fetch-site").is_some_and(|site| site != "same-origin")
+            || (headers.contains_key(header::ORIGIN) && !is_own_page(headers)))
+    {
+        return ApiError::new(StatusCode::FORBIDDEN, "Only pages of Praxis can make changes").into_response();
+    }
     let is_change = request.method() != Method::GET;
     let answer = async {
         time::timeout(GIVE_UP, next.run(request)).await.unwrap_or_else(|_| {

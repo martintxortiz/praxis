@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use axum::{Json as JsonBody, extract::State, http::StatusCode};
+use axum::{Extension, Json as JsonBody, extract::State, http::StatusCode};
 use chrono::{DateTime, SubsecRound, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value as Json;
@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     Shared,
+    auth::Login,
     http::{ApiError, ApiResult, Json as JsonInput, Path, Query},
     protocol::{ChannelKey, DeviceId},
     rules::{DataType, NodeType, Priority, Tree, list},
@@ -194,12 +195,15 @@ pub struct NodeCreate {
     #[serde(default)]
     content: Content,
     parent_id: Uuid,
-    created_by: Option<String>,
 }
 
 /// Creates a node after checking that its tree allows the type. The API picks the ID of a new device.
-pub async fn create_node(State(app): State<Shared>, JsonInput(input): JsonInput<NodeCreate>) -> ApiResult<(StatusCode, JsonBody<Node>)> {
-    let NodeCreate { name, node_type, mut content, parent_id, created_by } = input;
+pub async fn create_node(
+    State(app): State<Shared>,
+    Extension(login): Extension<Login>,
+    JsonInput(input): JsonInput<NodeCreate>,
+) -> ApiResult<(StatusCode, JsonBody<Node>)> {
+    let NodeCreate { name, node_type, mut content, parent_id } = input;
     let root: Option<String> = sqlx::query_scalar(
         "WITH RECURSIVE lineage AS (
              SELECT id, parent_id, name FROM node WHERE id = $1
@@ -226,7 +230,7 @@ pub async fn create_node(State(app): State<Shared>, JsonInput(input): JsonInput<
         content.insert("key".into(), DeviceId::random().to_string().into());
     }
 
-    let mut node = Node::new(node_type, name, content, parent_id, created_by);
+    let mut node = Node::new(node_type, name, content, parent_id, Some(login.user));
     node.updated_by.clone_from(&node.created_by);
     let mut connection = app.pools.requests.acquire().await?;
     insert(&mut connection, std::slice::from_ref(&node)).await?;
@@ -251,9 +255,6 @@ pub struct NodeUpdate {
     content: Option<Content>,
     #[serde(default, deserialize_with = "present")]
     archived: Option<bool>,
-    /// The only one that can be null.
-    #[serde(default, deserialize_with = "present")]
-    updated_by: Option<Option<String>>,
     /// The `updated_at` of the version that these changes are based on. When it is not the newest anymore, nothing is changed.
     expected_updated_at: Option<DateTime<Utc>>,
 }
@@ -268,24 +269,29 @@ pub struct NodeChange {
 /// Changes one node, and returns it.
 pub async fn update_node(
     State(app): State<Shared>,
+    Extension(login): Extension<Login>,
     Path(id): Path<Uuid>,
     JsonInput(update): JsonInput<NodeUpdate>,
 ) -> ApiResult<JsonBody<Node>> {
-    let node = change(&app, vec![NodeChange { id, update }]).await?.pop();
+    let node = change(&app, &login.user, vec![NodeChange { id, update }]).await?.pop();
     node.map(JsonBody).ok_or_else(|| ApiError::not_found("Node not found"))
 }
 
 /// Changes several nodes in the given order. All of the changes are made, or none.
-pub async fn update_nodes(State(app): State<Shared>, JsonInput(changes): JsonInput<Vec<NodeChange>>) -> ApiResult<StatusCode> {
+pub async fn update_nodes(
+    State(app): State<Shared>,
+    Extension(login): Extension<Login>,
+    JsonInput(changes): JsonInput<Vec<NodeChange>>,
+) -> ApiResult<StatusCode> {
     if !(1..=MAX_CHANGES).contains(&changes.len()) {
         return Err(ApiError::invalid(format!("Send 1 to {MAX_CHANGES} changes")));
     }
-    change(&app, changes).await?;
+    change(&app, &login.user, changes).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Returns the nodes as they are now.
-async fn change(app: &Shared, changes: Vec<NodeChange>) -> ApiResult<Vec<Node>> {
+async fn change(app: &Shared, user: &str, changes: Vec<NodeChange>) -> ApiResult<Vec<Node>> {
     let mut transaction = app.pools.requests.begin().await?;
     let mut parents = Parents::default();
     if changes.iter().any(|change| change.update.parent_id.is_some()) {
@@ -313,6 +319,7 @@ async fn change(app: &Shared, changes: Vec<NodeChange>) -> ApiResult<Vec<Node>> 
     if !changed.is_empty() {
         for node in &mut changed {
             node.updated_at = now;
+            node.updated_by = Some(user.into());
         }
         update(&mut transaction, &changed).await?;
         transaction.commit().await?;
@@ -385,10 +392,6 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
     if let Some(archived) = update.archived {
         is_changed |= node.archived != archived;
         node.archived = archived;
-    }
-    if let Some(updated_by) = update.updated_by {
-        is_changed |= node.updated_by != updated_by;
-        node.updated_by = updated_by;
     }
     Ok(is_changed)
 }

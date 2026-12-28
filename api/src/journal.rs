@@ -35,6 +35,8 @@ pub enum Record {
         key: ChannelKey,
         value: Json,
         priority: Priority,
+        /// The name of the user.
+        sender: String,
         sent_at: DateTime<Utc>,
         outcome: Outcome,
         error: Option<String>,
@@ -108,15 +110,16 @@ pub async fn run(pool: PgPool, mut records: mpsc::Receiver<Record>) {
 /// A connection can break after a record was stored, and then it is written again. ON CONFLICT makes that harmless.
 async fn write(pool: &PgPool, record: &Record) -> sqlx::Result<()> {
     let query = match record {
-        Record::CommandSent { id, device, key, value, priority, sent_at, outcome, error } => sqlx::query(
-            "INSERT INTO command_log (id, device, key, value, priority, sent_at, outcome, error)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
+        Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error } => sqlx::query(
+            "INSERT INTO command_log (id, device, key, value, priority, sender, sent_at, outcome, error)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING",
         )
         .bind(id)
         .bind(device.to_string())
         .bind(key.as_str())
         .bind(value)
         .bind(priority.as_str())
+        .bind(sender)
         .bind(sent_at)
         .bind(outcome.as_str())
         .bind(error),

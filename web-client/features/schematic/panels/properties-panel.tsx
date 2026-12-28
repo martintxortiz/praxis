@@ -110,8 +110,11 @@ function Properties({ editor, items }: { editor: SchematicEditor; items: readonl
   /** Every symbol has the properties for commands and channels, but only valves use them. */
   const usesChannels = items.every((item) => "channel" in item && (item.kind !== "symbol" || isValve(item)));
   const single = items.length === 1 ? items[0] : null;
-  /** The corners of arrow-shaped labels cannot be rounded. */
-  const radii = items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []));
+  /** The corners of tiles and arrow-shaped labels cannot be rounded. */
+  const radii =
+    editor.type === "schematic"
+      ? items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []))
+      : [];
   const sizes = items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null));
   const staleRow = valuesOf("channel").some(Boolean) && <NumberRow label="Stale after" unit="s" fastStep={10} {...bind("staleAfter")} />;
   const levelUnit = channelUnits.get(commonValue(valuesOf("channel")) ?? "");

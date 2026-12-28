@@ -1,7 +1,7 @@
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
 import { channelUnits } from "../../channels/units.ts";
 import { choice, number } from "../model/fields.ts";
-import { COLORS } from "../model/style.ts";
+import { canvasColors } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
 import { cardMetrics, drawCard, keepAboveMinimum, titledCardFields, titledMinSize } from "./card.ts";
 import { defineWidget } from "./definition.ts";
@@ -36,12 +36,13 @@ export const channelWidget = defineWidget({
   afterEdit: (before, after) => keepAboveMinimum(before, after, titledMinSize(after)),
 
   draw(painter, w, rect) {
+    const colors = canvasColors();
     drawCard(painter, w, rect);
     const m = cardMetrics(w.size);
     const x = rect.x + m.padX;
     const width = Math.max(0, rect.width - m.padX * 2);
     if (w.showLabel) {
-      painter.text(titleOf(w), { x, y: rect.y + m.padY, width, size: m.titleSize, color: COLORS.title, align: w.align });
+      painter.text(titleOf(w), { x, y: rect.y + m.padY, width, size: m.titleSize, color: colors.title, align: w.align });
     }
 
     // The value and its unit are aligned together, as one row on a shared baseline.
@@ -53,8 +54,8 @@ export const channelWidget = defineWidget({
     const room = Math.max(0, width - valueWidth - (unit ? m.gap + unitWidth : 0));
     const rowX = x + (w.align === "center" ? room / 2 : w.align === "right" ? room : 0);
     const baselineShift = fontMetrics(m.textSize).baseline - fontMetrics(m.unitSize).baseline;
-    painter.text(value, { x: rowX, y, width: valueWidth, size: m.textSize, color: COLORS.text });
-    painter.text(unit, { x: rowX + valueWidth + m.gap, y: y + baselineShift, width: unitWidth, size: m.unitSize, color: COLORS.muted });
+    painter.text(value, { x: rowX, y, width: valueWidth, size: m.textSize, color: colors.text });
+    painter.text(unit, { x: rowX + valueWidth + m.gap, y: y + baselineShift, width: unitWidth, size: m.unitSize, color: colors.muted });
   },
 });
 

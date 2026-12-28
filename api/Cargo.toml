@@ -11,10 +11,12 @@ axum = { version = "0.8", features = ["macros", "ws"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 dotenvy = "0.15"
 futures-util = { version = "0.3", features = ["sink"] }
+password-auth = "2" # Argon2id with the settings that OWASP recommends
 rand = "0.10"
 serde = { version = "1", features = ["derive", "rc"] }
 # Without float_roundtrip, a parsed number may differ from the measured one in its last digit.
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+sha2 = "0.10" # the version that sqlx uses
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "json", "macros", "postgres", "runtime-tokio", "tls-rustls-ring", "uuid"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"

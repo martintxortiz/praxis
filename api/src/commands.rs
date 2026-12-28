@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{Json as JsonBody, extract::State};
+use axum::{Extension, Json as JsonBody, extract::State};
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     App, Shared,
+    auth::Login,
     catalog::{Command, Device},
     http::{ApiError, ApiResult, Json as JsonInput, Path, Query},
     hub::{DeviceLink, Outgoing},
@@ -106,6 +107,7 @@ pub struct CommandResponse {
 /// Only looks in memory: a slow or broken database must not stop a command.
 pub async fn send_command(
     State(app): State<Shared>,
+    Extension(login): Extension<Login>,
     Path(key): Path<ChannelKey>,
     JsonInput(CommandRequest { value }): JsonInput<CommandRequest>,
 ) -> ApiResult<JsonBody<CommandResponse>> {
@@ -126,8 +128,8 @@ pub async fn send_command(
             Ok(_) => (Outcome::Unknown, None),
             Err(problem) => (Outcome::Failed, Some(problem.clone())),
         };
-        let (device, key, value, priority) = (device.id, key.clone(), value.clone(), command.priority);
-        app.journal.write(Record::CommandSent { id, device, key, value, priority, sent_at, outcome, error });
+        let (device, key, value, priority, sender) = (device.id, key.clone(), value.clone(), command.priority, login.user.clone());
+        app.journal.write(Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error });
     }
     if targets.iter().all(|(_, link)| link.is_err()) {
         let refusals: Vec<String> =
@@ -158,7 +160,7 @@ pub async fn send_command(
         .map(|(device, _, error)| Problem { device: device.name, text: error.as_deref().unwrap_or("failed").trim_end_matches('.').into() })
         .collect();
     let details: Vec<String> = problems.iter().map(|problem| format!("{}: {}", problem.device, problem.text)).collect();
-    tracing::info!("Command {id} ({}): {key} = {value} {} {}", command.priority, outcome.as_str(), details.join(", "));
+    tracing::info!("Command {id} ({}) of {}: {key} = {value} {} {}", command.priority, login.user, outcome.as_str(), details.join(", "));
     Ok(JsonBody(CommandResponse { id, outcome, devices, confirmed: devices - problems.len(), problems }))
 }
 
@@ -231,7 +233,7 @@ pub struct CommandRecord {
     key: String,
     value: Json,
     priority: String,
-    /// Empty until users can log in.
+    /// The name of the user. Empty for commands from before there was a login.
     sender: Option<String>,
     sent_at: DateTime<Utc>,
     answered_at: Option<DateTime<Utc>>,

@@ -3,7 +3,7 @@ import { clamp, isFiniteNumber } from "../../../lib/values.ts";
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
 import { color, flag, number } from "../model/fields.ts";
 import { growRect, pointInRect, type Point, type Rect } from "../model/geometry.ts";
-import { COLORS, CORNER_RADIUS, LIMITS } from "../model/style.ts";
+import { COLORS, CORNER_RADIUS, LIMITS, canvasColors } from "../model/style.ts";
 import { labelFields, outsideLabel } from "./outside-label.ts";
 import { defineWidget } from "./definition.ts";
 import { sourceFields } from "./source.ts";
@@ -53,7 +53,7 @@ export const boxWidget = defineWidget({
     painter.strokeRect(rect, w.borderRadius, w.strokeWidth, w.strokeColor);
     if (level === null) {
       const y = rect.y + (rect.height - NO_VALUE_SIZE) / 2;
-      painter.text(formatTelemetry(null), { x: rect.x, y, width: rect.width, size: NO_VALUE_SIZE, color: COLORS.muted, align: "center" });
+      painter.text(formatTelemetry(null), { x: rect.x, y, width: rect.width, size: NO_VALUE_SIZE, color: canvasColors().muted, align: "center" });
     }
   },
   outsideLabel,

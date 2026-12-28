@@ -11,6 +11,9 @@ services:
   api:
     ports:
       - "127.0.0.1:${LOCAL_API_PORT:-8000}:8000"
+    environment:
+      # Everyone can read this default. It is only safe because the ports above are closed to other computers.
+      PRAXIS_ADMIN_PASSWORD: ${PRAXIS_ADMIN_PASSWORD:-praxis-local-only}
 
   web:
     ports:
@@ -28,3 +31,4 @@ services:
     environment:
       DEVICE_ID: ${DEVICE_ID:-1000000001}
       PRAXIS_INGEST_URL: ${PRAXIS_INGEST_URL:-ws://api:8000/api/v1/ws/ingest}
+      PRAXIS_DEVICE_KEY: ${PRAXIS_DEVICE_KEY:-}

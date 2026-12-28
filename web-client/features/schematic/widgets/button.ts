@@ -1,5 +1,5 @@
 import { choice } from "../model/fields.ts";
-import { COLORS, type SizePreset } from "../model/style.ts";
+import { canvasColors, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
 import { cardFields, cardMetrics, drawCard, keepAboveMinimum, scaled } from "./card.ts";
 import { commandFields, reportedState, toggleRequest } from "./command.ts";
@@ -34,7 +34,7 @@ export const buttonWidget = defineWidget({
       y: rect.y + (rect.height - m.textSize) / 2,
       width: Math.max(0, rect.width - m.padX * 2),
       size: m.textSize,
-      color: COLORS.text,
+      color: canvasColors().text,
       align: "center",
     });
   },

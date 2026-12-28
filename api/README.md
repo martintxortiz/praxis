@@ -6,7 +6,36 @@ The API receives telemetry from devices, stores it in TimescaleDB, relays it to 
 cargo run    # http://127.0.0.1:8000, reads DATABASE_URL from .env
 ```
 
-Set `PRAXIS_API_ADDRESS=0.0.0.0:8000` to accept devices from the network. The API has no login, so only do that on a network that you trust. Run one process, because the API keeps the live values in memory.
+Set `PRAXIS_API_ADDRESS=0.0.0.0:8000` to accept devices from the network. On a network that you do not trust, put a proxy with https in front of it. Run one process, because the API keeps the live values in memory.
+
+## Access
+
+People log in with a name and a password. Devices send a key. Only `GET /health` works without either.
+
+**The first user** is `admin`. The API creates it with the password in `PRAXIS_ADMIN_PASSWORD` when it starts without any users. Later starts ignore the variable. Change the password with `add-user admin`.
+
+Create other users and the keys on the server while the API runs. No HTTP request can create them. The API checks for changes every 5 seconds. Open connections check access once a second. A database outage delays changes made on the server.
+
+```bash
+cargo run -- add-user alice         # asks for a password of at least 15 characters, or replaces it
+cargo run -- remove-user alice
+cargo run -- add-key 1000000001     # prints a new key once, and replaces the old one
+cargo run -- remove-key 1000000001
+```
+
+In Docker, run `docker exec -it <container> /praxis-api add-user alice`. The terminal shows the password while you type it.
+
+**Browsers.** `POST /login` with `{"name": "alice", "password": "..."}` sets the cookie `praxis_session` for 30 days. `POST /logout` ends that session. Replacing a password ends all sessions for that user.
+
+The browser must send changes and open live connections at the address of the page. Configure the reverse proxy to overwrite `X-Forwarded-Host` and `X-Forwarded-Proto` with the public host and protocol. Use HTTPS in production. The API allows a cookie without `Secure` for a matching HTTP origin on a field network.
+
+**Devices.** A device sends `Authorization: Bearer <key>` when it connects. A key works for one device ID only. **Replacing the key of a connected device disconnects it**, so its safe state runs. Do not replace a key during a test.
+
+**What is stored.** The database has an Argon2id hash of each password, and a SHA-256 hash of each session token and key. The API keeps the hashes of sessions and keys in memory, so commands and connected devices do not depend on the database. A new login does.
+
+The API accepts login requests up to 8 KiB. It checks one password at a time and allows five checks per name in 30 seconds. A successful login clears the count. The API returns status 429 when it reaches either limit. Rejected requests do not extend the wait. The counts stay in memory until they expire or the API restarts.
+
+A login also sets the cookie `praxis_browser` for 400 days. It gives no access. A browser with this cookie has its own copy of both limits for that user, so other people cannot keep the user out with wrong passwords. A new password makes the cookie invalid. During such an attack, a user can only log in with a browser that they used before.
 
 ## Tests
 
@@ -20,9 +49,9 @@ uv run --project tests --env-file .env python -m unittest discover -s tests
 
 ## Devices
 
-A device connects to `/ws/ingest/{device_id}`. The [device library](../device/README.md) does everything in this section.
+A device connects to `/ws/ingest/{device_id}` with its [key](#access). The [device library](../device/README.md) does everything in this section.
 
-A device ID has 10 digits and never changes. Praxis creates it with the device in the Devices tree. The API adds a device with an unknown ID to the tree.
+A device ID has 10 digits and never changes. Praxis creates it with the device in the Devices tree. The API adds a device that has a key but is not in the tree yet.
 
 ### Frames
 
@@ -100,7 +129,7 @@ A 4xx status means that the API sent nothing. The command is unknown, the value 
 
 **Priority** is a setting of the command in the Channels tree. `high` goes before waiting `normal` commands. `critical` does not wait, and runs beside the handler that is busy.
 
-**The history** is in the table `command_log`, with one record for each device. A late answer replaces `unknown`. `sender` is empty, because there is no login.
+**The history** is in the table `command_log`, with one record for each device. A late answer replaces `unknown`. `sender` is the name of the user.
 
 **Without the database**, commands still work. The API keeps up to 100,000 records in memory and writes them when the database is back. It logs an error for each record above that number. Stopping the API loses the records that are still in memory.
 
@@ -117,6 +146,7 @@ A browser connects to `/ws/live` and sends `{"channels": ["tank_p"]}` to choose 
 | Request | What it does |
 | --- | --- |
 | `GET /health` | `status` is `degraded` when the database refuses telemetry or does not answer. |
+| `POST /login`, `POST /logout` | Starts or ends a session. |
 | `GET /nodes` | Lists the nodes of the trees. `tree`, `type` and `archived` filter them. |
 | `POST /nodes` | Creates a node. |
 | `PATCH /nodes` | Changes several nodes, all or none. |
@@ -152,6 +182,7 @@ cargo test write_rules -- --ignored
 | --- | --- |
 | `main.rs` | Starts and stops the API, and lists the routes. |
 | `rules.rs`, `protocol.rs` | Define what is valid, and read the messages of devices. |
+| `auth.rs` | Checks sessions and device keys, and has the commands that create users and keys. |
 | `ingest.rs`, `live.rs` | Handle the WebSocket of a device, and the one of a browser. |
 | `hub.rs`, `events.rs`, `catalog.rs` | Keep current values, events, commands and devices in memory. |
 | `recorder.rs`, `tree.rs`, `journal.rs` | Write samples, new channels, commands and events to the database in the background. |
@@ -159,7 +190,7 @@ cargo test write_rules -- --ignored
 | `clock.rs`, `watch.rs` | Measure the clocks of devices, and raise the alerts of the API. |
 | `db.rs`, `http.rs` | Connect to the database and run migrations, and turn errors into responses. |
 
-`scripts/seed_nodes.py` fills the trees with demo nodes while the API runs:
+`scripts/seed_nodes.py` fills the trees with demo nodes while the API runs. It asks for a name and a password:
 
 ```bash
 uv run --project tests scripts/seed_nodes.py

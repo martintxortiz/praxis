@@ -1,6 +1,6 @@
 import { choice, color, flag, number, text } from "../model/fields.ts";
 import type { Rect, Size } from "../model/geometry.ts";
-import { COLORS, CORNER_RADIUS, LIMITS, SIZES, SIZE_SCALE, type SizePreset } from "../model/style.ts";
+import { COLORS, CORNER_RADIUS, LIMITS, SIZES, SIZE_SCALE, canvasColors, type SizePreset } from "../model/style.ts";
 import type { WidgetBase } from "./definition.ts";
 import type { Painter } from "./painter.ts";
 
@@ -25,9 +25,12 @@ interface CardStyle {
   readonly borderRadius: number;
 }
 
+/** Resolves the default card fill against the active theme while keeping custom colors as saved. */
+export const cardFill = (fillColor: string) => (fillColor === COLORS.card ? canvasColors().card : fillColor);
+
 /** Draws the background and the outline. */
 export function drawCard(painter: Painter, card: CardStyle, rect: Rect) {
-  painter.fillRect(rect, card.borderRadius, card.fillColor);
+  painter.fillRect(rect, card.borderRadius, cardFill(card.fillColor));
   painter.strokeRect(rect, card.borderRadius, card.strokeWidth, card.strokeColor);
 }
 

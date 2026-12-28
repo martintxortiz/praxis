@@ -24,8 +24,10 @@ class DeviceTests(unittest.TestCase):
         stored: dict[int, dict] = {}
         live_from: list[str] = []
         sessions: list[str] = []
+        keys: list[str | None] = []
 
         def api(socket: ServerConnection) -> None:
+            keys.append(socket.request.headers.get("Authorization"))
             live_from.append(socket.request.path.split("live_from=")[1])
             sessions.append(socket.request.path.split("session=")[1].split("&")[0])
             with suppress(ConnectionClosed):
@@ -38,7 +40,7 @@ class DeviceTests(unittest.TestCase):
 
         # The device starts first, so its values have to wait for the API.
         with serve(api, "127.0.0.1", 0) as server:
-            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
+            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}", key="praxis_1")
             device.create_channel("a", unit="%", type=float)
             device.create_channel("b", type=str)
             for i in range(10):
@@ -53,6 +55,7 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([stored[i]["channels"] for i in range(2)], [{"a": {"unit": "%", "type": "float"}, "b": {"unit": "", "type": "str"}}, {}])
         self.assertGreaterEqual(int(live_from[1]), 10)
         self.assertEqual(len(set(sessions)), 1, "connecting again is not a new start")
+        self.assertEqual(set(keys), {"Bearer praxis_1"})
         self.assertGreater(waiting_from(device), 9, "values that are stored should be forgotten")
 
     def test_every_push_has_a_microsecond_of_its_own(self) -> None:

@@ -1,5 +1,5 @@
 import { rectsIntersect, type Point, type Rect } from "../model/geometry.ts";
-import { COLORS, CORNER_RADIUS } from "../model/style.ts";
+import { CORNER_RADIUS, canvasColors } from "../model/style.ts";
 import { fontMetrics, fontOf, textWidth, truncate } from "../model/text.ts";
 
 /** Text smaller than this on screen is unreadable, so it is skipped. */
@@ -95,9 +95,10 @@ export class Painter {
   /** Text on a small card, used for box, symbol and connection labels. */
   badge(badge: Badge, isSelected = false) {
     if (!this.isVisible(badge)) return;
-    this.fillRect(badge, CORNER_RADIUS, COLORS.card);
-    if (isSelected) this.strokeRect(badge, CORNER_RADIUS, 1 / this.scale, COLORS.accent);
-    this.text(badge.text, { x: badge.x + badge.padX, y: badge.y + badge.padY, width: badge.width, size: badge.fontSize, color: COLORS.title });
+    const colors = canvasColors();
+    this.fillRect(badge, CORNER_RADIUS, colors.card);
+    if (isSelected) this.strokeRect(badge, CORNER_RADIUS, 1 / this.scale, colors.accent);
+    this.text(badge.text, { x: badge.x + badge.padX, y: badge.y + badge.padY, width: badge.width, size: badge.fontSize, color: colors.title });
   }
 }
 

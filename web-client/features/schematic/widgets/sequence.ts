@@ -1,6 +1,6 @@
 import { choice, text } from "../model/fields.ts";
 import { centerOf, type Point, type Rect } from "../model/geometry.ts";
-import { COLORS, type SizePreset } from "../model/style.ts";
+import { canvasColors, type SizePreset } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
 import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } from "./card.ts";
 import { defineWidget } from "./definition.ts";
@@ -11,7 +11,6 @@ export const SEQUENCE_STATES = ["paused", "running", "stopped"] as const;
 type SequenceState = (typeof SEQUENCE_STATES)[number];
 
 export const SEQUENCE_COLORS: Record<SequenceState, string> = { paused: "#d97706", running: "#4caf50", stopped: "#f84d4d" };
-const IDLE_BUTTON_COLOR = "#272727";
 const STATE_LABELS: Record<SequenceState, string> = { paused: "Pause", running: "Run", stopped: "Stop" };
 
 /** An automated sequence with pause, run and stop buttons. */
@@ -41,6 +40,7 @@ export const sequenceWidget = defineWidget({
   afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf(after)),
 
   draw(painter, w, rect) {
+    const colors = canvasColors();
     drawCard(painter, w, rect);
     const m = sequenceMetrics(w.size);
     const buttons = buttonRects(w.size, rect);
@@ -50,27 +50,27 @@ export const sequenceWidget = defineWidget({
     const subtitle = w.showLabel ? truncate(w.subtitle, width, m.subtitleSize) : "";
     const subtitleHeight = subtitle && painter.canRead(m.subtitleSize) ? m.subtitleHeight + m.rowGap : 0;
     const top = rect.y + (rect.height - subtitleHeight - m.nameHeight) / 2;
-    if (subtitleHeight) painter.text(subtitle, { x, y: top, width, size: m.subtitleSize, color: COLORS.title });
+    if (subtitleHeight) painter.text(subtitle, { x, y: top, width, size: m.subtitleSize, color: colors.title });
 
     const nameY = top + subtitleHeight;
     const iconSpace = m.linkSize + m.linkGap;
     const hasIcon = width >= iconSpace + 6;
     if (hasIcon && painter.canRead(m.nameSize)) {
       const baseline = nameY + fontMetrics(m.nameSize).baseline;
-      drawLinkIcon(painter, { x: x + m.linkSize / 2, y: baseline - m.nameSize * 0.36 }, m.linkSize);
+      drawLinkIcon(painter, { x: x + m.linkSize / 2, y: baseline - m.nameSize * 0.36 }, m.linkSize, colors.title);
     }
     painter.text(w.label, {
       x: hasIcon ? x + iconSpace : x,
       y: nameY,
       width: hasIcon ? width - iconSpace : width,
       size: m.nameSize,
-      color: COLORS.text,
+      color: colors.text,
     });
 
     for (const button of buttons) {
       const isActive = button.state === w.state;
-      painter.fillRect(button.rect, Math.min(w.borderRadius, button.rect.width / 2), isActive ? SEQUENCE_COLORS[button.state] : IDLE_BUTTON_COLOR);
-      drawButtonIcon(painter, button.state, button.rect, isActive ? "#ffffff" : COLORS.muted);
+      painter.fillRect(button.rect, Math.min(w.borderRadius, button.rect.width / 2), isActive ? SEQUENCE_COLORS[button.state] : colors.sequenceIdle);
+      drawButtonIcon(painter, button.state, button.rect, isActive ? "#ffffff" : colors.muted);
     }
   },
 
@@ -148,7 +148,7 @@ function drawButtonIcon({ ctx }: Painter, state: SequenceState, button: Rect, co
 }
 
 /** Two chain links, tilted 45°. */
-function drawLinkIcon(painter: Painter, center: Point, size: number) {
+function drawLinkIcon(painter: Painter, center: Point, size: number, color: string) {
   const { ctx } = painter;
   const r = size * 0.19;
   ctx.save();
@@ -165,6 +165,6 @@ function drawLinkIcon(painter: Painter, center: Point, size: number) {
   }
   ctx.moveTo(-size * 0.18, 0);
   ctx.lineTo(size * 0.18, 0);
-  painter.stroke(Math.max(1, size * 0.12), COLORS.title);
+  painter.stroke(Math.max(1, size * 0.12), color);
   ctx.restore();
 }

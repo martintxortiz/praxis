@@ -2,7 +2,7 @@ import uPlot from "uplot";
 import { lowestBy } from "../../../lib/values.ts";
 import type { ChannelHistory } from "../../channels/history.ts";
 import type { Rect } from "../model/geometry.ts";
-import { COLORS } from "../model/style.ts";
+import { canvasColors } from "../model/style.ts";
 import { fontOf } from "../model/text.ts";
 import type { Painter } from "./painter.ts";
 import { STEPS, decimalsOf, stableRange, type Range } from "./plot-scale.ts";
@@ -28,7 +28,6 @@ interface PlotStyle {
   readonly padX: number;
 }
 
-const GRID_COLOR = "#2b2b2b";
 /** Smallest diameter of a sample without a line. */
 const MIN_DOT = 3;
 const MIN_PIXELS = 8;
@@ -111,15 +110,16 @@ export function drawPlot({ ctx, scale: zoom }: Painter, id: string, curves: read
   const [{ history: first }] = curves;
   const ofHistory = plots.get(first) ?? new Map<string, Drawn>();
   plots.set(first, ofHistory);
+  const colors = canvasColors();
   const looks = curves.map(({ lineColor, lineWidth, curve, maxGap }) => [lineColor, lineWidth, curve, maxGap]);
-  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, looks]);
+  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, looks, colors.muted, colors.grid]);
   let drawn = ofHistory.get(id);
   const isSame = drawn?.look === look && curves.every(({ history }, i) => history === drawn?.curves[i].history);
   // The next step of the time axis draws it sharp again.
   const isZooming = drawn !== undefined && drawn.scale !== scale && performance.now() - drawn.drawnAt < ZOOM_REDRAW_MS;
   if (!drawn || !isSame || (drawn.scale !== scale && !isZooming)) {
     const shown: Shown = { version: versionOf(curves), end: endOf(curves), values: drawn?.shown.values ?? null };
-    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style) };
+    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style, colors) };
     ofHistory.set(id, drawn);
   }
   const { plot, shown } = drawn;
@@ -155,12 +155,19 @@ export function drawPlot({ ctx, scale: zoom }: Painter, id: string, curves: read
   };
 }
 
-function createPlot(curves: readonly PlotCurve[], shown: Shown, size: { width: number; height: number }, scale: number, style: PlotStyle): uPlot {
+function createPlot(
+  curves: readonly PlotCurve[],
+  shown: Shown,
+  size: { width: number; height: number },
+  scale: number,
+  style: PlotStyle,
+  colors: { readonly muted: string; readonly grid: string },
+): uPlot {
   const fontSize = Math.max(1, Math.round(style.fontSize * scale)); // uPlot only reads whole numbers.
   const padX = style.padX * scale;
   const charWidth = CHAR_WIDTH * fontSize;
   const timeWidth = TIME_LENGTH * charWidth;
-  const axis = { stroke: COLORS.muted, font: fontOf(fontSize), gap: fontSize * 0.7, ticks: { show: false }, grid: { stroke: GRID_COLOR, width: 1 } };
+  const axis = { stroke: colors.muted, font: fontOf(fontSize), gap: fontSize * 0.7, ticks: { show: false }, grid: { stroke: colors.grid, width: 1 } };
 
   /** A time that would be cut off at the left is left out. */
   const formatTimes = (plot: uPlot, times: number[]) =>

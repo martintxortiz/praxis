@@ -4,7 +4,7 @@ import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
 import { channelUnits } from "../../channels/units.ts";
 import { choice, color, flag, list, number, readFields, text, type ValuesOf } from "../model/fields.ts";
 import { pointInRect, type Rect } from "../model/geometry.ts";
-import { COLORS, LIMITS, type SizePreset } from "../model/style.ts";
+import { LIMITS, canvasColors, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
 import { cardMetrics, drawCard, scaled, titledCardFields } from "./card.ts";
 import { defineWidget } from "./definition.ts";
@@ -21,10 +21,6 @@ import { isStale, sourceFields, staleMs } from "./source.ts";
 const CURVE_COLORS = ["#6b9bff", "#58a92c", "#d060b8", "#7d8f1c", "#8a5fe2", "#00a59b", "#4b7fd0"] as const;
 /** With more, there would be no colours left that are easy to tell apart. */
 export const MAX_CURVES = CURVE_COLORS.length;
-/** Hidden curves in the legend. */
-const HIDDEN_COLOR = "#5a5a5a";
-/** Behind the legend. The lines below it stay visible a little. */
-const LEGEND_COLOR = "#292929e6";
 /** The legend keeps room for this many characters of each value, so that it keeps its width while the values change. */
 const VALUE_LENGTH = 7;
 /** A longer unit goes in the legend, because on the axis it would take too much room from the plot. */
@@ -110,6 +106,7 @@ export const chartWidget = defineWidget({
   },
 
   draw(painter, w, rect) {
+    const colors = canvasColors();
     drawCard(painter, w, rect);
     const { padX, padY, titleSize } = cardMetrics(w.size);
     const area = plotArea(w, rect);
@@ -120,8 +117,8 @@ export const chartWidget = defineWidget({
       const row = { y: rect.y + padY, size: titleSize };
       const right = rect.x + rect.width - padX;
       const rangeX = rect.x + padX + textWidth(`${title} `, titleSize);
-      painter.text(title, { ...row, x: rect.x + padX, width: Math.max(0, rect.width - padX * 2), color: COLORS.text });
-      if (limits) painter.text(`[${limits.join(" to ")}${unit}]`, { ...row, x: rangeX, width: Math.max(0, right - rangeX), color: COLORS.muted });
+      painter.text(title, { ...row, x: rect.x + padX, width: Math.max(0, rect.width - padX * 2), color: colors.text });
+      if (limits) painter.text(`[${limits.join(" to ")}${unit}]`, { ...row, x: rangeX, width: Math.max(0, right - rangeX), color: colors.muted });
     }
 
     const visible = w.curves.filter(({ isVisible }) => isVisible);
@@ -138,7 +135,7 @@ export const chartWidget = defineWidget({
       if (plot) reading = drawPointer(painter, plotted, plot, w.size);
     } else {
       const text = visible.length === 0 ? "All curves hidden" : visible.some(({ channel }) => channel) ? "No data" : "No channel";
-      painter.text(text, { ...area, y: area.y + (area.height - titleSize) / 2, size: titleSize, color: COLORS.muted, align: "center" });
+      painter.text(text, { ...area, y: area.y + (area.height - titleSize) / 2, size: titleSize, color: colors.muted, align: "center" });
     }
     if (w.showLegend || reading) drawLegend(painter, w, rect, reading);
   },
@@ -206,12 +203,13 @@ function namedCount(w: ChartLook, rect: Rect): number {
 
 /** Name and value of every curve, on one panel in the plot. Values are the live ones, unless there is a reading. */
 function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading | null) {
+  const colors = canvasColors();
   const { curves, size } = w;
   const rows = legendRows(w, rect);
   const fontSize = axisFontSize(size);
   const hasUnits = axisUnit(curves) === "";
   const named = namedCount(w, rect);
-  painter.fillRect({ ...rows[0], height: rows[0].height * rows.length }, 0, LEGEND_COLOR);
+  painter.fillRect({ ...rows[0], height: rows[0].height * rows.length }, 0, colors.legend);
   rows.forEach(({ x, y, width, height }, index) => {
     const pad = (height - fontSize) / 2;
     const line = { y: y + pad, size: fontSize };
@@ -220,7 +218,7 @@ function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading
         ...line,
         x: x + pad,
         width: width - pad * 2,
-        color: COLORS.muted,
+        color: colors.muted,
       });
       return;
     }
@@ -228,17 +226,18 @@ function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading
     const { channel, isVisible, lineColor } = curve;
     const number = reading ? (reading.get(curve) ?? formatTelemetry(null)) : formatTelemetry(channel ? telemetry.latest(channel) : null);
     const value = hasUnits ? number + unitSuffix(channelUnits.get(channel)) : number;
-    const color = !reading && isStale(curve) ? COLORS.stale : isVisible ? COLORS.text : HIDDEN_COLOR;
+    const color = !reading && isStale(curve) ? colors.stale : isVisible ? colors.text : colors.hidden;
     const nameX = x + pad + fontSize * 1.5;
     const nameWidth = Math.max(0, x + width - pad - nameX - textWidth(` ${value}`, fontSize));
-    painter.fillRect({ x: x + pad, y: y + pad, width: fontSize, height: fontSize }, 0, isVisible ? lineColor : HIDDEN_COLOR);
-    painter.text(curveName(curve), { ...line, x: nameX, width: nameWidth, color: isVisible ? COLORS.title : HIDDEN_COLOR });
+    painter.fillRect({ x: x + pad, y: y + pad, width: fontSize, height: fontSize }, 0, isVisible ? lineColor : colors.hidden);
+    painter.text(curveName(curve), { ...line, x: nameX, width: nameWidth, color: isVisible ? colors.title : colors.hidden });
     painter.text(value, { ...line, x: x + pad, width: width - pad * 2, color, align: "right" });
   });
 }
 
 /** Marks the time that the user points to, and returns the values at that time. */
 function drawPointer(painter: Painter, curves: readonly PlottedCurve[], plot: PlacedPlot, size: SizePreset): Reading | null {
+  const colors = canvasColors();
   const { ctx, pointer, scale } = painter;
   const { inside, timeAt, xOf, yOf, decimals } = plot;
   if (!pointer || !pointInRect(pointer, inside)) return null;
@@ -246,7 +245,7 @@ function drawPointer(painter: Painter, curves: readonly PlottedCurve[], plot: Pl
   const bottom = inside.y + inside.height;
   const reading = new Map<ChartCurve, string>();
 
-  painter.fillRect({ x: pointer.x, y: inside.y, width: 1 / scale, height: inside.height }, 0, COLORS.muted);
+  painter.fillRect({ x: pointer.x, y: inside.y, width: 1 / scale, height: inside.height }, 0, colors.muted);
   ctx.save();
   ctx.beginPath();
   ctx.rect(inside.x, inside.y, inside.width, inside.height);
@@ -263,8 +262,8 @@ function drawPointer(painter: Painter, curves: readonly PlottedCurve[], plot: Pl
   const text = new Date(time).toISOString().slice(11, 23);
   const width = textWidth(text, fontSize) + fontSize;
   const x = clamp(pointer.x - width / 2, inside.x, Math.max(inside.x, inside.x + inside.width - width));
-  painter.fillRect({ x, y: bottom + fontSize * 0.3, width, height: fontSize * 1.6 }, 0, LEGEND_COLOR.slice(0, 7));
-  painter.text(text, { x, y: bottom + fontSize * 0.6, width, size: fontSize, color: COLORS.text, align: "center" });
+  painter.fillRect({ x, y: bottom + fontSize * 0.3, width, height: fontSize * 1.6 }, 0, colors.legend.slice(0, 7));
+  painter.text(text, { x, y: bottom + fontSize * 0.6, width, size: fontSize, color: colors.text, align: "center" });
   return reading;
 }
 

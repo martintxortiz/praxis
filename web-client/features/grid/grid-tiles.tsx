@@ -77,7 +77,7 @@ export function GridTiles({ view }: { view: GridView }) {
         ref={areaRef}
         onClick={select}
         data-tiles={isEditing ? "editing" : "viewing"}
-        className="relative min-h-0 flex-1 overflow-hidden bg-surface p-1"
+        className="relative min-h-0 flex-1 overflow-hidden bg-surface"
       >
         <ViewContext value={view}>
           <DockviewReact
@@ -100,7 +100,7 @@ export function GridTiles({ view }: { view: GridView }) {
   );
 }
 
-/** One tile, with its half of the space between tiles. What is on it is drawn by `TileCanvas`. */
+/** One tile. What is on it is drawn by `TileCanvas`. */
 function Tile({ api: { id } }: IDockviewPanelProps) {
   const view = use(ViewContext)!;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -121,11 +121,11 @@ function Tile({ api: { id } }: IDockviewPanelProps) {
         onClick={({ target, currentTarget, nativeEvent: { offsetX: x, offsetY: y } }) => {
           if (target === currentTarget) view.press(id, { x, y }); // Not for the buttons below.
         }}
-        className="absolute inset-1 h-[calc(100%-8px)] w-[calc(100%-8px)]"
+        className="absolute inset-0 h-full w-full"
       >
         {widget && <TileContents view={view} widget={widget} />}
       </canvas>
-      {isSelected && <div aria-hidden="true" className="pointer-events-none absolute inset-1 ring-1 ring-inset ring-accent" />}
+      {isSelected && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-accent" />}
     </div>
   );
 }

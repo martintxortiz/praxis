@@ -26,6 +26,7 @@ use tokio::{
 
 use crate::{
     App, SILENCE, Shared,
+    auth::{self, Hash},
     clock::ClockWatch,
     commands,
     http::{ApiError, ApiResult, Path, Query},
@@ -66,7 +67,11 @@ pub async fn ingest(
     if headers.contains_key(header::ORIGIN) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Only devices can connect here, and not web pages"));
     }
-    Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket, device, query)))
+    let key = auth::device_key(&headers).filter(|key| app.auth.get().has_key(device, key)).ok_or_else(|| {
+        tracing::warn!("Refused device {device}, because it did not send its key");
+        ApiError::new(StatusCode::UNAUTHORIZED, "This is not the key of the device")
+    })?;
+    Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket, device, key, query)))
 }
 
 /// Ends the connection in the hub when it is dropped, whatever the reason is.
@@ -89,7 +94,7 @@ impl Drop for Membership<'_> {
 }
 
 /// Runs one connection until either side ends it.
-async fn serve(app: Shared, socket: WebSocket, device: DeviceId, query: IngestQuery) {
+async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, query: IngestQuery) {
     let (outbox, outgoing) = mpsc::channel(MAX_WAITING_MESSAGES);
     let link = Arc::new(DeviceLink::new(device, query.session, outbox));
     let membership = Membership::new(&app, &link);
@@ -108,6 +113,7 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, query: IngestQu
     let problem = tokio::select! {
         ended = session.receive(&mut stream) => ended.err(),
         () = send(&mut sink, link.stored.subscribe(), outgoing) => None,
+        () = app.auth.until_refused(|access| access.has_key(device, &key)) => Some("has a key that was replaced or removed"),
     };
     session.clock.stop(&app);
     drop(membership);

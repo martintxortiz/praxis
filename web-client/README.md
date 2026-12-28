@@ -26,6 +26,7 @@ npm run build   # also checks the types
 | `events`    | The bar at the bottom, with the events and alerts of each system. |
 | `schematic` | The schematic workspace, see below.                                                                             |
 | `grid`      | The grid workspace, which is divided into tiles with charts. It uses the editor of the schematic. |
+| `auth`      | The login page and the account menu. |
 | `shell`     | Header with the connection status, and sidebar.                                                                 |
 | `runs`      | The Runs panel. It is empty, because the API does not record runs. |
 
@@ -33,7 +34,8 @@ npm run build   # also checks the types
 
 - **Reading:** `app/dashboard/layout.tsx` asks `nodes/api.ts` for the trees on the server. Any component reads them with `useNodes("Channels")`.
 - **Changing:** a component calls a server action (`nodes/actions.ts`, `schematic/save.ts`). It checks its input, calls the API, and refreshes the trees.
-- **From the browser to the API:** live values, commands and history go to `/api/v1` at the address of the page. `rewrites` in `next.config.ts` passes them on. Everything else goes through a server action.
+- **From the browser to the API:** the login, live values, commands and history go to `/api/v1` at the address of the page. `rewrites` in `next.config.ts` passes them on. Everything else goes through a server action.
+- **Login:** the API sets a cookie that scripts cannot read. `nodes/api.ts` passes it on, and shows the login when the API answers 401. `proxy.ts` shows the login to visitors without the cookie.
 - **Live values:** `telemetry.subscribe(channel, listener)` says when there is a new value, `telemetry.latest(channel)` returns it. All of them come over one WebSocket (`channels/live.ts`), which only asks for the channels that are subscribed to. `latest` keeps the last value, and `telemetry.isStale(channel, staleMs)` says whether it is older than that. `subscribe` takes the same time as its third argument and also calls the listener at that moment. Widgets use `isStale` of `widgets/source.ts`, which takes the time from their properties. `telemetry.peaks(channel)` returns the lowest and highest value since the previous message, for signals that are faster than the screen.
 - **Units:** a unit belongs to the channel. `channels/units.ts` hands it to the canvas, which draws without React.
 - **Failing:** functions that can fail return a `Result`: `{ ok: true, value }` or `{ ok: false, error }`. Show the error, never ignore it: in a dialog with the `message` of `DialogFooter`, which has a fixed place so that nothing moves, or with `showToast`. Both show a `Message` (`components/ui/message.tsx`), with a "Details" button when it does not fit. Try every toast and error at `/dashboard/toasts`, in development only. Add new ones there too (`app/dashboard/toasts/gallery.tsx`).

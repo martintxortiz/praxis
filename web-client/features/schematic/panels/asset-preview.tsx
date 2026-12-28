@@ -4,12 +4,11 @@ import { COLORS, CORNER_RADIUS, FONT_FAMILY } from "../model/style";
 import { svgMatrix } from "../symbols/svg";
 import type { SchematicSymbol } from "../symbols/symbol";
 import { SEQUENCE_COLORS } from "../widgets/sequence";
-import { TOGGLE_ACTIVE_COLOR } from "../widgets/toggle";
 import type { WidgetKind } from "../widgets/registry";
 
 /** Small pictures of the assets. */
 
-const card = (y: number, height: number) => <rect y={y} width="44" height={height} rx={CORNER_RADIUS} fill={COLORS.card} />;
+const card = (y: number, height: number) => <rect y={y} width="44" height={height} rx={CORNER_RADIUS} fill="var(--color-surface-hover)" />;
 const text = (x: number, y: number, size: number, color: string, content: string) => (
   <text x={x} y={y} textAnchor="middle" fill={color} fontFamily={FONT_FAMILY} fontSize={size}>
     {content}
@@ -34,13 +33,13 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, ReactNode> = {
   chart: (
     <>
       {card(0, 22)}
-      <path d="M4 15L11 9L17 13L25 5L32 11L40 7" fill="none" stroke={COLORS.accent} strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M4 15L11 9L17 13L25 5L32 11L40 7" fill="none" stroke="var(--color-accent)" strokeWidth="1.5" strokeLinejoin="round" />
     </>
   ),
   toggle: (
     <>
       {card(3, 16)}
-      <rect x="22" y="3" width="22" height="16" rx="2" fill={TOGGLE_ACTIVE_COLOR} />
+      <rect x="22" y="3" width="22" height="16" rx="2" fill="var(--color-surface-raised)" />
       {text(11, 13.5, 7, COLORS.muted, "ON")}
       {text(33, 13.5, 7, COLORS.text, "OFF")}
     </>

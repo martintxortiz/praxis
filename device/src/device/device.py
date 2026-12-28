@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import os
 import re
 import secrets
 import threading
@@ -56,9 +57,13 @@ class Device:
         device_id: int,
         url: str = "ws://127.0.0.1:8000/api/v1/ws/ingest",
         *,
+        key: str | None = None,
         on_connection_lost: Callable[[], None] | None = None,
     ):
         """`device_id` is shown next to the device in Praxis.
+
+        `key` proves to the API that this is the device. Without it, the environment variable PRAXIS_DEVICE_KEY is used, so that
+        the key does not have to be in the code.
 
         `on_connection_lost` is called when nobody can send commands anymore, to put the hardware in a safe state. The device
         only connects again once it has returned, so that no new command can arrive in the meantime.
@@ -82,7 +87,9 @@ class Device:
         self._changed = threading.Condition()  # guards everything above
         # Different every time the program starts, so that the API can tell frames that got lost from a new start.
         url = f"{url}/{device_id}?session={secrets.token_hex(8)}"
-        threading.Thread(target=self._run, args=(url,), daemon=True).start()
+        key = key or os.getenv("PRAXIS_DEVICE_KEY")
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        threading.Thread(target=self._run, args=(url, headers), daemon=True).start()
 
     def create_channel(self, name: str, unit: str = "", type: type[float | int | bool | str] = float) -> None:
         """Defines a channel. It has this name everywhere: in the database and on every screen."""
@@ -219,13 +226,14 @@ class Device:
 
     # Everything below runs in the background thread.
 
-    def _run(self, url: str) -> None:
+    def _run(self, url: str, headers: dict[str, str]) -> None:
         while True:
             was_connected = False
             try:
                 # Values from before this connection are stored, but not shown as live.
                 with connect(
                     f"{url}&live_from={self._next_seq}",
+                    additional_headers=headers,
                     open_timeout=TIMEOUT_SECONDS,
                     ping_interval=TIMEOUT_SECONDS,
                     ping_timeout=TIMEOUT_SECONDS,

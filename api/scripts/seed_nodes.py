@@ -3,10 +3,12 @@
 Usage (in api, with the API running):
     uv run --project tests scripts/seed_nodes.py [base_url]
 
+Asks for the name and password of a user.
 Safe to re-run: nodes that already exist (same name under the same parent) are skipped.
 """
 
 import sys
+from getpass import getpass
 
 import httpx
 
@@ -71,6 +73,8 @@ TREES = {
 }
 
 client = httpx.Client(base_url=f"{BASE_URL}/api/v1", timeout=10)
+# Like a browser. Without the header, the client would not send the cookie to an address without https.
+client.post("/login", json={"name": input("Name: "), "password": getpass()}, headers={"Origin": BASE_URL}).raise_for_status()
 nodes = client.get("/nodes").raise_for_status().json()
 existing = {(n["parent_id"], n["name"]): n["id"] for n in nodes}
 roots = {n["name"]: n["id"] for n in nodes if n["type"] == "ROOT"}

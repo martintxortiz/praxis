@@ -1,3 +1,4 @@
+import { subscribeTheme } from "../../../lib/theme.ts";
 import type { Draft } from "../editing/connect.ts";
 import { loadFont } from "../model/text.ts";
 import { centerOf, rectsIntersect, type Point, type Rect, type Size } from "../model/geometry.ts";
@@ -66,6 +67,7 @@ export class CanvasView implements EditorView {
     window.addEventListener("blur", () => this.setSpaceHeld(false), { signal });
     const stopWatchingEditor = this.editor.subscribe(() => this.handleEditorChange());
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
+    const stopWatchingTheme = subscribeTheme(() => this.redraw());
     this.handleEditorChange();
     // Text was measured with a fallback font if the real one was not loaded yet.
     void loadFont().then(() => {
@@ -77,6 +79,7 @@ export class CanvasView implements EditorView {
       resizeObserver.disconnect();
       stopWatchingEditor();
       stopWatchingSymbols();
+      stopWatchingTheme();
       this.endDrag();
       clearTimeout(this.guideTimer);
       if (this.frame !== null) cancelAnimationFrame(this.frame);

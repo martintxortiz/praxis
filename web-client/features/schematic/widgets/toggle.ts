@@ -1,13 +1,10 @@
 import { text } from "../model/fields.ts";
 import type { Rect } from "../model/geometry.ts";
-import { COLORS, type SizePreset } from "../model/style.ts";
+import { canvasColors, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
 import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } from "./card.ts";
 import { commandFields, reportedState } from "./command.ts";
 import { defineWidget } from "./definition.ts";
-
-export const TOGGLE_ACTIVE_COLOR = "#383838";
-const TRACK_COLOR = "#151515";
 
 /** Two-position switch: left sends TRUE and right sends FALSE. Lights the side that is reported, or neither when that is unknown. */
 export const toggleWidget = defineWidget({
@@ -35,28 +32,29 @@ export const toggleWidget = defineWidget({
   afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf(after)),
 
   draw(painter, w, rect) {
+    const colors = canvasColors();
     drawCard(painter, w, rect);
     const m = toggleMetrics(w.size);
     const { track, left, right } = toggleLayout(w, rect);
     if (w.showLabel) {
-      painter.text(w.label, { x: track.x, y: rect.y + m.padY, width: track.width, size: m.titleSize, color: COLORS.title });
+      painter.text(w.label, { x: track.x, y: rect.y + m.padY, width: track.width, size: m.titleSize, color: colors.title });
     }
     if (track.width <= 0 || track.height <= 0) return;
 
     const radius = Math.min(w.borderRadius, track.height / 2);
-    if (w.showLabel) painter.fillRect(track, radius, TRACK_COLOR);
+    if (w.showLabel) painter.fillRect(track, radius, colors.track);
     const state = reportedState(w);
     for (const [value, half, label] of [
       [true, left, w.leftLabel],
       [false, right, w.rightLabel],
     ] as const) {
-      if (value === state) painter.fillRect(half, radius, TOGGLE_ACTIVE_COLOR);
+      if (value === state) painter.fillRect(half, radius, colors.toggleActive);
       painter.text(label, {
         x: half.x + m.optionPad / 2,
         y: half.y + (half.height - m.optionSize) / 2,
         width: Math.max(0, half.width - m.optionPad),
         size: m.optionSize,
-        color: value === state ? COLORS.text : COLORS.muted,
+        color: value === state ? colors.text : colors.muted,
         align: "center",
       });
     }

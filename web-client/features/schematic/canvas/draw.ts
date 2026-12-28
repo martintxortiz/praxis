@@ -4,7 +4,7 @@ import { visibleArea } from "../editing/viewport.ts";
 import { canConnect, isTap, reconnected, sameEnd, type Connection, type ConnectionEnd } from "../model/connection.ts";
 import { boundsOf, distance, growRect, pointAlongLine, pointInRect, pointOn, type Point, type Rect } from "../model/geometry.ts";
 import { attachEnd, junctions, widgetPorts } from "../model/ports.ts";
-import { COLORS, SCREEN } from "../model/style.ts";
+import { SCREEN, canvasColors } from "../model/style.ts";
 import { routeToPoint } from "../routing/router.ts";
 import { routeConnection } from "../routing/routes.ts";
 import { Painter, layoutBadge } from "../widgets/painter.ts";
@@ -30,6 +30,7 @@ const STALE_RING = { gap: 3, width: 2, dotSpacing: 4 };
 
 /** Draws the visible part of the schematic: connections, then widgets, then whatever the user is doing. */
 export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
+  const colors = canvasColors();
   const { viewport, size, editor } = view;
   const { scale } = viewport;
   const ctx = canvas.getContext("2d", { alpha: false });
@@ -40,7 +41,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     height = Math.round(size.height * pixelRatio);
   if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = COLORS.surface;
+  ctx.fillStyle = colors.surface;
   ctx.fillRect(0, 0, width, height);
   ctx.setTransform(pixelRatio * scale, 0, 0, pixelRatio * scale, pixelRatio * viewport.x, pixelRatio * viewport.y);
 
@@ -58,14 +59,14 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     if (label) painter.badge(label);
   }
   const focused = view.focused?.();
-  if (focused) painter.strokeRect(growRect(focused, FOCUS_DISTANCE / scale), 0, FOCUS_WIDTH / scale, COLORS.accent);
+  if (focused) painter.strokeRect(growRect(focused, FOCUS_DISTANCE / scale), 0, FOCUS_WIDTH / scale, colors.accent);
   if (!editor.getState().isEditing) return;
   if (!view.isPanning) drawSelection(painter, view);
   drawGuides(painter, view);
   if (view.marquee) {
     ctx.fillStyle = ACCENT_TRANSPARENT.marquee;
     ctx.fillRect(view.marquee.x, view.marquee.y, view.marquee.width, view.marquee.height);
-    painter.strokeRect(view.marquee, 0, 1 / scale, COLORS.accent);
+    painter.strokeRect(view.marquee, 0, 1 / scale, colors.accent);
   }
   if (view.draft) drawDraft(painter, view);
   else if (view.showsHandles) drawHandles(painter, view);
@@ -76,7 +77,7 @@ export function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number
   const distance = (STALE_RING.gap + STALE_RING.width / 2) / scale;
   const ring = growRect(rect, distance);
   ctx.save();
-  ctx.strokeStyle = COLORS.stale;
+  ctx.strokeStyle = canvasColors().stale;
   ctx.lineWidth = STALE_RING.width / scale;
   // Dashes without a length and with round ends are dots.
   ctx.lineCap = "round";
@@ -117,10 +118,11 @@ function drawConnection(
   const isDashed = connection.lineStyle === "dashed";
   const width = Math.max(strokeWidth, 1 / scale);
 
+  const colors = canvasColors();
   if (isSelected) {
-    drawLine(painter, route, { color: COLORS.accent, width: width + 2 / scale });
+    drawLine(painter, route, { color: colors.accent, width: width + 2 / scale });
     // Keep the outline from showing through gaps and transparent colours.
-    if (isDashed || alphaOf(strokeColor) < 1) drawLine(painter, route, { color: COLORS.surface, width });
+    if (isDashed || alphaOf(strokeColor) < 1) drawLine(painter, route, { color: colors.surface, width });
   } else if (isHovered) {
     drawLine(painter, route, { color: "rgba(255, 255, 255, 0.25)", width: width + 2 / scale });
   }
@@ -138,7 +140,7 @@ function drawConnection(
     [connection.to, route[route.length - 1]],
   ] as const) {
     if (!isTap(end)) continue;
-    if (isSelected) painter.dot(point, radius + 1 / scale, COLORS.accent);
+    if (isSelected) painter.dot(point, radius + 1 / scale, colors.accent);
     painter.dot(point, Math.max(0.5 / scale, radius - width / 2), WHITE);
     painter.stroke(width, strokeColor);
   }
@@ -199,14 +201,15 @@ function drawLine(painter: Painter, route: readonly Point[], { color, width, isD
 // Editing
 
 function drawSelection(painter: Painter, { editor }: CanvasView) {
+  const { accent } = canvasColors();
   const { ctx, scale } = painter;
   const selected = editor.selectedWidgets.flatMap(({ id }) => editor.layout.placed.get(id) ?? []);
   for (const { rect } of selected) {
     if (!painter.isVisible(rect)) continue;
-    painter.strokeRect(rect, 0, 1 / scale, COLORS.accent);
+    painter.strokeRect(rect, 0, 1 / scale, accent);
     if (selected.length > 1) continue;
     const size = SCREEN.resizeHandle / scale;
-    ctx.fillStyle = COLORS.accent;
+    ctx.fillStyle = accent;
     for (const x of [rect.x, rect.x + rect.width]) {
       for (const y of [rect.y, rect.y + rect.height]) ctx.fillRect(x - size / 2, y - size / 2, size, size);
     }
@@ -215,6 +218,7 @@ function drawSelection(painter: Painter, { editor }: CanvasView) {
 
 function drawGuides(painter: Painter, { guides }: CanvasView) {
   if (guides.length === 0) return;
+  const { accent } = canvasColors();
   const { ctx, scale } = painter;
   const dots: Point[] = [];
   ctx.beginPath();
@@ -227,17 +231,18 @@ function drawGuides(painter: Painter, { guides }: CanvasView) {
     dots.push(...points);
   }
   painter.stroke(1 / scale, ACCENT_TRANSPARENT.guide);
-  for (const dot of dots) painter.dot(dot, GUIDE_DOT_RADIUS / scale, COLORS.accent);
+  for (const dot of dots) painter.dot(dot, GUIDE_DOT_RADIUS / scale, accent);
 }
 
 function drawPort(painter: Painter, point: Point, isHighlighted: boolean) {
   painter.dot(point, (isHighlighted ? PORT_RADIUS.highlighted : PORT_RADIUS.normal) / painter.scale, WHITE);
-  if (isHighlighted) painter.stroke(1 / painter.scale, COLORS.accent);
+  if (isHighlighted) painter.stroke(1 / painter.scale, canvasColors().accent);
 }
 
 /** The connection being drawn, and the places nearby where it can be attached. */
 function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
   if (!draft) return;
+  const { accent } = canvasColors();
   const { scale } = painter;
   const { layout, shownDocument } = editor;
   const { connections } = shownDocument;
@@ -255,7 +260,7 @@ function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
       painter,
       from && to ? routeConnection(from, to, waypoints, widgetRects) : routeToPoint(start.facing(pointer), pointer, widgetRects),
       end
-        ? { color: COLORS.accent, width: Math.max(LINE_WIDTH, 1 / scale) + 1 / scale }
+        ? { color: accent, width: Math.max(LINE_WIDTH, 1 / scale) + 1 / scale }
         : { color: "rgba(255, 255, 255, 0.45)", width: Math.max(LINE_WIDTH, 1 / scale), isDashed: true },
     );
   }
@@ -293,11 +298,12 @@ function drawHandles(painter: Painter, { editor, hover, draggedSegment }: Canvas
     }
     const along = SCREEN.segmentHandleLength / scale,
       across = SCREEN.segmentHandleThickness / scale;
+    const { accent } = canvasColors();
     for (const { index, axis, middle } of draggableSegments(route, scale)) {
       const [width, height] = axis === "x" ? [along, across] : [across, along];
       const handle = { x: middle.x - width / 2, y: middle.y - height / 2, width, height };
-      painter.fillRect(handle, 1 / scale, index === active ? COLORS.accent : WHITE);
-      if (index !== active) painter.strokeRect(handle, 1 / scale, 1 / scale, COLORS.accent);
+      painter.fillRect(handle, 1 / scale, index === active ? accent : WHITE);
+      if (index !== active) painter.strokeRect(handle, 1 / scale, 1 / scale, accent);
     }
   }
 

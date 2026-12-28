@@ -1,8 +1,8 @@
 import { choice, text } from "../model/fields.ts";
 import type { Point, Rect } from "../model/geometry.ts";
-import { COLORS } from "../model/style.ts";
+import { canvasColors } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
-import { cardFields, cardMetrics, drawCard, keepAboveMinimum } from "./card.ts";
+import { cardFields, cardFill, cardMetrics, drawCard, keepAboveMinimum } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 
 const LABEL_DIRECTIONS = ["left", "center", "right"] as const;
@@ -35,7 +35,7 @@ export const labelWidget = defineWidget({
       drawCard(painter, w, rect);
     } else {
       const outline = arrowOutline(rect, w.direction);
-      painter.polygon(outline, w.fillColor);
+      painter.polygon(outline, cardFill(w.fillColor));
       if (w.strokeWidth > 0) {
         // Clip to the shape and double the width, so the border stays inside the edge.
         painter.ctx.save();
@@ -52,7 +52,7 @@ export const labelWidget = defineWidget({
       y: rect.y + (rect.height - textHeight) / 2,
       width: rect.width - pad.left - pad.right,
       size: textSize,
-      color: COLORS.text,
+      color: canvasColors().text,
       align: "center",
     });
   },

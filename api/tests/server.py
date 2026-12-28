@@ -11,8 +11,11 @@ from uuid import uuid4
 import httpx
 import psycopg
 from psycopg.conninfo import make_conninfo
+from psycopg.rows import TupleRow
 
 FOLDER = Path(__file__).parents[1]
+PASSWORD = "correct horse battery staple"
+ADMIN_PASSWORD = "the first user has this one"
 PROGRAM = FOLDER / "target/debug" / ("praxis-api.exe" if os.name == "nt" else "praxis-api")
 
 
@@ -21,11 +24,14 @@ def setUpModule() -> None:
 
 
 class ApiTestCase(unittest.TestCase):
-    """All tests of a class share one API."""
+    """All tests of a class share one API, and are logged in as "tester"."""
 
+    admin_url: str
     database_url: str
+    settings: dict[str, str]
     address: str
     http: httpx.Client
+    cookie: dict[str, str]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -41,12 +47,13 @@ class ApiTestCase(unittest.TestCase):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             cls.address = f"127.0.0.1:{free.getsockname()[1]}"
-        settings = {
+        cls.settings = os.environ | {
             "DATABASE_URL": cls.database_url,
             "PRAXIS_API_ADDRESS": cls.address,
+            "PRAXIS_ADMIN_PASSWORD": ADMIN_PASSWORD,
             "RUST_LOG": "off",
         }
-        api = subprocess.Popen([PROGRAM], env=os.environ | settings, stdout=subprocess.DEVNULL)
+        api = subprocess.Popen([PROGRAM], env=cls.settings, stdout=subprocess.DEVNULL)
         cls.addClassCleanup(api.wait)
         cls.addClassCleanup(api.terminate)
         cls.http = httpx.Client(base_url=f"http://{cls.address}/api/v1")
@@ -54,10 +61,26 @@ class ApiTestCase(unittest.TestCase):
         for _ in range(100):
             try:
                 cls.http.get("/health").raise_for_status()
-                return
+                break
             except httpx.TransportError:
                 time.sleep(0.1)
-        raise AssertionError("The API did not start")
+        else:
+            raise AssertionError("The API did not start")
+        cls.manage("add-user", "tester", PASSWORD)
+        cls.log_in(cls.http)
+        cls.cookie = {"Cookie": f"praxis_session={cls.http.cookies['praxis_session']}"}
+
+    @classmethod
+    def manage(cls, action: str, name: str, password: str = "") -> str:
+        """Runs a command of the program, and returns what it prints."""
+        command = (PROGRAM, action, name)
+        return subprocess.run(command, env=cls.settings, input=password, text=True, capture_output=True, check=True).stdout.strip()
+
+    @classmethod
+    def log_in(cls, client: httpx.Client, name: str = "tester", password: str = PASSWORD) -> httpx.Response:
+        # Like a browser on a page without https. Otherwise the client does not send the cookie back.
+        answer = client.post("/login", json={"name": name, "password": password}, headers={"Origin": f"http://{cls.address}"})
+        return answer.raise_for_status()
 
     @classmethod
     def prepare_database(cls) -> None:
@@ -78,6 +101,6 @@ class ApiTestCase(unittest.TestCase):
             connection.execute(statement)
 
     @classmethod
-    def query(cls, statement: str) -> list[tuple]:
+    def query(cls, statement: str) -> list[TupleRow]:
         with cls.connect_database() as connection:
             return connection.execute(statement).fetchall()

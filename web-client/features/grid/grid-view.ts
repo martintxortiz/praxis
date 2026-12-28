@@ -20,6 +20,7 @@ import { loadFont } from "@/features/schematic/model/text";
 import { sendFromSchematic } from "@/features/schematic/send-command";
 import { defaultTitle, MAX_CURVES, withChannels, withNewCurve } from "@/features/schematic/widgets/chart";
 import type { Widget } from "@/features/schematic/widgets/registry";
+import { subscribeTheme } from "@/lib/theme";
 import { lowestBy } from "@/lib/values";
 import { TileCanvas } from "./tile-canvas";
 
@@ -103,6 +104,7 @@ export class GridView implements EditorView {
     element.addEventListener("keydown", keepFromDockview, { capture: true, signal });
     window.addEventListener("paste", (e) => this.handlePaste(e, ask), { signal });
     const stopWatchingEditor = this.editor.subscribe(this.sync);
+    const stopWatchingTheme = subscribeTheme(() => this.redraw());
     this.sync();
     void loadFont().then(() => {
       if (!signal.aborted) this.redraw();
@@ -110,6 +112,7 @@ export class GridView implements EditorView {
     return () => {
       listening.abort();
       stopWatchingEditor();
+      stopWatchingTheme();
       this.channels.stop();
       if (this.frame !== null) cancelAnimationFrame(this.frame);
       this.frame = null;

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSymbol } from "../features/schematic/symbols/symbol.ts";
+import { canvasColors } from "../features/schematic/model/style.ts";
 import { alphaOf, hexToHsva, hsvaToHex, normalizeHexColor } from "./color.ts";
 import { itemPath, parseItemPath } from "./routes.ts";
+import { parseTheme } from "./theme.ts";
 import { formatBytes } from "./values.ts";
 
 test("colours are normalised, and invalid ones are rejected", () => {
@@ -128,4 +130,38 @@ test("the server keeps no values", async () => {
   const { readStored, writeStored } = await import("./storage.ts?server");
   assert.equal(writeStored("open", false), false);
   assert.equal(readStored("open"), undefined);
+});
+
+test("theme selection updates storage, the document attribute, and the canvas palette", async (t) => {
+  assert.equal(parseTheme("high-contrast"), "high-contrast");
+  assert.equal(parseTheme("unknown"), "default");
+  assert.equal(canvasColors("default").surface, "#101010");
+  assert.equal(canvasColors("high-contrast").surface, "#000000");
+  assert.equal(canvasColors("high-contrast").card, "#101010");
+
+  const dataset = {};
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  });
+  globalThis.document = { documentElement: { dataset } };
+
+  const { module, values, changeInOtherTab } = await openPage(t, "./theme.ts", new Set());
+  const seen = [];
+  const stop = module.subscribeTheme(() => seen.push(module.readTheme()));
+
+  module.setTheme("high-contrast");
+  assert.equal(dataset.theme, "high-contrast");
+  assert.equal(values.get(module.THEME_KEY), '"high-contrast"');
+  assert.equal(module.readTheme(), "high-contrast");
+
+  module.setTheme("default");
+  assert.equal(dataset.theme, undefined);
+  assert.equal(values.has(module.THEME_KEY), false);
+
+  changeInOtherTab(module.THEME_KEY, '"high-contrast"');
+  assert.equal(dataset.theme, "high-contrast");
+  assert.deepEqual(seen, ["high-contrast", "default", "high-contrast"]);
+  stop();
 });

@@ -20,6 +20,13 @@ uv run main.py
 
 ## Quick start
 
+Create a key for the device on the server, and set it as `PRAXIS_DEVICE_KEY`. The [API README](../api/README.md#access) explains keys.
+
+```bash
+cd api
+cargo run -- add-key 2000000001
+```
+
 Save this script and run it while the Praxis API is running on localhost:
 
 ```python
@@ -50,19 +57,21 @@ while True:
 
 `Device` opens a background daemon thread immediately when you construct it. The thread connects to the API and reconnects automatically after any disconnect.
 
-`Device` accepts three arguments:
+`Device` accepts four arguments:
 
 ```python
 Device(
     device_id: int,
     url: str = "ws://127.0.0.1:8000/api/v1/ws/ingest",
     *,
+    key: str | None = None,
     on_connection_lost: Callable[[], None] | None = None,
 )
 ```
 
-- `device_id` is a 10-digit integer that does not start with `0`. Create a device in the Devices tree in Praxis to get a generated ID between `2000000000` and `9999999999`. You may also pick an unused 10-digit ID and let the API add the device on first connection. Praxis never generates an ID that starts with `1`, so the simulators can use those.
-- `url` is the base WebSocket ingest address without a trailing slash or device ID. When a proxy asks for a password, use the form `wss://user:password@host/api/v1/ws/ingest`. `Device` appends `/{device_id}` and query parameters for session tracking.
+- `device_id` is a 10-digit integer that does not start with `0`. Create a device in the Devices tree in Praxis to get a generated ID between `2000000000` and `9999999999`. You may also pick an unused 10-digit ID and create a key for it. The API then adds the device on its first connection. Praxis never generates an ID that starts with `1`, so the simulators can use those.
+- `url` is the base WebSocket ingest address without a trailing slash or device ID. Use `wss://` outside your own network, because `ws://` sends the key without encryption. `Device` appends `/{device_id}` and query parameters for session tracking.
+- `key` proves to the API that this is the device. The default is the environment variable `PRAXIS_DEVICE_KEY`. Without the right key, `Device` logs `HTTP 401` and tries again every second.
 - `on_connection_lost` is an optional zero-argument callback that puts hardware into a safe state after an established connection drops.
 
 ## Channels and pushing values
@@ -296,13 +305,15 @@ cargo run
 3. Check that your channels are receiving live values:
 
 ```bash
-curl http://127.0.0.1:8000/api/v1/channels
+curl -c cookies.txt -H "Content-Type: application/json" -H "Origin: http://127.0.0.1:8000" \
+  -d '{"name": "alice", "password": "your password"}' http://127.0.0.1:8000/api/v1/login
+curl -b cookies.txt http://127.0.0.1:8000/api/v1/channels
 ```
 
 4. Send a command to your device over HTTP:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/v1/commands/main_valve_cmd \
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/v1/commands/main_valve_cmd \
   -H "Content-Type: application/json" \
   -d '{"value": true}'
 ```

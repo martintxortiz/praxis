@@ -20,7 +20,7 @@ const nextConfig: NextConfig = {
   devIndicators: { position: "bottom-right" }, // The other corner has the tabs of the event bar.
   // What the browser asks the API itself. It goes through the address of the page, so there is no second address to configure.
   rewrites: async () =>
-    ["/ws/live", "/commands/:key", "/channels/:key/history"].map((path) => ({ source: `/api/v1${path}`, destination: `${API}${path}` })),
+    ["/login", "/logout", "/ws/live", "/commands/:key", "/channels/:key/history"].map((path) => ({ source: `/api/v1${path}`, destination: `${API}${path}` })),
   experimental: {
     agentFeedback: true,
     serverActions: {
