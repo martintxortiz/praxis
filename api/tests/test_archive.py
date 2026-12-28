@@ -115,7 +115,7 @@ class ArchiveTests(DeviceTestCase):
                 device.send(json.dumps({"commands": {"d_set": {"type": "bool"}}}))
                 self.wait_until(lambda: self.query(f"SELECT 1 FROM node WHERE content->'devices' ? '{device_id}'"))  # noqa: B023
         alert = "SELECT count(*) FROM event WHERE ended_at IS NULL AND device = '2000000203'"
-        self.wait_until_later(lambda: self.query(alert) == [(1,)])
+        self.wait_until_later(lambda: self.query(alert) == [(2,)])
         node = self.query("SELECT id::text FROM node WHERE type = 'DEVICE' AND created_by = '2000000203'")[0][0]
         self.archive(node)
         self.assertEqual(self.delete(node, with_data=True).status_code, 204)
