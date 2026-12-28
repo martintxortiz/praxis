@@ -77,6 +77,10 @@ export function RowContent(props: {
       <Show when={props.node.showsKey}>
         <span class="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{props.node.key}</span>
       </Show>
+      <Show when={props.node.note}>
+        {/* Gives way before the name does. */}
+        <OverflowText class="ml-auto shrink-[9999] pl-2 text-neutral-500">{props.node.note}</OverflowText>
+      </Show>
     </>
   );
 }

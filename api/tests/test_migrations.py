@@ -18,7 +18,7 @@ class MigrationTests(ApiTestCase):
             cls.sql(f"INSERT INTO event VALUES (gen_random_uuid(), 'praxis', 'critical', 'connection:2000000001', 'Lost', now() - interval '{minutes} min')")
 
     def test_an_older_database_is_brought_up_to_date(self) -> None:
-        self.assertEqual(self.query("SELECT version_num FROM alembic_version"), [("0007",)])
+        self.assertEqual(self.query("SELECT version_num FROM alembic_version"), [("0009",)])
         self.assertEqual(self.query("SELECT system, text FROM event WHERE key = ''"), [("Praxis", "Old")])
         self.assertEqual(self.query("SELECT DISTINCT device FROM event ORDER BY device"), [("2000000001",), (None,)])
         self.assertEqual({node["name"] for node in self.http.get("/nodes").json()}, {"Workspaces", "Channels", "Devices"})

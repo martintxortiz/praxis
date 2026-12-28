@@ -20,12 +20,7 @@ uv run main.py
 
 ## Quick start
 
-Create a key for the device on the server, and set it as `PRAXIS_DEVICE_KEY`. The [API README](../api/README.md#access) explains keys.
-
-```bash
-cd api
-cargo run -- add-key 2000000001
-```
+Log in to Praxis as `admin`, create an API key in Settings, and set it as `PRAXIS_API_KEY`. One key is enough for every device that this computer connects. The [API README](../api/README.md#access) explains keys.
 
 Save this script and run it while the Praxis API is running on localhost:
 
@@ -69,9 +64,9 @@ Device(
 )
 ```
 
-- `device_id` is a 10-digit integer that does not start with `0`. Create a device in the Devices tree in Praxis to get a generated ID between `2000000000` and `9999999999`. You may also pick an unused 10-digit ID and create a key for it. The API then adds the device on its first connection. Praxis never generates an ID that starts with `1`, so the simulators can use those.
+- `device_id` is a 10-digit integer that does not start with `0`. Create a device in the Devices tree in Praxis to get a generated ID between `2000000000` and `9999999999`. You may also pick an unused 10-digit ID. The API then adds the device on its first connection. Praxis never generates an ID that starts with `1`, so the simulators can use those.
 - `url` is the base WebSocket ingest address without a trailing slash or device ID. Use `wss://` outside your own network, because `ws://` sends the key without encryption. `Device` appends `/{device_id}` and query parameters for session tracking.
-- `key` proves to the API that this is the device. The default is the environment variable `PRAXIS_DEVICE_KEY`. Without the right key, `Device` logs `HTTP 401` and tries again every second.
+- `key` proves to the API that this program may connect devices. The default is the environment variable `PRAXIS_API_KEY`. Without a valid key, `Device` logs `HTTP 401` and tries again every second.
 - `on_connection_lost` is an optional zero-argument callback that puts hardware into a safe state after an established connection drops.
 
 ## Channels and pushing values
@@ -89,7 +84,11 @@ device.create_channel(
 Push a snapshot of current measurements as a dictionary:
 
 ```python
-device.push(values: dict[str, float | int | bool | str | None]) -> None
+device.push(
+    values: dict[str, float | int | bool | str | None],
+    *,
+    timestamp_ns: int | None = None,
+) -> None
 ```
 
 This example shows all four supported types and missing readings:
@@ -113,6 +112,31 @@ device.push(
 device.push({"chamber_p": float("nan"), "mode": None})
 ```
 
+### Timestamps from the hardware
+
+`push` uses the clock of the computer when you leave out `timestamp_ns`. That is right for a sensor that you read once per loop.
+
+Data acquisition cards measure by themselves and return many readings at once. Pass the time of each reading, or all of them get the time of the call:
+
+```python
+PERIOD_NS = 1_000_000  # the card measures 1000 times per second
+
+start_ns = time.time_ns()  # when the card starts to measure
+count = 0
+while True:
+    for pressure in card.read(100):  # waits for the next 100 readings
+        device.push({"chamber_p": pressure}, timestamp_ns=start_ns + count * PERIOD_NS)
+        count += 1
+```
+
+- `timestamp_ns` is an `int` in Unix nanoseconds, like `time.time_ns()`. Convert a NumPy integer with `int()`.
+- `Device` raises `ValueError` for a time before 1973. Such a number is in another unit, or counts from when the hardware was turned on. Add the time when the hardware started.
+- `Device` never changes this time. The API stores whole microseconds, and ignores a second value of a channel in the same microsecond.
+- Push the readings of a channel from old to new. The web client shows the last one that arrived as the current value.
+- The clock of a card drifts away from the clock of the computer. A difference of 50 parts per million is 180 ms after an hour. Praxis raises an alert at 1 second.
+
+### Rules
+
 These rules apply to channels and values:
 
 - Every channel keeps the exact name and unit that you pass to `create_channel` in both the database and the web client.
@@ -123,7 +147,7 @@ These rules apply to channels and values:
 - Each `Device` keeps up to `100_000` unconfirmed frames in memory. When the queue exceeds `100_000` frames, `Device` drops the oldest frames and logs an error every 1000 pushes. When the connection returns, the API detects skipped sequence numbers and records them in the `telemetry_gap` table.
 - The API stores frames queued while offline after reconnect. The web client does not show those backlog frames as live values. Stopping the Python process discards any unconfirmed frames still in memory.
 - If a serialized frame exceeds `1_000_000` characters, `Device` splits it into smaller frames that share the same timestamp.
-- The API stores timestamps in whole microseconds with one value per channel per microsecond. When two `push` calls occur within the same microsecond, `Device` advances the second timestamp by 1 microsecond so neither sample overwrites the other.
+- The API stores timestamps in whole microseconds with one value per channel per microsecond. When two `push` calls without `timestamp_ns` occur within the same microsecond, `Device` advances the second timestamp by 1 microsecond so neither sample overwrites the other.
 - Only one connected device may send values for a given channel name at a time. The API rejects duplicate channel values from a second connected device and returns an error message.
 
 ## Events and alerts

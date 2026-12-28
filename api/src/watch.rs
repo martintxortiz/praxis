@@ -39,14 +39,15 @@ fn check(app: &App) {
     for (id, is_connected) in devices {
         let key = format!("connection:{id}");
         let device = catalog.devices.get(&id);
-        let is_archived = device.is_some_and(|device| device.is_archived); // out of service, so nobody misses it
-        // One that is not in the tree never sent anything, such as with a mistyped ID. Nobody could archive it to end its alert.
-        if is_connected || is_archived || device.is_none() {
+        // Nobody misses one that is out of service. One that is not in the tree was removed, or never sent anything, such as with a
+        // mistyped ID. Nobody could archive it to end its alerts.
+        let is_ignored = device.is_none_or(|device| device.is_archived);
+        if is_connected || is_ignored {
             events.end(&key, now);
         } else {
             events.start(&key, Some(id), PRAXIS, Level::Critical, format!("{} is not connected", catalog.device_name(id)), now);
         }
-        if is_archived {
+        if is_ignored {
             events.end(&clock::event_key(id), now);
         }
     }

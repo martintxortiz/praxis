@@ -21,12 +21,13 @@ npm run build   # also checks the types
 
 | Feature     | What it does                                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `nodes`     | Everything stored in a tree: workspaces, channels and folders. Loads and changes them through the API.                         |
+| `nodes`     | Everything stored in a tree: workspaces, channels, devices and folders. Also the Archive page of the settings.                 |
 | `channels`  | Live values from the API (`telemetry.ts`, `live.ts`), recorded values (`history.ts`), sending commands, and dragging channels. |
 | `events`    | The bar at the bottom, with the events and alerts of each system.                                                              |
 | `schematic` | The schematic workspace, see below.                                                                                            |
 | `grid`      | The grid workspace, which is divided into tiles with charts. It uses the editor of the schematic.                              |
-| `auth`      | The login page and the account menu.                                                                                           |
+| `auth`      | The login page, the account menu, the list of the settings, and the page where `admin` manages users and API keys.             |
+| `storage`   | The Data page of the settings: how much space each device takes, and deleting what it recorded.                                |
 | `shell`     | Header with the connection status, and sidebar.                                                                                |
 | `runs`      | The Runs panel. It is empty, because the API does not record runs.                                                             |
 
@@ -75,6 +76,7 @@ Follow the steps in order. If you forget one, TypeScript almost always reports i
 - **A type of node:** add it to `NodeType` and `Tree::allows` in `api/src/rules.rs`, run `cargo test write_rules -- --ignored` in `api`, which writes `lib/rules.ts`, and add it to `NODE_TYPES` in `nodes/node-trees.ts`.
 - **A type of workspace:** a type of node, and its page in `VIEWS` in `app/workspace.tsx`.
 - **A sidebar tab:** its address in `lib/routes.ts`, its button in `shell/sidebar.tsx` (TypeScript does not report this one), and its panel in `app/dashboard.tsx`.
+- **A page of the settings:** add it to `SETTINGS_PAGES` in `auth/settings-panel.tsx`. The list, the search and the address follow from it.
 - **A page for channels:** add it to `pageAt` in `app/dashboard.tsx`, and set `hasPages` for `Channels` in `nodes/node-trees.ts` so that a click opens it.
 
 ## What is on screen

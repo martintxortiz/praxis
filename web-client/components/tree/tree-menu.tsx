@@ -1,7 +1,18 @@
 import { ContextMenu } from "@kobalte/core/context-menu";
 import { Show, untrack } from "solid-js";
 import { Icon } from "@/components/ui/icon";
-import { AddAltIcon, BoxIcon, ChevronRightIcon, CopyIcon, EditIcon, FolderAddIcon, SendIcon, ShareIcon } from "@/components/ui/icons";
+import {
+  AddAltIcon,
+  BoxIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  EditIcon,
+  FolderAddIcon,
+  ResetIcon,
+  SendIcon,
+  ShareIcon,
+  TrashCanIcon,
+} from "@/components/ui/icons";
 import { MENU, MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";
 import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
@@ -15,6 +26,9 @@ export interface TreeActions {
   /** Puts the items in a new folder. */
   readonly onGroup?: (nodes: readonly TreeNode[]) => void;
   readonly onArchive?: (nodes: readonly TreeNode[]) => void;
+  /** For items that are archived. */
+  readonly onRestore?: (nodes: readonly TreeNode[]) => void;
+  readonly onDelete?: (nodes: readonly TreeNode[]) => void;
 }
 
 export type CopiedField = "name" | "path" | "id";
@@ -29,7 +43,7 @@ export function TreeMenu(props: {
   const single = () => (props.nodes.length === 1 ? props.nodes[0] : undefined);
   const count = () => (single() ? "" : ` ${props.nodes.length} items`);
   const plural = () => (single() ? "" : "s");
-  const { onCreate, onSend, onEdit, onGroup, onArchive } = untrack(() => props.actions);
+  const { onCreate, onSend, onEdit, onGroup, onArchive, onRestore, onDelete } = untrack(() => props.actions);
 
   return (
     <MenuPopup class="min-w-50">
@@ -54,6 +68,13 @@ export function TreeMenu(props: {
         </Show>
         <Show when={onArchive}>
           <MenuItem icon={BoxIcon} label={`Archive${count()}`} onSelect={() => onArchive?.(props.nodes)} />
+          <MenuSeparator />
+        </Show>
+        <Show when={onRestore}>
+          <MenuItem icon={ResetIcon} label={`Restore${count()}`} onSelect={() => onRestore?.(props.nodes)} />
+        </Show>
+        <Show when={onDelete}>
+          <MenuItem icon={TrashCanIcon} label={`Delete${count()}`} shortcut="Del" onSelect={() => onDelete?.(props.nodes)} />
           <MenuSeparator />
         </Show>
         <MenuItem icon={ShareIcon} label={`Share${count()}`} disabled />

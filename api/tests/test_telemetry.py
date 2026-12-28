@@ -1,18 +1,13 @@
-import hashlib
 import json
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 
 import httpx
 from psycopg.errors import UniqueViolation
-from server import ApiTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
+from server import START, DeviceTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
-
-START = 1_798_000_000_123_456_000
-KEY = "praxis_test"
 
 
 def receive_until(viewer, is_done, seconds: float = 4) -> dict:
@@ -30,58 +25,11 @@ def receive_until(viewer, is_done, seconds: float = 4) -> dict:
     raise AssertionError(f"Only received {seen}")
 
 
-class TelemetryTests(ApiTestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        super().setUpClass()
-        cls.ws = f"ws://{cls.address}/api/v1/ws"
-        cls.origin = f"http://{cls.address}"
-        cls.allow(*range(1_000_000_001, 1_000_000_010), *range(2_000_000_001, 2_000_000_030))
-
-    @classmethod
-    def allow(cls, *devices: int) -> None:
-        """Gives all of them the same key, and waits until the API knows."""
-        hash = hashlib.sha256(KEY.encode()).hexdigest()
-        for device in devices:
-            cls.sql(f"INSERT INTO device_key (device, key_hash) VALUES ('{device}', '\\x{hash}')")
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            try:
-                with cls.device(str(devices[-1])):
-                    return
-            except InvalidStatus:
-                time.sleep(0.2)
-        raise AssertionError("The API did not read the keys")
-
-    def wait_until(self, is_done) -> None:
-        """For what the API writes in the background."""
-        deadline = time.monotonic() + 5
-        while not is_done():
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.05)
-
+class TelemetryTests(DeviceTestCase):
     def sent(self, key: str) -> list[tuple]:
         """What was recorded about a command, newest first."""
         records = self.http.get("/commands", params={"key": key}).raise_for_status().json()
         return [(r["device"], r["value"], r["priority"], r["outcome"], r["error"], r["answered_at"] is not None) for r in records]
-
-    @classmethod
-    def device(cls, name: str, live_from: int = 0, session: str = ""):
-        headers = {"Authorization": f"Bearer {KEY}"}
-        return connect(f"{cls.ws}/ingest/{name}?live_from={live_from}&session={session}", additional_headers=headers)
-
-    @contextmanager
-    def viewer(self, *channels: str):
-        with connect(f"{self.ws}/live", origin=self.origin, additional_headers=self.cookie) as viewer:
-            viewer.send(json.dumps({"channels": channels}))
-            yield viewer
-
-    def send(self, device, seq: int, values: dict, time_ns: int | None = None) -> None:
-        device.send(json.dumps({"seq": seq, "time": START + seq * 1000 if time_ns is None else time_ns, "values": values}))
-
-    def wait_for_ack(self, device, seq: int) -> None:
-        while (answer := json.loads(device.recv(timeout=5))) != {"ack": seq}:
-            self.assertIn("ack", answer)
 
     def test_confirmed_frames_are_stored_once(self) -> None:
         with self.device("2000000001") as device:
@@ -148,7 +96,6 @@ class TelemetryTests(ApiTestCase):
         self.assertEqual(self.http.get(f"/devices/{id}").json(), {"id": id, "name": "Pad controller"})
         self.assertEqual(self.http.get("/devices/2999999999").status_code, 404)
 
-        self.allow(id)
         for device_id in (id, 2_000_000_011):
             with self.device(str(device_id)) as device:
                 self.send(device, 0, {f"v_{device_id}": 1})

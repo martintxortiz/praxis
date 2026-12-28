@@ -14,11 +14,11 @@ Work on one milestone at a time. A milestone is finished when its exit test pass
 
 ## 0.1 Demo
 
-- [ ] **Close the public API.** Nobody can reach a deployed API without permission. The API has a login and device keys. Deploy that version.
+- [ ] **Close the public API.** Nobody can reach a deployed API without permission. The API has a login and API keys. Deploy that version.
 - [ ] **KEG simulator.** `simulator/keg` fills, pressurizes, shows thrust and vents. It still needs an overpressure alert.
 - [ ] **Acknowledge.** An alert leaves the bar once it has cleared and someone acknowledged it. Newer events never push out an alert that nobody acknowledged. `info` events are not in the bar.
 - [ ] **History in the bar.** The bar shows only alerts that need action. A History switch shows the recent events that it lists today. There is no new page.
-- [ ] **Hide unfinished parts.** Grid, Table, Share, Settings, Runs and the Sequence widget are not visible until they work.
+- [ ] **Hide unfinished parts.** Grid, Table, Share, Runs and the Sequence widget are not visible until they work.
 - [ ] **KEG schematic.** It shows both kegs, nitrogen, all valves, and charts for tank pressure, chamber pressure and thrust.
 - [ ] **Capture.** Make one main screenshot, one alert close-up and a 45 second video. Each says "Simulated data".
 - [ ] **Send the message.** Ask what they use to record and review tests, and what annoys them.
@@ -46,8 +46,8 @@ Their answer may change the order of 0.2, 0.3 and 0.4. Update this file after yo
 
 ## 0.4 Control
 
-- [ ] **Login and roles.** The login works, but every user can do everything. A viewer can only look. An operator can send commands. An admin manages users.
-- [x] **Device keys.** The API refuses a device without a valid key.
+- [ ] **Login and roles.** The login works and only `admin` manages users, but every user can send commands. A viewer can only look. An operator can send commands. An admin manages users.
+- [x] **API keys.** The API refuses a device without a valid key.
 - [ ] **Names in the record.** Every command, acknowledgement and note stores who made it.
 - [ ] **Arming.** A command marked as dangerous needs a second, separate action.
 - [ ] **Abort.** The button is visible on every page. The device runs the abort itself, so it works without the network.

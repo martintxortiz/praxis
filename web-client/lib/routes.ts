@@ -2,6 +2,8 @@
 
 export const HOME = "/dashboard";
 export const LOGIN = "/login";
+/** The first page of the settings. */
+export const SETTINGS = "/settings/users";
 /** Only in development. */
 export const TOAST_TEST = "/dashboard/toasts";
 
@@ -10,6 +12,7 @@ const TAB_PATHS = {
   channels: "/dashboard/channel",
   runs: "/dashboard/run",
   devices: "/dashboard/device",
+  settings: "/settings",
 } as const;
 
 export type SidebarTab = keyof typeof TAB_PATHS;

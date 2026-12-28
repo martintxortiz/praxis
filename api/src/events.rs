@@ -20,6 +20,7 @@ use crate::{
     journal::{Journal, Record},
     protocol::{ChannelKey, DeviceId, EventDefinition, Frame, Value, sample_time},
     rules::Level,
+    storage::Deletion,
 };
 
 /// The system of everything that Praxis itself noticed.
@@ -173,15 +174,15 @@ impl EventLog {
         }
     }
 
-    /// Records something that happened to a device just now.
-    pub fn add(&mut self, device: DeviceId, level: Level, text: String) {
+    /// Records something that happened just now, to a device or to Praxis itself.
+    pub fn add(&mut self, device: Option<DeviceId>, level: Level, text: String) {
         let now = Utc::now();
         self.push(Event {
             id: Uuid::new_v4(),
             system: PRAXIS.into(),
             level,
             key: String::new(),
-            device: Some(device.to_string()),
+            device: device.map(|device| device.to_string()),
             text,
             started_at: now,
             ended_at: Some(now),
@@ -209,6 +210,26 @@ impl EventLog {
             self.journal.write(Record::EventEnded { id, ended_at });
         }
         self.mark_changed();
+    }
+
+    /// Forgets the events that are deleted. Returns the IDs of the active ones, which stay until their cause is gone.
+    ///
+    /// ponytail: older events of other devices only take their place after a restart of the API.
+    pub fn forget(&mut self, deletion: &Deletion) -> Vec<Uuid> {
+        self.recent.retain(|event| {
+            event.ended_at.is_none() || event.started_at > deletion.api_time || !deletion.covers(event.device.as_deref(), &event.key)
+        });
+        self.mark_changed();
+        self.active.values().copied().collect()
+    }
+
+    /// Call this after these channels were removed from the tree, and before the catalog is read again. A device that still has one
+    /// defines it again when it connects.
+    pub fn forget_definitions(&mut self, channels: &[String]) {
+        for key in channels {
+            self.definitions.remove(key.as_str());
+            self.end(key, Utc::now());
+        }
     }
 
     /// Adds an event. When there are too many, the oldest one that has ended is removed from memory.
@@ -270,7 +291,7 @@ mod tests {
             log.start("a", None, PRAXIS, Level::Critical, "Old".into(), Utc::now()); // the second time changes nothing
         }
         for number in 0..MAX_RECENT * 2 {
-            log.add(DeviceId::random(), Level::Info, number.to_string());
+            log.add(None, Level::Info, number.to_string());
         }
         assert_eq!((log.recent.len(), log.recent[0].text.as_str(), log.recent[1].text.as_str()), (MAX_RECENT, "Old", "101"));
         log.end("a", Utc::now());

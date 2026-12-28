@@ -36,6 +36,7 @@ MAX_FRAMES = 100_000
 HEARTBEAT_SECONDS = 1  # the API disconnects a device that is silent for 5 seconds
 TIMEOUT_SECONDS = 5
 RETRY_SECONDS = 1
+MIN_TIMESTAMP_NS = 10**17  # in 1973. Smaller numbers are in another unit, or count from when the hardware was turned on.
 
 
 class Command(NamedTuple):
@@ -62,7 +63,7 @@ class Device:
     ):
         """`device_id` is shown next to the device in Praxis.
 
-        `key` proves to the API that this is the device. Without it, the environment variable PRAXIS_DEVICE_KEY is used, so that
+        `key` proves to the API that this program may connect devices. All of its devices can use the same one. Without it, the environment variable PRAXIS_API_KEY is used, so that
         the key does not have to be in the code.
 
         `on_connection_lost` is called when nobody can send commands anymore, to put the hardware in a safe state. The device
@@ -80,14 +81,14 @@ class Device:
         self._next_seq = 0
         self._messages = 0  # how many were sent over the current connection
         self._sent_at: deque[float] = deque(maxlen=MAX_FRAMES)  # when the last ones of those were sent, by the monotonic clock
-        self._last_time = 0  # Unix nanoseconds of the last push
+        self._last_time = 0  # Unix nanoseconds of the last push without a timestamp
         self._commands: dict[str, tuple[type, Callable]] = {}
         self._outbox: deque[str] = deque()  # messages about commands, only for the current connection
         self._waiting: list[Command] = []  # received over the current connection, but not started yet
         self._changed = threading.Condition()  # guards everything above
         # Different every time the program starts, so that the API can tell frames that got lost from a new start.
         url = f"{url}/{device_id}?session={secrets.token_hex(8)}"
-        key = key or os.getenv("PRAXIS_DEVICE_KEY")
+        key = key or os.getenv("PRAXIS_API_KEY")
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         threading.Thread(target=self._run, args=(url, headers), daemon=True).start()
 
@@ -136,16 +137,23 @@ class Device:
             self._outbox.append(self._announcement())
             self._changed.notify_all()
 
-    def push(self, values: dict[str, Value]) -> None:
-        """Sends what was measured just now. Never waits. None or NaN means that there is no valid reading."""
+    def push(self, values: dict[str, Value], *, timestamp_ns: int | None = None) -> None:
+        """Sends what was measured. Never waits. None or NaN means that there is no valid reading.
+
+        `timestamp_ns` is when that was, in Unix nanoseconds. Without it, the values were measured just now. Pass it when the
+        hardware measures by itself and returns several readings at once. Push the readings of a channel from old to new.
+        """
+        if timestamp_ns is not None:
+            _check_timestamp(timestamp_ns)
         now = time.time_ns()
         checked = {name: self._check(name, value) for name, value in values.items()}
         with self._changed:
-            # Praxis stores whole microseconds, and one value of a channel for each. After a real clock change the new time counts.
-            if self._last_time - 1_000_000 < now < self._last_time + 1000:
-                now = self._last_time + 1000
-            self._last_time = now
-            self._add_frame(now, checked, self._new_channels)
+            if timestamp_ns is None:
+                # Praxis stores whole microseconds, and one value of a channel for each. After a real clock change the new time counts.
+                if self._last_time - 1_000_000 < now < self._last_time + 1000:
+                    now = self._last_time + 1000
+                self._last_time = timestamp_ns = now
+            self._add_frame(timestamp_ns, checked, self._new_channels)
             self._new_channels = {}
             self._changed.notify_all()
 
@@ -344,6 +352,14 @@ def _check_definition(name: str, type: type) -> None:
         raise ValueError(f"{name!r} can only contain letters, numbers and underscores, and at most 128 of them")
     if type not in (float, int, bool, str):
         raise ValueError(f"{name}: type has to be float, int, bool or str")
+
+
+def _check_timestamp(timestamp_ns: int) -> None:
+    """Samples with a wrong time cannot be repaired later."""
+    if not _has_type(timestamp_ns, int):
+        raise TypeError(f"timestamp_ns has to be an int, but got {timestamp_ns!r}")
+    if not MIN_TIMESTAMP_NS <= timestamp_ns < 2**63:
+        raise ValueError(f"{timestamp_ns} is not a time in Unix nanoseconds, such as time.time_ns()")
 
 
 def _check_text(text: str, max_length: int) -> None:

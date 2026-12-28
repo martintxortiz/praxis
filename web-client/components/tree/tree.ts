@@ -17,6 +17,8 @@ export interface TreeItem {
   readonly isMono?: boolean;
   /** The key is its ID: it is shown after the name, and copied. */
   readonly showsKey?: boolean;
+  /** Shown after the name. */
+  readonly note?: string;
   /** Offers to send it as a command. */
   readonly canSend?: boolean;
 }

@@ -1,10 +1,10 @@
-//! Who may use the API: users with a password, and devices with a key.
+//! Who may use the API: users with a password, and programs with a key, which can connect any number of devices.
 //!
 //! A login makes a random token, which the browser keeps in a cookie. The database only has hashes. Everything needed to check a
 //! request is also in memory, because a slow or broken database must not stop a command or keep out a device.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     error::Error,
     io,
@@ -13,7 +13,7 @@ use std::{
 };
 
 use axum::{
-    Extension,
+    Extension, Json as JsonBody,
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
@@ -21,17 +21,16 @@ use axum::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use password_auth::{generate_hash, verify_password};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{FromRow, PgPool, postgres::PgQueryResult};
 use tokio::{sync::Semaphore, task, time};
 
 use crate::{
     Shared,
     db::{self, GIVE_UP},
-    http::{ApiError, ApiResult, Json},
+    http::{ApiError, ApiResult, Json, Path},
     lock,
-    protocol::DeviceId,
 };
 
 const COOKIE: &str = "praxis_session";
@@ -47,9 +46,10 @@ const MAX_PASSWORD_LENGTH: usize = 1024;
 const REFRESH: Duration = Duration::from_secs(5);
 /// How soon an open connection ends after that.
 const CHECK: Duration = Duration::from_secs(1);
-/// The user that an empty database gets.
+/// The user that an empty database gets, and the only one who manages users and keys.
+/// ponytail: found by its name. Give users a role when a second person has to manage them.
 const FIRST_USER: &str = "admin";
-const USAGE: &str = "Use one of: health, add-user NAME, remove-user NAME, add-key DEVICE_ID, remove-key DEVICE_ID";
+const USAGE: &str = "Use one of: health, add-user NAME, remove-user NAME, add-key NAME, remove-key NAME";
 
 /// Each check takes 19 MB and a CPU core. Refuse extra requests instead of queuing passwords.
 ///
@@ -89,6 +89,11 @@ fn new_secret() -> String {
     format!("{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>())
 }
 
+/// The prefix lets people and scanners recognise a key that leaked.
+fn new_key() -> String {
+    format!("praxis_{}", new_secret())
+}
+
 fn hash(secret: &str) -> Hash {
     Sha256::digest(secret).into()
 }
@@ -115,7 +120,7 @@ pub struct Access {
     sessions: HashMap<Hash, Session>,
     /// The hash of the `browser_token` of each user. In memory, so that strangers cannot flood the database with logins.
     browsers: HashMap<String, Hash>,
-    keys: HashMap<DeviceId, Hash>,
+    keys: HashSet<Hash>,
 }
 
 impl Access {
@@ -130,9 +135,9 @@ impl Access {
         Ok(users.into_iter().map(|(name, password_hash)| (name, hash(&browser_token(&password_hash)))).collect())
     }
 
-    async fn load_keys(pool: &PgPool) -> sqlx::Result<HashMap<DeviceId, Hash>> {
-        let keys: Vec<(String, Hash)> = sqlx::query_as("SELECT device, key_hash FROM device_key").fetch_all(pool).await?;
-        Ok(keys.into_iter().filter_map(|(device, key)| Some((DeviceId::parse(&device)?, key))).collect())
+    async fn load_keys(pool: &PgPool) -> sqlx::Result<HashSet<Hash>> {
+        let keys: Vec<Hash> = sqlx::query_scalar("SELECT key_hash FROM api_key").fetch_all(pool).await?;
+        Ok(keys.into_iter().collect())
     }
 
     fn login(&self, token: Hash) -> Option<Login> {
@@ -144,8 +149,8 @@ impl Access {
         self.login(login.token).is_some()
     }
 
-    pub fn has_key(&self, device: DeviceId, key: &Hash) -> bool {
-        self.keys.get(&device) == Some(key)
+    pub fn has_key(&self, key: &Hash) -> bool {
+        self.keys.contains(key)
     }
 }
 
@@ -184,6 +189,12 @@ impl AuthStore {
         }
     }
 
+    /// After they were deleted from the database. Does not read it again, because that can fail, and they would go on.
+    async fn end_sessions(&self, is_ended: impl Fn(&Hash, &Session) -> bool) {
+        let _turn = self.turn.lock().await;
+        self.write().sessions.retain(|token, session| !is_ended(token, session));
+    }
+
     async fn refresh_browsers(&self) {
         match db::limit(GIVE_UP, Access::load_browsers(&self.pool)).await {
             Ok(browsers) => self.write().browsers = browsers,
@@ -194,7 +205,7 @@ impl AuthStore {
     async fn refresh_keys(&self) {
         match db::limit(GIVE_UP, Access::load_keys(&self.pool)).await {
             Ok(keys) => self.write().keys = keys,
-            Err(error) => tracing::error!("Could not read the device keys: {error}"),
+            Err(error) => tracing::error!("Could not read the API keys: {error}"),
         }
     }
 
@@ -222,7 +233,7 @@ fn cookie_token(headers: &HeaderMap, cookie: &str) -> Option<Hash> {
 }
 
 /// The hash of the key that a device sends as `Authorization: Bearer <key>`.
-pub fn device_key(headers: &HeaderMap) -> Option<Hash> {
+pub fn api_key(headers: &HeaderMap) -> Option<Hash> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(hash)
 }
 
@@ -307,6 +318,11 @@ pub async fn login(State(app): State<Shared>, headers: HeaderMap, Json(input): J
     Ok(set_cookies(&headers, [(COOKIE, &token, SESSION), (BROWSER_COOKIE, &browser_token(&password_hash), BROWSER)]))
 }
 
+/// Tells a page whether its browser is logged in. Only looks in memory, so it also answers while the database fails.
+pub async fn session() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
 pub async fn logout(State(app): State<Shared>, Extension(login): Extension<Login>, headers: HeaderMap) -> ApiResult<Response> {
     let _turn = app.auth.turn.lock().await;
     sqlx::query("DELETE FROM user_session WHERE token_hash = $1").bind(login.token).execute(&app.pools.requests).await?;
@@ -335,10 +351,133 @@ pub async fn create_first_user(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The commands for whoever runs the server. There is no address for them, so nobody can give themselves access over the network.
+/// Runs after `require_login`. Refuses everyone who may not give access to others.
+pub async fn require_admin(Extension(login): Extension<Login>, request: Request, next: Next) -> ApiResult<Response> {
+    if login.user != FIRST_USER {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("Only {FIRST_USER} can do this")));
+    }
+    Ok(next.run(request).await)
+}
+
+/// A user or a key.
+#[derive(Serialize, FromRow)]
+pub struct Named {
+    name: String,
+}
+
+pub async fn list_users(State(app): State<Shared>) -> ApiResult<JsonBody<Vec<Named>>> {
+    Ok(JsonBody(sqlx::query_as("SELECT name FROM app_user ORDER BY name").fetch_all(&app.pools.requests).await?))
+}
+
+#[derive(Deserialize)]
+pub struct NewPassword {
+    password: String,
+}
+
+impl NewPassword {
+    /// Slow on purpose, so it must not run where it holds up telemetry.
+    async fn hash(self) -> ApiResult<String> {
+        check_password(&self.password).map_err(ApiError::invalid)?;
+        let hashed = task::spawn_blocking(move || generate_hash(self.password)).await;
+        hashed.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Could not hash the password"))
+    }
+}
+
+/// Refuses a name that exists, so that nobody replaces a password by accident.
+pub async fn create_user(State(app): State<Shared>, Path(name): Path<String>, Json(input): Json<NewPassword>) -> ApiResult<StatusCode> {
+    check_user_name(&name).map_err(ApiError::invalid)?;
+    let created = sqlx::query("INSERT INTO app_user (name, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(&name)
+        .bind(input.hash().await?)
+        .execute(&app.pools.requests)
+        .await?;
+    if created.rows_affected() == 0 {
+        return Err(ApiError::conflict(format!("The user {name} already exists")));
+    }
+    tracing::info!("Created the user {name}");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Ends the sessions of the user, except the one that asks for it.
+pub async fn change_password(
+    State(app): State<Shared>,
+    Extension(login): Extension<Login>,
+    Path(name): Path<String>,
+    Json(input): Json<NewPassword>,
+) -> ApiResult<StatusCode> {
+    let password_hash = input.hash().await?;
+    let mut transaction = app.pools.requests.begin().await?;
+    let changed = sqlx::query("UPDATE app_user SET password_hash = $2 WHERE name = $1")
+        .bind(&name)
+        .bind(password_hash)
+        .execute(&mut *transaction)
+        .await?;
+    // A separate statement sees sessions that committed while the update waited for the user row.
+    sqlx::query("DELETE FROM user_session WHERE user_name = $1 AND token_hash <> $2")
+        .bind(&name)
+        .bind(login.token)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    app.auth.end_sessions(|token, session| session.user == name && *token != login.token).await;
+    done(&changed, &format!("Changed the password of {name}"))
+}
+
+pub async fn remove_user(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    if name == FIRST_USER {
+        return Err(ApiError::conflict(format!("{FIRST_USER} cannot be removed, because nobody else can manage users")));
+    }
+    let removed = sqlx::query("DELETE FROM app_user WHERE name = $1").bind(&name).execute(&app.pools.requests).await?;
+    app.auth.end_sessions(|_, session| session.user == name).await;
+    done(&removed, &format!("Removed the user {name}"))
+}
+
+/// Only their names, because the database has no keys, only hashes.
+pub async fn list_keys(State(app): State<Shared>) -> ApiResult<JsonBody<Vec<Named>>> {
+    Ok(JsonBody(sqlx::query_as("SELECT name FROM api_key ORDER BY name").fetch_all(&app.pools.requests).await?))
+}
+
+#[derive(Serialize)]
+pub struct NewKey {
+    key: String,
+}
+
+/// Refuses a name that exists, because replacing that key would disconnect every device that uses it.
+pub async fn create_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<JsonBody<NewKey>> {
+    check_key_name(&name).map_err(ApiError::invalid)?;
+    let key = new_key();
+    let created = sqlx::query("INSERT INTO api_key (name, key_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(&name)
+        .bind(hash(&key))
+        .execute(&app.pools.requests)
+        .await?;
+    if created.rows_affected() == 0 {
+        return Err(ApiError::conflict(format!("The key {name} already exists")));
+    }
+    app.auth.refresh_keys().await;
+    tracing::info!("Created the key {name}");
+    Ok(JsonBody(NewKey { key }))
+}
+
+/// Disconnects every device that uses the key.
+pub async fn remove_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    let removed = sqlx::query("DELETE FROM api_key WHERE name = $1").bind(&name).execute(&app.pools.requests).await?;
+    app.auth.refresh_keys().await;
+    done(&removed, &format!("Removed the key {name}"))
+}
+
+/// Fails when there was nothing to change, such as after someone else removed it.
+fn done(result: &PgQueryResult, what: &str) -> ApiResult<StatusCode> {
+    if result.rows_affected() == 0 {
+        return Err(ApiError::not_found("It does not exist anymore"));
+    }
+    tracing::info!("{what}");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The commands for whoever runs the server. They need no login, so they also help when nobody can log in.
 pub async fn manage(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let [action, name] = arguments else { return Err(USAGE.into()) };
-    let device = || DeviceId::parse(name).map(|device| device.to_string()).ok_or("A device ID has 10 digits");
     let pool = db::connect().await?.background;
     let changed = match action.as_str() {
         "add-user" => {
@@ -360,20 +499,20 @@ pub async fn manage(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         }
         "remove-user" => sqlx::query("DELETE FROM app_user WHERE name = $1").bind(name).execute(&pool).await?,
         "add-key" => {
-            // The prefix lets people and scanners recognise a key that leaked.
-            let key = format!("praxis_{}", new_secret());
+            check_key_name(name)?;
+            let key = new_key();
             let result = sqlx::query(
-                "INSERT INTO device_key (device, key_hash) VALUES ($1, $2)
-                 ON CONFLICT (device) DO UPDATE SET key_hash = excluded.key_hash, created_at = now()",
+                "INSERT INTO api_key (name, key_hash) VALUES ($1, $2)
+                 ON CONFLICT (name) DO UPDATE SET key_hash = excluded.key_hash, created_at = now()",
             )
-            .bind(device()?)
+            .bind(name)
             .bind(hash(&key))
             .execute(&pool)
             .await?;
             println!("{key}");
             result
         }
-        "remove-key" => sqlx::query("DELETE FROM device_key WHERE device = $1").bind(device()?).execute(&pool).await?,
+        "remove-key" => sqlx::query("DELETE FROM api_key WHERE name = $1").bind(name).execute(&pool).await?,
         _ => return Err(USAGE.into()),
     };
     if changed.rows_affected() == 0 {
@@ -391,9 +530,20 @@ fn check_user_name(name: &str) -> Result<(), &'static str> {
     if is_valid { Ok(()) } else { Err("A name starts with a letter, and has up to 64 letters, digits and . _ - @") }
 }
 
+/// Such as "Stand PC". It is part of an address, so it cannot start with a dot.
+fn check_key_name(name: &str) -> Result<(), &'static str> {
+    let is_valid = name.len() <= 64
+        && name.starts_with(|first: char| first.is_ascii_alphanumeric())
+        && name.chars().all(|character| character.is_ascii_alphanumeric() || " ._-@".contains(character));
+    if is_valid { Ok(()) } else { Err("A name starts with a letter or digit, and has up to 64 letters, digits, spaces and . _ - @") }
+}
+
 fn check_password(password: &str) -> Result<(), String> {
-    if password.chars().count() < MIN_PASSWORD_LENGTH || password.len() > MAX_PASSWORD_LENGTH {
-        return Err(format!("A password needs at least {MIN_PASSWORD_LENGTH} characters and at most {MAX_PASSWORD_LENGTH} bytes"));
+    // Only for an API that no other computer can reach.
+    let allows_short = env::var("PRAXIS_ALLOW_SHORT_PASSWORDS").is_ok_and(|value| value == "true");
+    let min_length = if allows_short { 1 } else { MIN_PASSWORD_LENGTH };
+    if password.chars().count() < min_length || password.len() > MAX_PASSWORD_LENGTH {
+        return Err(format!("A password needs at least {min_length} characters and at most {MAX_PASSWORD_LENGTH} bytes"));
     }
     Ok(())
 }
@@ -431,7 +581,7 @@ mod tests {
     fn an_expired_session_has_no_access() {
         let session = |seconds| Session { user: "alice".into(), expires_at: Utc::now() + TimeDelta::seconds(seconds) };
         let sessions = HashMap::from([(hash("new"), session(60)), (hash("old"), session(-1))]);
-        let access = Access { sessions, browsers: HashMap::new(), keys: HashMap::new() };
+        let access = Access { sessions, browsers: HashMap::new(), keys: HashSet::new() };
         assert_eq!(access.login(hash("new")).unwrap().user, "alice");
         assert!(access.login(hash("old")).is_none());
         assert!(access.login(hash("other")).is_none());

@@ -1,8 +1,9 @@
 //! The Praxis API: receives telemetry of devices, stores it, and passes it on to browsers.
 //!
-//! Each connection has its own task, and so has everything in the background: `recorder`, `journal`, `watch` and `auth`. They share `App`.
-//! Its locks are only held for a moment and never while waiting for the network or the database.
+//! Each connection has its own task, and so has everything in the background: `recorder`, `journal`, `storage`, `watch` and `auth`. They
+//! share `App`. Its locks are only held for a moment and never while waiting for the network or the database.
 
+mod archive;
 mod auth;
 mod catalog;
 mod clock;
@@ -19,6 +20,7 @@ mod nodes;
 mod protocol;
 mod recorder;
 mod rules;
+mod storage;
 mod tree;
 mod watch;
 
@@ -36,7 +38,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
     middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
     serve::ListenerExt,
 };
 use chrono::{DateTime, Utc};
@@ -50,7 +52,8 @@ use tokio::{
 };
 
 use crate::{
-    auth::AuthStore, catalog::CatalogStore, db::Pools, events::EventLog, hub::Hub, journal::Journal, protocol::DeviceId, recorder::Recorder,
+    auth::AuthStore, catalog::CatalogStore, db::Pools, events::EventLog, hub::Hub, journal::Journal, protocol::DeviceId,
+    recorder::Recorder, storage::Storage,
 };
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:8000";
@@ -73,6 +76,7 @@ pub struct App {
     events: Mutex<EventLog>,
     recorder: Recorder,
     journal: Journal,
+    storage: Storage,
     tree_changed: signals::Sender<()>,
     history_turns: Semaphore,
 }
@@ -102,16 +106,29 @@ async fn health(State(app): State<Shared>) -> Json<Health> {
 
 /// Every address of the API.
 fn router(app: Shared) -> Router {
-    // For everyone. A device shows its key instead of logging in.
+    // For everyone. A device shows a key instead of logging in.
     let open = Router::new()
         .route("/health", get(health))
         .route("/login", post(auth::login).layer(DefaultBodyLimit::max(8 * 1024)))
         .route("/ws/ingest/{device}", get(ingest::ingest));
+    // Only for the user who manages the others, and who may delete for good.
+    let admin = Router::new()
+        .route("/users", get(auth::list_users))
+        .route("/users/{name}", post(auth::create_user).put(auth::change_password).delete(auth::remove_user))
+        .route("/api-keys", get(auth::list_keys))
+        .route("/api-keys/{name}", post(auth::create_key).delete(auth::remove_key))
+        .route("/data", get(storage::list_sources).delete(storage::delete_everything))
+        .route("/data/{source}", delete(storage::delete_source))
+        .route("/archive/recorded", post(archive::count_recorded))
+        .route("/archive/delete", post(archive::delete))
+        .route_layer(middleware::from_fn(auth::require_admin));
     // Add new routes here, so that they need a login.
     let private = Router::new()
         .route("/logout", post(auth::logout))
+        .route("/session", get(auth::session))
         .route("/nodes", get(nodes::list_nodes).post(nodes::create_node).patch(nodes::update_nodes))
         .route("/nodes/{id}", get(nodes::get_node).patch(nodes::update_node))
+        .route("/archive", get(archive::list))
         .route("/devices", get(nodes::list_devices))
         .route("/devices/{id}", get(nodes::get_device))
         .route("/channels", get(history::list_channels))
@@ -119,6 +136,7 @@ fn router(app: Shared) -> Router {
         .route("/commands", get(commands::list_commands))
         .route("/commands/{key}", post(commands::send_command))
         .route("/ws/live", get(live::live))
+        .merge(admin)
         .route_layer(middleware::from_fn_with_state(Arc::clone(&app), auth::require_login));
     Router::new()
         .nest("/api/v1", open.merge(private))
@@ -163,6 +181,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         events: Mutex::new(events),
         recorder,
         journal,
+        storage: Storage::default(),
         tree_changed: signals::Sender::new(()),
         history_turns: Semaphore::new(HISTORY_TURNS),
     });
@@ -170,6 +189,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let mut background = JoinSet::new();
     background.spawn(recorder::run(Arc::clone(&app), queue));
     background.spawn(journal::run(app.pools.background.clone(), records));
+    background.spawn(storage::run(Arc::clone(&app)));
     background.spawn(watch::run(Arc::clone(&app)));
     background.spawn(auth::run(Arc::clone(&app)));
 

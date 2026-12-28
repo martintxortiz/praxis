@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     lock,
     protocol::{ChannelKey, CommandResult, Commands, DeviceId, Frame, Value},
-    rules::DataType,
+    rules::{DataType, NodeType},
 };
 
 /// A message for a device, besides the confirmations.
@@ -192,6 +192,11 @@ impl Channel {
         let (_, owner) = self.latest.as_ref()?;
         (owner.device != link.device && owner.is_open()).then_some(owner.device)
     }
+
+    /// Whether it only existed because someone looked at it.
+    fn is_unused(&self) -> bool {
+        self.viewers.is_empty() && self.latest.is_none() && self.data_type.is_none()
+    }
 }
 
 /// A connected device that takes commands.
@@ -275,8 +280,8 @@ impl Hub {
             if let Entry::Occupied(mut entry) = self.channels.entry(key.clone()) {
                 let channel = entry.get_mut();
                 channel.viewers.retain(|other| !Arc::ptr_eq(other, viewer));
-                if channel.viewers.is_empty() && channel.latest.is_none() && channel.data_type.is_none() {
-                    entry.remove(); // only existed because someone looked at it
+                if channel.is_unused() {
+                    entry.remove();
                 }
             }
         }
@@ -292,6 +297,36 @@ impl Hub {
         }
         *lock(&viewer.changes) = changes;
         viewer.has_changes.notify_one();
+    }
+
+    /// Forgets the last value of channels whose device is gone. A device that is connected still has its value.
+    pub fn forget_values(&mut self, is_deleted: impl Fn(DeviceId, &ChannelKey) -> bool) {
+        self.channels.retain(|key, channel| {
+            channel.latest.take_if(|(_, link)| !link.is_open() && is_deleted(link.device, key));
+            !channel.is_unused()
+        });
+    }
+
+    /// Call this after these channels were removed from the tree, so that another device can define them differently.
+    pub fn forget_channels(&mut self, keys: &[String]) {
+        for key in keys {
+            if let Some(channel) = self.channels.get_mut(key.as_str()) {
+                (channel.latest, channel.data_type) = (None, None);
+                if channel.is_unused() {
+                    self.channels.remove(key.as_str());
+                }
+            }
+        }
+    }
+
+    /// The connected device that has this channel, or is this device. It would add the node again at once.
+    pub fn user_of(&self, node_type: NodeType, key: &str) -> Option<DeviceId> {
+        if node_type == NodeType::Device {
+            return DeviceId::parse(key).filter(|device| self.connections.get(device).is_some_and(|count| *count > 0));
+        }
+        let sender = self.channels.get(key).and_then(|channel| channel.latest.as_ref()).map(|(_, link)| link).filter(|link| link.is_open());
+        let taker = || self.commandable.values().find(|other| other.commands.contains_key(key)).map(|other| &other.link);
+        sender.or_else(taker).map(|link| link.device)
     }
 
     /// Every device that was ever connected is expected to be, also after a restart of the API.

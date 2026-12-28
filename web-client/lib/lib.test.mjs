@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createSymbol } from "../features/schematic/symbols/symbol.ts";
 import { canvasColors } from "../features/schematic/model/style.ts";
 import { alphaOf, hexToHsva, hsvaToHex, normalizeHexColor } from "./color.ts";
-import { itemPath, parseItemPath } from "./routes.ts";
+import { itemPath, parseItemPath, SETTINGS } from "./routes.ts";
 import { parseTheme } from "./theme.ts";
 import { formatBytes } from "./values.ts";
 
@@ -23,6 +23,7 @@ test("colours survive the conversion used by the colour picker", () => {
 test("page addresses lead back to their tab and item", () => {
   assert.deepEqual(parseItemPath(itemPath("channels", "a/b ü")), { tab: "channels", id: "a/b ü" });
   assert.deepEqual(parseItemPath("/dashboard/device/%E0%A4%A"), { tab: "devices", id: "%E0%A4%A" });
+  assert.deepEqual(parseItemPath(SETTINGS), { tab: "settings", id: "users" });
   assert.equal(parseItemPath("/dashboard"), null);
   assert.equal(parseItemPath("/dashboard/workspace/"), null);
 });

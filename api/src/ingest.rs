@@ -67,9 +67,9 @@ pub async fn ingest(
     if headers.contains_key(header::ORIGIN) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Only devices can connect here, and not web pages"));
     }
-    let key = auth::device_key(&headers).filter(|key| app.auth.get().has_key(device, key)).ok_or_else(|| {
-        tracing::warn!("Refused device {device}, because it did not send its key");
-        ApiError::new(StatusCode::UNAUTHORIZED, "This is not the key of the device")
+    let key = auth::api_key(&headers).filter(|key| app.auth.get().has_key(key)).ok_or_else(|| {
+        tracing::warn!("Refused device {device}, because it did not send a valid key");
+        ApiError::new(StatusCode::UNAUTHORIZED, "This is not a valid API key")
     })?;
     Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket, device, key, query)))
 }
@@ -99,7 +99,7 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
     let link = Arc::new(DeviceLink::new(device, query.session, outbox));
     let membership = Membership::new(&app, &link);
     tracing::info!("Device {device} connected");
-    lock(&app.events).add(device, Level::Info, format!("{} connected", app.catalog.get().device_name(device)));
+    lock(&app.events).add(Some(device), Level::Info, format!("{} connected", app.catalog.get().device_name(device)));
 
     let (mut sink, mut stream) = socket.split();
     let mut session = Session {
@@ -113,7 +113,7 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
     let problem = tokio::select! {
         ended = session.receive(&mut stream) => ended.err(),
         () = send(&mut sink, link.stored.subscribe(), outgoing) => None,
-        () = app.auth.until_refused(|access| access.has_key(device, &key)) => Some("has a key that was replaced or removed"),
+        () = app.auth.until_refused(|access| access.has_key(&key)) => Some("has a key that was replaced or removed"),
     };
     session.clock.stop(&app);
     drop(membership);
@@ -225,7 +225,7 @@ impl Session<'_> {
             tracing::error!("Device {device} sent values that are not stored: {refusal}");
             let start: String = refusal.chars().take(MAX_PROBLEM_LENGTH).collect();
             lock(&self.app.events).add(
-                device,
+                Some(device),
                 Level::Warning,
                 format!("{} sent values that are not stored: {start}", catalog.device_name(device)),
             );

@@ -1,6 +1,7 @@
 import { closeToast, showToast } from "@/components/ui/toast";
 import { channelHistory } from "@/features/channels/history";
 import { telemetry } from "@/features/channels/telemetry";
+import { request } from "@/features/nodes/api";
 
 const CONNECTION_ID = "live-connection";
 
@@ -10,6 +11,8 @@ export function announceTelemetryProblems() {
   let isLost = false;
   telemetry.onStateChange(() => {
     const state = telemetry.state();
+    // A WebSocket does not tell why it was refused. When the session ended, this request opens the login.
+    if (state === "disconnected") void request("/session");
     if (state === "disconnected" && !isLost) {
       isLost = true;
       const text = "No live connection to the Praxis API. Values are not updated until it is back.";

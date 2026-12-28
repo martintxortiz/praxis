@@ -51,6 +51,16 @@ export function parseJson(text: string | null | undefined): unknown {
   }
 }
 
+/** Such as "1,204 samples". */
+export const formatCount = (count: number, word: string) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
+
+/** Such as "2 folders, 14 channels and 1 device". */
+export const formatList = (texts: readonly string[]) => new Intl.ListFormat("en-GB").format(texts);
+
+/** Such as "28 Dec 2026", in the time zone of the browser unless there is another one. */
+export const formatDay = (time: string | number, timeZone?: string) =>
+  new Date(time).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone });
+
 /** Such as "12.3 MB". */
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB"];

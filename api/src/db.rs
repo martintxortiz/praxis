@@ -13,7 +13,7 @@ use crate::rules::Tree;
 /// In order. Never change one that already ran somewhere: add another one.
 ///
 /// `alembic_version` has the last one that ran. Its name comes from the Python API, which made the first five.
-const MIGRATIONS: [(&str, &str); 7] = [
+const MIGRATIONS: [(&str, &str); 9] = [
     ("0001", include_str!("../migrations/0001_nodes_and_samples.sql")),
     ("0002", include_str!("../migrations/0002_command_log_and_clock_offset.sql")),
     ("0003", include_str!("../migrations/0003_device_session_and_telemetry_gap.sql")),
@@ -21,6 +21,8 @@ const MIGRATIONS: [(&str, &str); 7] = [
     ("0005", include_str!("../migrations/0005_event_system.sql")),
     ("0006", include_str!("../migrations/0006_event_device.sql")),
     ("0007", include_str!("../migrations/0007_users_and_device_keys.sql")),
+    ("0008", include_str!("../migrations/0008_api_key.sql")),
+    ("0009", include_str!("../migrations/0009_deletion.sql")),
 ];
 /// Any number, as long as every API that starts on the same database uses the same one.
 const MIGRATION_LOCK: i64 = 7_243_392_201;
@@ -30,12 +32,14 @@ pub const GIVE_UP: Duration = Duration::from_secs(60);
 /// How long a connection may take to show that it still works.
 const CHECK: Duration = Duration::from_secs(3);
 
-/// Two pools of connections to the same database.
+/// Three pools of connections to the same database.
 pub struct Pools {
     /// For everything in the background: telemetry, the journal and the catalog.
     pub background: PgPool,
     /// For HTTP requests. Separate, so that slow requests cannot hold up telemetry.
     pub requests: PgPool,
+    /// For measuring and deleting recorded data, one after the other.
+    pub storage: PgPool,
 }
 
 /// Fails when the database cannot be reached, so the API does not start without it.
@@ -48,8 +52,16 @@ pub async fn connect() -> Result<Pools, Box<dyn Error>> {
         .max_connections(15)
         .acquire_timeout(Duration::from_secs(10))
         // The web client gives up after 10 seconds too.
-        .connect_lazy_with(options.options([("statement_timeout", "10s")]));
-    Ok(Pools { background, requests })
+        .connect_lazy_with(options.clone().options([("statement_timeout", "10s")]));
+    let storage = pool_options().max_connections(1).connect_lazy_with(options.options([
+        // Whoever waits for a lock holds up everyone who asks for it later, such as the recorder.
+        ("lock_timeout", "500ms"),
+        // The limit protects against a mistake, and a deletion is none.
+        ("timescaledb.max_tuples_decompressed_per_dml_transaction", "0"),
+        // Without it, a deletion can unpack samples that it does not delete.
+        ("plan_cache_mode", "force_custom_plan"),
+    ]));
+    Ok(Pools { background, requests, storage })
 }
 
 /// sqlx checks connections when they are returned and when they are used again, but waits forever for the answer. A dead one would

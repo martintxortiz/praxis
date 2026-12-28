@@ -4,6 +4,7 @@ import { PageFrame } from "@/components/page-frame";
 import { ErrorMessage } from "@/components/ui/error-message";
 import { BUTTON } from "@/components/ui/styles";
 import { Toaster } from "@/components/ui/toast";
+import { SETTINGS_PAGES, SettingsPanel } from "@/features/auth/settings-panel";
 import { EventBar } from "@/features/events/event-bar";
 import { NodeTree } from "@/features/nodes/node-tree";
 import { RunTree } from "@/features/runs/run-tree";
@@ -21,6 +22,7 @@ const ToastGallery = import.meta.env.DEV ? lazy(() => import("./toast-gallery").
 function pageAt(path: string): (() => JSX.Element) | null {
   const item = parseItemPath(path);
   if (item?.tab === "explorer") return () => <WorkspacePage id={item.id} />;
+  if (item?.tab === "settings") return SETTINGS_PAGES.find(({ id }) => id === item.id)?.page ?? null;
   // Empty pages. Channels and devices are shown in the sidebar, and channels on workspaces.
   if (path === HOME || item?.tab === "channels" || item?.tab === "devices") return () => <PageFrame />;
   if (import.meta.env.DEV && path === TOAST_TEST) {
@@ -56,6 +58,7 @@ export function Dashboard() {
                 channels: () => <NodeTree treeName="Channels" />,
                 runs: () => <RunTree />,
                 devices: () => <NodeTree treeName="Devices" />,
+                settings: () => <SettingsPanel />,
               }}
             />
             <div id="content" tabindex={-1} class="flex min-h-0 min-w-0 flex-1 outline-none">
@@ -82,7 +85,7 @@ export function Dashboard() {
   );
 }
 
-const FullPage = (props: { text: string; onRetry?: () => void }) => (
+export const FullPage = (props: { text: string; onRetry?: () => void }) => (
   <main class="flex h-screen">
     <ErrorMessage text={props.text} onRetry={props.onRetry} />
   </main>

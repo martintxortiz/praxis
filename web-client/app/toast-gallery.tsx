@@ -12,6 +12,7 @@ import type { CommandOutcome, sendCommand } from "@/features/channels/commands";
 import { channelHistory } from "@/features/channels/history";
 import { telemetry } from "@/features/channels/telemetry";
 import { ArchiveDialog } from "@/features/nodes/archive-dialog";
+import { notRestoredToast } from "@/features/nodes/archive-page";
 import type { DataType } from "@/features/nodes/node";
 import { notGroupedToast, notSavedToast, updatedToast } from "@/features/nodes/node-dialog";
 import { notMovedToast } from "@/features/nodes/node-tree";
@@ -20,6 +21,8 @@ import { NOTHING_TO_PASTE, SchematicEditor } from "@/features/schematic/editing/
 import { importToast } from "@/features/schematic/panels/assets-panel";
 import { SYMBOL_NOT_REMOVED, SYMBOLS_NOT_STORED } from "@/features/schematic/panels/symbol-dialog";
 import { sendFromSchematic } from "@/features/schematic/send-command";
+import type { Source } from "@/features/storage/data";
+import { DeleteDataDialog } from "@/features/storage/data-page";
 import { CONNECTION_LOST, failure, success } from "@/lib/result";
 import { follow } from "@/lib/follow";
 import { DATA_TYPES } from "@/lib/rules";
@@ -116,6 +119,7 @@ const TREE_TOASTS: Buttons = {
   "Partly grouped": () => showToast(notGroupedToast("Pumps", NO_API)),
   "Move failed": () => showToast(notMovedToast("Pump", CONNECTION_LOST.error)),
   "Move of several failed": () => showToast(notMovedToast("all 3 items", NO_API)),
+  "Restore failed": () => showToast(notRestoredToast("Pump", NO_API)),
   "Copy blocked": () => showToast(COPY_BLOCKED),
 };
 const ARCHIVED: TreeNode = { id: "test", name: "Pump", parentId: "", isGroup: false, children: [] };
@@ -180,7 +184,15 @@ const SYMBOL_TOASTS: Buttons = {
   "Not removed": () => showToast(SYMBOL_NOT_REMOVED),
 };
 
-type OpenDialog = { readonly kind: "command"; readonly outcome: CommandOutcome; readonly dataType: DataType } | { readonly kind: "archive" };
+const RECORDED: Source = {
+  ...{ device: "2000000101", name: "Pump A", isConnected: true, isDeleting: false, bytes: 48_000_000 },
+  ...{ samples: 1_200_000, events: 14, commands: 3, days: ["25 Dec 2026", "28 Dec 2026"] },
+};
+
+type OpenDialog =
+  | { readonly kind: "command"; readonly outcome: CommandOutcome; readonly dataType: DataType }
+  | { readonly kind: "archive" }
+  | { readonly kind: "data"; readonly source: Source | null };
 
 export function Gallery() {
   const state = follow(telemetry.onStateChange, telemetry.state);
@@ -230,6 +242,15 @@ export function Gallery() {
         <Row buttons={SYMBOL_TOASTS} />
       </Section>
 
+      <Section title="Recorded data" note="Deleting fails after a moment.">
+        <Row
+          buttons={{
+            "Delete one device": () => open({ kind: "data", source: RECORDED }),
+            "Delete everything": () => open({ kind: "data", source: null }),
+          }}
+        />
+      </Section>
+
       <Section title="Pages that fail" note="The links open in a new tab.">
         <Row buttons={{ "Page crash": () => setCrashed(true) }} />
         <PageLink href="/dashboard/workspace/00000000-0000-0000-0000-000000000000">Workspace that does not exist</PageLink>
@@ -258,6 +279,14 @@ export function Gallery() {
               dataType={content.dataType}
               stateKey="test_state"
               send={sendAnd(content.outcome)}
+            />
+          ) : content.kind === "data" ? (
+            <DeleteDataDialog
+              isOpen={isOpen()}
+              onClose={close}
+              source={content.source}
+              sources={[RECORDED]}
+              onConfirm={() => answer(failure(NO_API))}
             />
           ) : (
             <ArchiveDialog isOpen={isOpen()} onClose={close} itemName="channel" nodes={[ARCHIVED]} onConfirm={() => answer(NO_API)} />

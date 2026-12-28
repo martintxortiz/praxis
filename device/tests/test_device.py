@@ -66,6 +66,28 @@ class DeviceTests(unittest.TestCase):
         times = [json.loads(text)["time"] for _, text in device._frames]
         self.assertEqual(times, [5_000_000_100, 5_000_001_100, 5_000_002_100, 1_000_000_000])
 
+    def test_a_timestamp_of_the_hardware_is_never_changed(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        for name in ("a", "b"):
+            device.create_channel(name)
+        start = 1_767_225_600_000_000_000
+        with patch("time.time_ns", return_value=start + 5_000_000_000):
+            device.push({"a": 1.0}, timestamp_ns=start)
+            device.push({"a": 2.0}, timestamp_ns=start + 1_000_000)
+            device.push({"b": 1.0}, timestamp_ns=start)  # another card, which measured at the same time
+            device.push({"a": 3.0})
+        times = [json.loads(text)["time"] - start for _, text in device._frames]
+        self.assertEqual(times, [0, 1_000_000, 0, 5_000_000_000])
+
+        for wrong in (time.time(), True, "1767225600000000000"):
+            with self.assertRaises(TypeError, msg=wrong):
+                device.push({"a": 4.0}, timestamp_ns=wrong)
+        # Seconds, milliseconds, microseconds, time since the hardware was turned on, and too big for the API.
+        for wrong in (start // 10**9, start // 10**6, start // 1000, 3600 * 10**9, -1, 2**63):
+            with self.assertRaises(ValueError, msg=wrong):
+                device.push({"a": 4.0}, timestamp_ns=wrong)
+        self.assertEqual(len(device._frames), 4)
+
     def test_only_accepts_channels_that_exist_with_the_right_type(self) -> None:
         device = Device(2000000001, NOWHERE)
         with self.assertRaises(ValueError):

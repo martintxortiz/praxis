@@ -3,11 +3,11 @@ import { LOGIN } from "@/lib/routes";
 import { isRecord, isText } from "@/lib/values";
 import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
 
-/** Requests for the trees. */
+/** Requests to the API, and those for the trees. */
 
 const TIMEOUT_MS = 10_000;
 
-export async function request(path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown): Promise<Result<unknown>> {
+export async function request(path: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET", body?: unknown): Promise<Result<unknown>> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -66,7 +66,7 @@ export async function fetchNodes<T extends TreeName>(tree: T): Promise<Result<No
 }
 
 /** Without a session the login replaces the page, so what was loading keeps waiting instead of showing an error. */
-const unlessLoggedOut = <T>(result: Result<T>) => (!result.ok && result.status === 401 ? new Promise<never>(() => {}) : result);
+export const unlessLoggedOut = <T>(result: Result<T>) => (!result.ok && result.status === 401 ? new Promise<never>(() => {}) : result);
 
 /** A node for the page that shows it. */
 export const loadNode = async (id: string) => unlessLoggedOut(await fetchNode(id));

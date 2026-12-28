@@ -21,6 +21,7 @@ export { default as CloseIcon } from "@carbon/icons/es/close/16.js";
 export { default as CollapseAllIcon } from "@carbon/icons/es/collapse-all/16.js";
 export { default as CopyIcon } from "@carbon/icons/es/copy/16.js";
 export { default as CutIcon } from "@carbon/icons/es/cut/16.js";
+export { default as DataBaseIcon } from "@carbon/icons/es/data--base/16.js";
 export { default as DataSetIcon } from "@carbon/icons/es/data--set/16.js";
 export { default as DiamondSolidIcon } from "@carbon/icons/es/diamond--solid/16.js";
 export { default as DownloadIcon } from "@carbon/icons/es/download/16.js";
@@ -35,6 +36,7 @@ export { default as InformationFilledIcon } from "@carbon/icons/es/information--
 export { default as IotConnectIcon } from "@carbon/icons/es/iot--connect/16.js";
 export { default as LogoutIcon } from "@carbon/icons/es/logout/16.js";
 export { default as OverflowMenuHorizontalIcon } from "@carbon/icons/es/overflow-menu--horizontal/16.js";
+export { default as PasswordIcon } from "@carbon/icons/es/password/16.js";
 export { default as PasteIcon } from "@carbon/icons/es/paste/16.js";
 export { default as RedoIcon } from "@carbon/icons/es/redo/16.js";
 export { default as RenewIcon } from "@carbon/icons/es/renew/16.js";

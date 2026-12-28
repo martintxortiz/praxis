@@ -1,5 +1,5 @@
 import { ContextMenu } from "@kobalte/core/context-menu";
-import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import { IconButton } from "@/components/ui/icon-button";
 import { AddAltIcon, CollapseAllIcon, SettingsAdjustIcon } from "@/components/ui/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -32,7 +32,9 @@ export function TreeView(props: {
   isPending?: (id: string) => boolean;
   /** Never changes. */
   actions?: TreeActions;
-  /** Items were dropped in another folder. The order within folders is already taken care of. */
+  /** For controls outside of the tree that do something with the selection. */
+  onSelectionChange?: (nodes: readonly TreeNode[]) => void;
+  /** Items were dropped in another folder. The order within folders is already taken care of. Without it, the items stay where they are. */
   onMove?: (drop: Drop) => void;
   /** Adds data for places outside the tree where the items can be dropped. Returns whether there was any. */
   onDragOut?: (ids: ReadonlySet<string>, transfer: DataTransfer) => boolean;
@@ -74,7 +76,7 @@ export function TreeView(props: {
   const drag = createTreeDrag({
     tree: () => props.tree,
     isOpen,
-    canDrop: () => !isSearching(),
+    canDrop: () => !isSearching() && props.onMove !== undefined,
     onOpen: (id) => props.setPrefs((current) => withOpened(current, id)),
     onDrop: (drop) => {
       const { tree } = props;
@@ -107,13 +109,21 @@ export function TreeView(props: {
     const ids = selection.selectedIds();
     return visible().filter((node) => (rowId === undefined || ids.has(rowId) ? ids.has(node.id) : node.id === rowId));
   };
+  createEffect(
+    () => targetsOf(),
+    (nodes) => {
+      props.onSelectionChange?.(nodes);
+    },
+  );
+  /** A click on a folder only opens it, unless controls outside of the tree need the selection. */
+  const selectOnly = (node: TreeNode) => selection.select(props.hrefOf || (node.isGroup && !props.onSelectionChange) ? [] : [node.id], node.id);
   const nodeAt = (target: EventTarget | null) => props.tree.byId.get(rowAt(target)?.dataset.treeRow ?? "");
 
   const handleClick = (e: MouseEvent) => {
     const node = nodeAt(e.target);
     if (!node) return selection.clear();
     if (selection.clickWithKeys(node.id, e)) return;
-    selection.select(props.hrefOf || node.isGroup ? [] : [node.id], node.id);
+    selectOnly(node);
     if (node.isGroup) toggleFolder(node.id);
   };
 
@@ -139,6 +149,8 @@ export function TreeView(props: {
       else return;
     } else if (key === "f2" && actions.onEdit && targets.length === 1) {
       actions.onEdit(targets[0]);
+    } else if (key === "delete" && actions.onDelete && targets.length > 0) {
+      actions.onDelete(targets);
     } else if (key === "escape") {
       return selection.clear();
     } else if ((key === "enter" || key === " ") && row && !hrefOf(row)) {
@@ -152,7 +164,7 @@ export function TreeView(props: {
       flush(); // Renders the row if it was out of view.
       container?.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(next.id)}"]`)?.focus();
       if (e.shiftKey) selection.selectRange(next.id, false, row?.id);
-      else selection.select(props.hrefOf || next.isGroup ? [] : [next.id], next.id);
+      else selectOnly(next);
     }
     e.preventDefault();
   };
@@ -181,7 +193,7 @@ export function TreeView(props: {
 
   const Row = (row: TreeRow & { readonly index: number }) => {
     const isPending = () => props.isPending?.(row.node.id) ?? false;
-    const canDrag = () => !isPending() && (!isSearching() || (!row.node.isGroup && Boolean(props.onDragOut)));
+    const canDrag = () => !isPending() && ((props.onMove && !isSearching()) || (!row.node.isGroup && Boolean(props.onDragOut)));
     const look = () => lookOf(row.node);
     return (
       // Only a link when it has an address. The tree takes care of the keyboard.

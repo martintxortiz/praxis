@@ -1,10 +1,13 @@
 """Runs the real API against a temporary database on the server of DATABASE_URL, which needs TimescaleDB."""
 
+import hashlib
+import json
 import os
 import socket
 import subprocess
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,8 +15,12 @@ import httpx
 import psycopg
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import TupleRow
+from websockets.exceptions import InvalidStatus
+from websockets.sync.client import connect
 
 FOLDER = Path(__file__).parents[1]
+KEY = "praxis_test"
+START = 1_798_000_000_123_456_000
 PASSWORD = "correct horse battery staple"
 ADMIN_PASSWORD = "the first user has this one"
 PROGRAM = FOLDER / "target/debug" / ("praxis-api.exe" if os.name == "nt" else "praxis-api")
@@ -51,6 +58,7 @@ class ApiTestCase(unittest.TestCase):
             "DATABASE_URL": cls.database_url,
             "PRAXIS_API_ADDRESS": cls.address,
             "PRAXIS_ADMIN_PASSWORD": ADMIN_PASSWORD,
+            "PRAXIS_ALLOW_SHORT_PASSWORDS": "",  # `.env` may turn it on
             "RUST_LOG": "off",
         }
         api = subprocess.Popen([PROGRAM], env=cls.settings, stdout=subprocess.DEVNULL)
@@ -83,6 +91,13 @@ class ApiTestCase(unittest.TestCase):
         return answer.raise_for_status()
 
     @classmethod
+    def log_in_as_admin(cls) -> httpx.Client:
+        client = httpx.Client(base_url=cls.http.base_url)
+        cls.addClassCleanup(client.close)
+        cls.log_in(client, "admin", ADMIN_PASSWORD)
+        return client
+
+    @classmethod
     def prepare_database(cls) -> None:
         """For what has to be in the database before the API starts."""
 
@@ -104,3 +119,50 @@ class ApiTestCase(unittest.TestCase):
     def query(cls, statement: str) -> list[TupleRow]:
         with cls.connect_database() as connection:
             return connection.execute(statement).fetchall()
+
+
+class DeviceTestCase(ApiTestCase):
+    """Also has devices. All of them share one key."""
+
+    ws: str
+    origin: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.ws = f"ws://{cls.address}/api/v1/ws"
+        cls.origin = f"http://{cls.address}"
+        cls.sql(f"INSERT INTO api_key (name, key_hash) VALUES ('all devices', '\\x{hashlib.sha256(KEY.encode()).hexdigest()}')")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                with cls.device("2000000029"):
+                    return
+            except InvalidStatus:
+                time.sleep(0.2)
+        raise AssertionError("The API did not read the key")
+
+    def wait_until(self, is_done) -> None:
+        """For what the API writes in the background."""
+        deadline = time.monotonic() + 5
+        while not is_done():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+    @classmethod
+    def device(cls, name: str, live_from: int = 0, session: str = ""):
+        headers = {"Authorization": f"Bearer {KEY}"}
+        return connect(f"{cls.ws}/ingest/{name}?live_from={live_from}&session={session}", additional_headers=headers)
+
+    @contextmanager
+    def viewer(self, *channels: str):
+        with connect(f"{self.ws}/live", origin=self.origin, additional_headers=self.cookie) as viewer:
+            viewer.send(json.dumps({"channels": channels}))
+            yield viewer
+
+    def send(self, device, seq: int, values: dict, time_ns: int | None = None) -> None:
+        device.send(json.dumps({"seq": seq, "time": START + seq * 1000 if time_ns is None else time_ns, "values": values}))
+
+    def wait_for_ack(self, device, seq: int) -> None:
+        while (answer := json.loads(device.recv(timeout=5))) != {"ack": seq}:
+            self.assertIn("ack", answer)

@@ -113,7 +113,7 @@ pub async fn update(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Resu
 }
 
 /// Call this after nodes were changed and committed.
-async fn announce(app: &Shared, types: &HashSet<NodeType>) {
+pub async fn announce(app: &Shared, types: &HashSet<NodeType>) {
     if types.iter().any(|node_type| matches!(node_type, NodeType::Group | NodeType::Command | NodeType::Device | NodeType::Data)) {
         app.catalog.refresh().await;
     }

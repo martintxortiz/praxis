@@ -6,8 +6,8 @@ import { ChannelsIcon, ExpandAllIcon, IotConnectIcon, SettingsIcon, ViewNextIcon
 import { ResizablePanel, type PanelSize } from "@/components/ui/resizable-panel";
 import { cn } from "@/lib/cn";
 import { createStored } from "@/lib/follow";
-import { currentPath } from "@/lib/router";
-import { parseItemPath, type SidebarTab } from "@/lib/routes";
+import { currentPath, navigate } from "@/lib/router";
+import { parseItemPath, SETTINGS, type SidebarTab } from "@/lib/routes";
 import { writeStored } from "@/lib/storage";
 
 const TABS: readonly { readonly id: SidebarTab; readonly label: string; readonly icon: IconShape }[] = [
@@ -15,6 +15,7 @@ const TABS: readonly { readonly id: SidebarTab; readonly label: string; readonly
   { id: "channels", label: "Channels", icon: ChannelsIcon },
   { id: "runs", label: "Runs", icon: ViewNextIcon },
   { id: "devices", label: "Devices", icon: IotConnectIcon },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
 
 const OPEN_KEY = "praxis:sidebar-open";
@@ -22,26 +23,35 @@ const WIDTH: PanelSize = { storageKey: "praxis:sidebar-width", initial: 300, min
 
 /** The activity bar on the far left, and the panel it switches. */
 export function Sidebar(props: { panels: Record<SidebarTab, () => JSX.Element> }) {
-  /** Opening another page shows the tab that page belongs to. */
-  const [activeTab, setActiveTab] = createSignal<SidebarTab>((previous) => parseItemPath(currentPath())?.tab ?? previous ?? "explorer");
+  const pageTab = () => parseItemPath(currentPath())?.tab;
+  /** Opening another page shows the tab that page belongs to. The settings do not stay open on a page without a tab. */
+  const [activeTab, setActiveTab] = createSignal<SidebarTab>(
+    (previous) => pageTab() ?? (previous === undefined || previous === "settings" ? "explorer" : previous),
+  );
   const isOpen = createStored(OPEN_KEY, (raw) => raw !== false);
 
   const chooseTab = (tab: SidebarTab) => {
     writeStored(OPEN_KEY, !(isOpen() && tab === activeTab()));
     setActiveTab(tab);
+    if (tab === "settings" && pageTab() !== "settings") navigate(SETTINGS);
   };
+  const TabButton = (tab: (typeof TABS)[number]) => (
+    <IconButton
+      data-activity-tab=""
+      icon={tab.icon}
+      label={tab.label}
+      active={isOpen() && tab.id === activeTab()}
+      onClick={() => chooseTab(tab.id)}
+    />
+  );
 
   return (
     <>
       <nav aria-label="Primary" class="flex w-9 shrink-0 flex-col items-center justify-between border-r border-line py-1">
         <div class="flex flex-col items-center gap-0.5">
-          <For each={TABS}>
-            {({ id, label, icon }) => (
-              <IconButton data-activity-tab="" icon={icon} label={label} active={isOpen() && id === activeTab()} onClick={() => chooseTab(id)} />
-            )}
-          </For>
+          <For each={TABS.filter(({ id }) => id !== "settings")}>{(tab) => <TabButton {...tab} />}</For>
         </div>
-        <IconButton icon={SettingsIcon} label="Settings" disabled />
+        <For each={TABS.filter(({ id }) => id === "settings")}>{(tab) => <TabButton {...tab} />}</For>
       </nav>
       <ResizablePanel label="Sidebar" side="left" size={WIDTH} maxSize="calc(100% - 232px)" hidden={!isOpen()}>
         <For each={TABS}>

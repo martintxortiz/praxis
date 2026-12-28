@@ -79,11 +79,16 @@ impl Journal {
         }
     }
 
-    /// Waits for what is still in the queue, but not forever.
-    pub async fn finish(&self, limit: Duration) {
+    /// Waits until everything that is in the queue now is written. Returns false when that takes too long.
+    pub async fn flush(&self, limit: Duration) -> bool {
         let (sender, written) = oneshot::channel();
         let flush = async { self.0.send(Record::Flush(sender)).await.is_ok() && written.await.is_ok() };
-        if !time::timeout(limit, flush).await.unwrap_or(false) {
+        time::timeout(limit, flush).await.unwrap_or(false)
+    }
+
+    /// Call this before the API stops.
+    pub async fn finish(&self, limit: Duration) {
+        if !self.flush(limit).await {
             tracing::error!("Lost the records that could not be written");
         }
     }

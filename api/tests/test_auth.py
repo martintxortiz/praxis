@@ -11,6 +11,11 @@ from websockets.sync.client import ClientConnection, connect
 from websockets.typing import Origin
 
 DEVICE = "2000000001"
+ADMIN_ONLY = [
+    ("GET", "/users"), ("POST", "/users/x"), ("PUT", "/users/admin"), ("DELETE", "/users/tester"),
+    ("GET", "/api-keys"), ("POST", "/api-keys/x"), ("DELETE", "/api-keys/x"),
+    ("GET", "/data"), ("DELETE", "/data"), ("DELETE", "/data/x"), ("POST", "/archive/recorded"), ("POST", "/archive/delete"),
+]
 
 
 class AuthTests(ApiTestCase):
@@ -28,13 +33,13 @@ class AuthTests(ApiTestCase):
             pass
         self.assertEqual(refusal.exception.response.status_code, 401)
 
-    def add_key(self, device: str = DEVICE) -> str:
+    def add_key(self, name: str = "Stand PC") -> str:
         """Creates a key, and waits until the API knows it."""
-        key = self.manage("add-key", device)
+        key = self.manage("add-key", name)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             try:
-                with self.connect_device(key, device):
+                with self.connect_device(key):
                     return key
             except InvalidStatus:
                 time.sleep(0.2)
@@ -53,7 +58,7 @@ class AuthTests(ApiTestCase):
         for method, path in [
             ("GET", "/nodes"), ("POST", "/nodes"), ("PATCH", "/nodes"), ("GET", "/nodes/x"), ("PATCH", "/nodes/x"), ("GET", "/devices"),
             ("GET", "/devices/1"), ("GET", "/channels"), ("GET", "/channels/a/history"), ("GET", "/commands"), ("POST", "/commands/a"),
-            ("GET", "/ws/live"), ("POST", "/logout"),
+            ("GET", "/archive"), ("GET", "/ws/live"), ("POST", "/logout"), ("GET", "/session"), *ADMIN_ONLY,
         ]:
             for cookie in ({}, {"Cookie": "praxis_session="}, {"Cookie": "praxis_session=wrong"}):
                 self.assertEqual(client.request(method, path, headers=cookie).status_code, 401, (method, path, cookie))
@@ -139,9 +144,9 @@ class AuthTests(ApiTestCase):
         self.assertEqual(client.get("/nodes", headers=cookie).status_code, 401)
         self.assertEqual(self.http.get("/nodes").status_code, 200, "other sessions go on")
 
-    def test_sessions_work_while_device_keys_are_unavailable(self) -> None:
+    def test_sessions_work_while_api_keys_are_unavailable(self) -> None:
         client = self.client()
-        self.sql("ALTER TABLE device_key RENAME TO key_away")
+        self.sql("ALTER TABLE api_key RENAME TO key_away")
         try:
             self.log_in(client)
             self.assertEqual(client.get("/nodes").status_code, 200)
@@ -149,7 +154,7 @@ class AuthTests(ApiTestCase):
             self.assertEqual(client.post("/logout").status_code, 204)
             self.assertEqual(client.get("/nodes", headers=cookie).status_code, 401)
         finally:
-            self.sql("ALTER TABLE key_away RENAME TO device_key")
+            self.sql("ALTER TABLE key_away RENAME TO api_key")
 
     def test_replacing_a_password_ends_existing_sessions(self) -> None:
         self.manage("add-user", "operator", PASSWORD)
@@ -199,25 +204,42 @@ class AuthTests(ApiTestCase):
         with self.assertRaises(httpx.HTTPStatusError):
             self.log_in(client, "guest")
 
-    def test_a_device_needs_its_own_key(self) -> None:
+    def test_the_admin_ends_a_session_also_when_the_api_cannot_read_the_others(self) -> None:
+        admin = self.client()
+        self.log_in(admin, "admin", ADMIN_PASSWORD)
+        self.manage("add-user", "leaving", PASSWORD)
+        client = self.client()
+        self.log_in(client, "leaving")
+        self.sql("ALTER TABLE user_session RENAME TO session_away")
+        try:
+            self.assertEqual(client.get("/session").status_code, 204, "it works without the database")
+            self.assertEqual(admin.delete("/users/leaving").status_code, 204)
+            self.assertEqual(client.get("/session").status_code, 401)
+            self.assertEqual(admin.get("/session").status_code, 204)
+        finally:
+            self.sql("ALTER TABLE session_away RENAME TO user_session")
+
+    def test_one_key_connects_every_device_until_it_is_replaced_or_removed(self) -> None:
         key = self.add_key()
-        other = self.add_key("2000000002")
-        for wrong in (None, "", "wrong", other):
+        other = self.add_key("Other PC")
+        for wrong in (None, "", "wrong"):
             self.assert_refused(wrong)
-        self.assert_refused(key, "2000000003")
-        with self.connect_device(key) as device:
+        with self.connect_device(key) as device, self.connect_device(key, "2000000002") as second:
             new = self.add_key()
             self.wait_until_closed(device)
+            self.wait_until_closed(second)
         self.assert_refused(key)
         with self.connect_device(new) as device:
-            self.manage("remove-key", DEVICE)
+            self.manage("remove-key", "Stand PC")
             self.wait_until_closed(device)
         self.assert_refused(new)
+        with self.connect_device(other):
+            pass  # the other key still works
 
     def test_commands_and_devices_work_while_the_database_fails(self) -> None:
-        key = self.add_key("2000000004")
+        key = self.add_key("Pump PC")
         self.sql("ALTER TABLE user_session RENAME TO session_away")
-        self.sql("ALTER TABLE device_key RENAME TO key_away")
+        self.sql("ALTER TABLE api_key RENAME TO key_away")
         try:
             time.sleep(6)  # the API tries to read them in the meantime
             with self.connect_device(key, "2000000004") as device:
@@ -230,7 +252,57 @@ class AuthTests(ApiTestCase):
                 self.assertEqual(answer.status_code, 422)
         finally:
             self.sql("ALTER TABLE session_away RENAME TO user_session")
-            self.sql("ALTER TABLE key_away RENAME TO device_key")
+            self.sql("ALTER TABLE key_away RENAME TO api_key")
+
+    def test_only_the_admin_manages_users_and_keys(self) -> None:
+        for method, path in ADMIN_ONLY:
+            self.assertEqual(self.http.request(method, path, json={"password": PASSWORD}).status_code, 403, (method, path))
+
+    def test_the_admin_manages_users(self) -> None:
+        admin = self.client()
+        self.log_in(admin, "admin", ADMIN_PASSWORD)
+        body = {"password": PASSWORD}
+        self.assertEqual(admin.post("/users/web.user@example.com", json=body).status_code, 204)
+        self.assertIn({"name": "web.user@example.com"}, admin.get("/users").json())
+        self.assertEqual(admin.post("/users/web.user@example.com", json=body).status_code, 409)
+        self.assertEqual(admin.post("/users/2000000001", json=body).status_code, 422)
+        self.assertEqual(admin.post("/users/short", json={"password": "x" * 14}).status_code, 422)
+
+        # Both changes count from the next request on.
+        client = self.client()
+        self.log_in(client, "web.user@example.com")
+        self.assertEqual(admin.put("/users/web.user@example.com", json={"password": "x" * 14}).status_code, 422)
+        self.assertEqual(client.get("/nodes").status_code, 200)
+        self.assertEqual(admin.put("/users/web.user@example.com", json={"password": "the replacement password"}).status_code, 204)
+        self.assertEqual(client.get("/nodes").status_code, 401)
+        self.log_in(client, "web.user@example.com", "the replacement password")
+        self.assertEqual(admin.delete("/users/web.user@example.com").status_code, 204)
+        self.assertEqual(client.get("/nodes").status_code, 401)
+        self.assertNotIn({"name": "web.user@example.com"}, admin.get("/users").json())
+        for answer in (admin.delete("/users/nobody"), admin.put("/users/nobody", json=body)):
+            self.assertEqual(answer.status_code, 404)
+
+        self.assertEqual(admin.delete("/users/admin").status_code, 409)
+        other = self.client()
+        self.log_in(other, "admin", ADMIN_PASSWORD)
+        self.assertEqual(admin.put("/users/admin", json={"password": ADMIN_PASSWORD}).status_code, 204)
+        self.assertEqual(admin.get("/users").status_code, 200, "the session that changes the password goes on")
+        self.assertEqual(other.get("/nodes").status_code, 401)
+
+    def test_the_admin_manages_api_keys(self) -> None:
+        admin = self.client()
+        self.log_in(admin, "admin", ADMIN_PASSWORD)
+        path = "/api-keys/Tank%20PC"
+        for name in ("%20", ".hidden", "a%2Fb", "x" * 65):
+            self.assertEqual(admin.post(f"/api-keys/{name}").status_code, 422, name)
+        key = admin.post(path).raise_for_status().json()["key"]
+        self.assertIn({"name": "Tank PC"}, admin.get("/api-keys").json())
+        with self.connect_device(key, "2000000005") as device:
+            self.assertEqual(admin.post(path).status_code, 409, "a new key would disconnect its devices")
+            self.assertEqual(admin.delete(path).status_code, 204)
+            self.wait_until_closed(device)
+        self.assert_refused(key, "2000000005")
+        self.assertEqual(admin.delete(path).status_code, 404)
 
     def test_only_a_database_without_users_gets_an_admin(self) -> None:
         self.log_in(self.client(), "admin", ADMIN_PASSWORD)
@@ -246,10 +318,18 @@ class AuthTests(ApiTestCase):
         self.assertEqual(self.query("SELECT name, password_hash FROM app_user ORDER BY name"), before)
 
     def test_bad_names_and_short_passwords_are_refused(self) -> None:
-        for action, name, password in [("add-user", "2000000001", PASSWORD), ("add-user", "short", "x" * 14), ("add-key", "12", ""),
-                                       ("remove-user", "nobody", ""), ("remove-key", "2999999999", ""), ("other", "a", "")]:
+        for action, name, password in [("add-user", "2000000001", PASSWORD), ("add-user", "short", "x" * 14), ("add-key", "a/b", ""),
+                                       ("remove-user", "nobody", ""), ("remove-key", "nothing", ""), ("other", "a", "")]:
             with self.assertRaises(subprocess.CalledProcessError, msg=(action, name)):
                 self.manage(action, name, password)
+
+    def test_only_a_local_setup_can_allow_short_passwords(self) -> None:
+        command = (PROGRAM, "add-user", "local")
+        for value, is_allowed in [("", False), ("false", False), ("true", True)]:
+            settings = self.settings | {"PRAXIS_ALLOW_SHORT_PASSWORDS": value}
+            result = subprocess.run(command, env=settings, input="admin", text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, is_allowed, value)
+        self.log_in(self.client(), "local", "admin")
 
 
 if __name__ == "__main__":

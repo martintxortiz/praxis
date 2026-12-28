@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -70,13 +70,16 @@ pub struct Recorder {
     /// Including the batch that is being stored.
     queued_samples: AtomicUsize,
     status: Mutex<Status>,
+    has_smaller_tree: AtomicBool,
 }
 
 impl Recorder {
     pub fn new() -> (Self, Queue) {
         let (queue, messages) = mpsc::unbounded_channel();
         let space = Arc::new(Semaphore::new(MAX_QUEUED_BYTES));
-        (Self { queue, space, queued_samples: AtomicUsize::new(0), status: Mutex::default() }, Queue(messages))
+        let recorder =
+            Self { queue, space, queued_samples: AtomicUsize::new(0), status: Mutex::default(), has_smaller_tree: AtomicBool::new(false) };
+        (recorder, Queue(messages))
     }
 
     /// False while the database refuses a batch, or does not answer.
@@ -87,6 +90,11 @@ impl Recorder {
 
     pub fn queued_samples(&self) -> usize {
         self.queued_samples.load(Ordering::Relaxed)
+    }
+
+    /// Call this after devices or channels were removed from the trees. Those that are sent again are then added again.
+    pub fn forget_tree(&self) {
+        self.has_smaller_tree.store(true, Ordering::Relaxed);
     }
 
     /// Whether the queue has enough space for skipped frames to be sent again.
@@ -225,7 +233,7 @@ pub async fn run(app: Shared, mut queue: Queue) {
         for (device, frames) in missing {
             let name = app.catalog.get().device_name(device);
             let word = if frames == 1 { "frame" } else { "frames" };
-            lock(&app.events).add(device, Level::Warning, format!("{frames} {word} of {name} did not arrive"));
+            lock(&app.events).add(Some(device), Level::Warning, format!("{frames} {word} of {name} did not arrive"));
         }
         for queued in batch {
             if let Message::Frame(frame) = queued.message {
@@ -238,6 +246,10 @@ pub async fn run(app: Shared, mut queue: Queue) {
 impl Worker {
     /// Stores one batch in one transaction. `has_duplicates` is true when some of its samples may be stored already.
     async fn store(&mut self, batch: &[Queued], has_duplicates: bool) -> sqlx::Result<Stored> {
+        if self.app.recorder.has_smaller_tree.swap(false, Ordering::Relaxed) {
+            self.channels.clear();
+            self.devices.clear();
+        }
         let frames: Vec<(&DeviceLink, &Frame)> = batch
             .iter()
             .filter_map(|queued| match &queued.message {
