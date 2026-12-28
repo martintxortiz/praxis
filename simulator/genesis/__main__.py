@@ -1,10 +1,3 @@
-"""Genesis hydrostatic water test device for Praxis.
-
-Connects a pressurized water supply through a shared fill line to lox_tank and
-fuel_tank. Relief valves are omitted intentionally so filling past working and
-proof pressures triggers warning and critical alerts in Praxis.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -34,7 +27,6 @@ INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/inges
 SAMPLE_INTERVAL_S = 0.05
 EVENT_SYSTEM = "Genesis"
 
-# Pressure alert thresholds with hysteresis to prevent chatter from sensor noise.
 HIGH_PRESSURE_SET_BAR = 10.0
 HIGH_PRESSURE_CLEAR_BAR = 9.5
 OVERPRESSURE_SET_BAR = 15.0
@@ -43,8 +35,6 @@ OVERPRESSURE_CLEAR_BAR = 14.2
 
 @dataclass
 class HysteresisAlert:
-    """Latches True above set_bar and clears below clear_bar."""
-
     set_bar: float
     clear_bar: float
     active: bool = False
@@ -58,13 +48,10 @@ class HysteresisAlert:
 
 
 class GenesisHydrostaticTest:
-    """Two-tank hydrostatic water fill stand connected to Praxis."""
-
     def __init__(self, device_id: int = DEVICE_ID, url: str = INGEST_URL) -> None:
         self._lock = threading.Lock()
         self._rng = random.Random()
 
-        # Pressurized water supply (20 bar abs) feeding a shared fill manifold.
         self.water_supply = PressureSource(
             name="water_supply", fluid=WATER, pressure_bar=20.0
         )
@@ -78,7 +65,6 @@ class GenesisHydrostaticTest:
             minor_loss_k=1.5,
         )
 
-        # LOX tank branch (30 L test tank filled with water for hydrostatic test).
         self.lox_tank = Tank(
             name="lox_tank",
             volume_m3=0.030,
@@ -107,7 +93,6 @@ class GenesisHydrostaticTest:
             has_check_valve=True,
         )
 
-        # Fuel (ethanol) tank branch (25 L test tank filled with water for hydrostatic test).
         self.fuel_tank = Tank(
             name="fuel_tank",
             volume_m3=0.025,
@@ -173,8 +158,6 @@ class GenesisHydrostaticTest:
         self._register_channels_and_commands()
 
     def _register_channels_and_commands(self) -> None:
-        """Define every channel, event and valve command of the stand."""
-        # Shared fill line telemetry.
         self.device.create_channel(
             "genesis_fill_supply_pressure", unit="bar", type=float
         )
@@ -184,7 +167,6 @@ class GenesisHydrostaticTest:
         self.device.create_channel("genesis_fill_main_flow", unit="kg/s", type=float)
         self.device.create_channel("genesis_main_fill_valve_state", type=bool)
 
-        # LOX tank telemetry.
         self.device.create_channel("genesis_lox_tank_pressure", unit="bar", type=float)
         self.device.create_channel("genesis_lox_tank_fill_pct", unit="%", type=float)
         self.device.create_channel("genesis_lox_tank_temp", unit="°C", type=float)
@@ -193,7 +175,6 @@ class GenesisHydrostaticTest:
         self.device.create_channel("genesis_lox_vent_valve_state", type=bool)
         self.device.create_channel("genesis_lox_drain_valve_state", type=bool)
 
-        # Fuel tank telemetry.
         self.device.create_channel("genesis_fuel_tank_pressure", unit="bar", type=float)
         self.device.create_channel("genesis_fuel_tank_fill_pct", unit="%", type=float)
         self.device.create_channel("genesis_fuel_tank_temp", unit="°C", type=float)
@@ -202,7 +183,6 @@ class GenesisHydrostaticTest:
         self.device.create_channel("genesis_fuel_vent_valve_state", type=bool)
         self.device.create_channel("genesis_fuel_drain_valve_state", type=bool)
 
-        # Overpressure events (no relief valves installed in this test).
         self.device.create_event(
             "genesis_lox_tank_high_pressure",
             system=EVENT_SYSTEM,
@@ -228,7 +208,6 @@ class GenesisHydrostaticTest:
             text=f"Fuel tank pressure exceeded proof limit ({OVERPRESSURE_SET_BAR:.1f} bar)",
         )
 
-        # Valve commands paired with matching _state channels.
         self.device.register_command(
             "genesis_main_fill_valve_cmd",
             type=bool,
@@ -266,13 +245,11 @@ class GenesisHydrostaticTest:
         )
 
     def _set_valve(self, valve: Valve, opened: bool) -> None:
-        """Command a valve. Praxis calls this from a thread of the device library."""
         with self._lock:
             valve.command(opened)
         logger.info("Valve %s commanded %s", valve.name, "OPEN" if opened else "CLOSED")
 
     def _make_safe(self) -> None:
-        """Close all fill and drain valves if the connection to Praxis drops."""
         with self._lock:
             self.main_fill_valve.command(False)
             self.lox_fill_valve.command(False)
@@ -284,7 +261,6 @@ class GenesisHydrostaticTest:
     def step_and_snapshot(
         self, delta_seconds: float
     ) -> dict[str, float | bool | str | None]:
-        """Advance physics and return a noisy telemetry frame."""
         with self._lock:
             self.network.step(delta_seconds)
             s = self._sensors
@@ -349,13 +325,10 @@ class GenesisHydrostaticTest:
             }
 
     def run(self) -> None:
-        """Send a frame every SAMPLE_INTERVAL_S, until the program is stopped."""
-        # The address is not logged, because it can contain a password.
         logger.info("Starting Genesis hydrostatic test device %s", DEVICE_ID)
         last_time = time.monotonic()
         while True:
             now = time.monotonic()
-            # After a pause, such as a sleeping computer, the simulation continues instead of jumping ahead.
             delta_seconds = min(0.25, max(0.0, now - last_time))
             last_time = now
             frame = self.step_and_snapshot(delta_seconds)

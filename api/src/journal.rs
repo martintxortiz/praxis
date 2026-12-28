@@ -1,7 +1,3 @@
-//! Writes records in the background and in order, so that a slow or broken database never delays a command.
-//!
-//! Separate from the recorder, so that neither can hold up the other.
-
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -21,21 +17,16 @@ use crate::{
     rules::Priority,
 };
 
-/// The pause after the database refused a record.
 const RETRY: Duration = Duration::from_secs(1);
-/// Up to about 100 MB. Only reached when an event starts and ends all the time while the database is down for long.
 const MAX_WAITING: usize = 100_000;
 
-/// One change to write to the database.
 pub enum Record {
-    /// What one device was told to do. It stays `unknown` if the API stops before the answer.
     CommandSent {
         id: Uuid,
         device: DeviceId,
         key: ChannelKey,
         value: Json,
         priority: Priority,
-        /// The name of the user.
         sender: String,
         sent_at: DateTime<Utc>,
         outcome: Outcome,
@@ -58,11 +49,9 @@ pub enum Record {
         id: Uuid,
         ended_at: DateTime<Utc>,
     },
-    /// Answers once everything before it is written.
     Flush(oneshot::Sender<()>),
 }
 
-/// ponytail: kept in memory, so stopping the API while the database is down loses what is waiting. The log of the API still has it.
 #[derive(Clone)]
 pub struct Journal(mpsc::Sender<Record>);
 
@@ -72,21 +61,18 @@ impl Journal {
         (Self(sender), receiver)
     }
 
-    /// Queues a record. Never waits, so a slow database does not delay a command.
     pub fn write(&self, record: Record) {
         if let Err(error) = self.0.try_send(record) {
             tracing::error!("Lost a record: {error}");
         }
     }
 
-    /// Waits until everything that is in the queue now is written. Returns false when that takes too long.
     pub async fn flush(&self, limit: Duration) -> bool {
         let (sender, written) = oneshot::channel();
         let flush = async { self.0.send(Record::Flush(sender)).await.is_ok() && written.await.is_ok() };
         time::timeout(limit, flush).await.unwrap_or(false)
     }
 
-    /// Call this before the API stops.
     pub async fn finish(&self, limit: Duration) {
         if !self.flush(limit).await {
             tracing::error!("Lost the records that could not be written");
@@ -94,17 +80,16 @@ impl Journal {
     }
 }
 
-/// Writes the records one by one, in the order they were queued.
 pub async fn run(pool: PgPool, mut records: mpsc::Receiver<Record>) {
     while let Some(record) = records.recv().await {
         if let Record::Flush(written) = record {
-            let _ = written.send(()); // whoever asked may have given up
+            let _ = written.send(());
             continue;
         }
         while let Err(error) = db::limit(db::GIVE_UP, write(&pool, &record)).await {
             if db::is_bad_data(&error) {
                 tracing::error!("Lost a record that the database does not accept: {error}");
-                break; // trying again would hold up everything after it
+                break;
             }
             tracing::error!("Could not write to the journal, trying again: {error}");
             time::sleep(RETRY).await;
@@ -112,7 +97,6 @@ pub async fn run(pool: PgPool, mut records: mpsc::Receiver<Record>) {
     }
 }
 
-/// A connection can break after a record was stored, and then it is written again. ON CONFLICT makes that harmless.
 async fn write(pool: &PgPool, record: &Record) -> sqlx::Result<()> {
     let query = match record {
         Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error } => sqlx::query(
@@ -128,7 +112,6 @@ async fn write(pool: &PgPool, record: &Record) -> sqlx::Result<()> {
         .bind(sent_at)
         .bind(outcome.as_str())
         .bind(error),
-        // An answer that comes late still replaces `unknown`, but nothing replaces an answer.
         Record::CommandEnded { id, device, outcome, error, answered_at } => sqlx::query(
             "UPDATE command_log SET outcome = $3, error = $4, answered_at = $5 WHERE id = $1 AND device = $2 AND outcome = 'unknown'",
         )

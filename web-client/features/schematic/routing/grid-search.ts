@@ -1,20 +1,14 @@
 import { LENGTH, axisOfDirection, growRect, otherAxis, type Axis, type Point, type Rect } from "../model/geometry.ts";
 
-/** Finds the cheapest path along a grid of horizontal and vertical lines (the A* algorithm). */
-
-/** Lines closer than this to a widget are allowed but discouraged. */
 export const CLEARANCE = 3;
 const BEND_COST = 120;
 const TIGHT_GAP_COST = 240;
 const REVERSE_COST = BEND_COST * 2;
-/** High enough to only cross a widget when there is no other way. */
 const CROSSING_COST = 1e9;
 
 interface GridPosition {
-  /** Indexes into the grid's `xs` and `ys`. */
   readonly column: number;
   readonly row: number;
-  /** Direction pointing away from the widget. */
   readonly out: Point;
 }
 
@@ -32,7 +26,6 @@ export function findGridPath(
   end: GridPosition,
   obstacles: readonly Rect[],
 ): Point[] {
-  // A state is a grid crossing plus the axis the path arrived on, so that bends can be charged for.
   const stateOf = (column: number, row: number, direction: Point) => (row * xs.length + column) * 2 + (axisOfDirection(direction) === "x" ? 0 : 1);
   const columnOf = (state: number) => (state >> 1) % xs.length;
   const rowOf = (state: number) => Math.floor((state >> 1) / xs.length);
@@ -94,14 +87,9 @@ export function findGridPath(
   return path.reverse();
 }
 
-/**
- * What the obstacles add to the cost of every step along `axis`, worked out once because the search asks for each of them many times.
- * The step that starts at `stops[i]` on `lines[j]` is at `j * stops.length + i`.
- */
 function obstacleCosts(axis: Axis, stops: readonly number[], lines: readonly number[], obstacles: readonly Rect[]): Float64Array {
   const costs = new Float64Array(stops.length * lines.length);
   const cross = otherAxis(axis);
-  // Both lists go up, so the steps and lines that an obstacle covers are next to each other.
   const add = (r: Rect, cost: number) => {
     const start = r[axis],
       end = start + r[LENGTH[axis]],
@@ -124,7 +112,6 @@ function obstacleCosts(axis: Axis, stops: readonly number[], lines: readonly num
   return costs;
 }
 
-/** Binary heap: `pop` returns the state with the lowest cost. Two lists of numbers, because an object for each entry is slower. */
 class PriorityQueue {
   private readonly states: number[] = [];
   private readonly costs: number[] = [];

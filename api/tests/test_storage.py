@@ -5,7 +5,7 @@ import time
 import unittest
 
 import httpx
-from server import PROGRAM, DeviceTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
+from server import PROGRAM, DeviceTestCase, setUpModule  # noqa: F401
 
 DAY = 86_400
 ROWS = 20_000
@@ -18,12 +18,10 @@ class StorageTestCase(DeviceTestCase):
     def setUpClass(cls) -> None:
         super().setUpClass()
         cls.admin = cls.log_in_as_admin()
-        # The tests decide what is compressed.
         cls.sql("SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE hypertable_name = 'sample'")
 
     @classmethod
     def fill(cls, device: str, channel: str, days_ago: int, rows: int = ROWS) -> None:
-        """Stores one sample per second from noon on, in values that cannot be compressed well."""
         cls.sql(f"INSERT INTO sample (time, channel, value, device, received) SELECT date_trunc('day', now(), 'UTC') - interval '{days_ago} days' "
                 f"+ interval '1 s' * n, '{channel}', random(), '{device}', now() - interval '1 h' FROM generate_series(1, {rows}) AS n")
 
@@ -33,12 +31,10 @@ class StorageTestCase(DeviceTestCase):
                 "AS chunk")
 
     def chunks(self) -> dict[bool, int]:
-        """The bytes of the compressed and of the other chunks."""
         return dict(self.query("SELECT is_compressed, sum(total_bytes)::int8 FROM timescaledb_information.chunks "
                                "JOIN chunks_detailed_size('sample') USING (chunk_schema, chunk_name) GROUP BY is_compressed"))
 
     def sources(self) -> dict[str, dict]:
-        """What takes how much space, once nothing is measured or deleted anymore."""
         deadline = time.monotonic() + 30
         while (answer := self.admin.get("/data").raise_for_status().json())["is_busy"]:
             self.assertLess(time.monotonic(), deadline, answer)
@@ -49,7 +45,6 @@ class StorageTestCase(DeviceTestCase):
         return self.query(f"SELECT count(*) FROM sample WHERE {condition}")[0][0]
 
     def events(self) -> list[dict]:
-        """The events that a browser gets."""
         with self.viewer() as viewer:
             while "events" not in (message := json.loads(viewer.recv(timeout=5))):
                 pass
@@ -64,12 +59,11 @@ class SourceTests(StorageTestCase):
         for device in ("2000000101", "2000000102", "simulator"):
             for days_ago in (4, 3, 2):
                 cls.fill(device, f"c_{device}", days_ago)
-        # Two devices in the same batch, because the channel moved to another one. TimescaleDB has to unpack such a batch.
         cls.fill("2000000101", "c_moved", 3, rows=700)
         cls.sql("UPDATE sample SET device = '2000000102' WHERE channel = 'c_moved' AND value < 0.5")
         cls.compress(3)
         for days_ago in (3, 2):
-            cls.fill("2000000101", "c_late", days_ago, rows=500)  # after the day was compressed
+            cls.fill("2000000101", "c_late", days_ago, rows=500)
 
     def test_one_source_is_measured_and_deleted(self) -> None:
         for device in ("2000000101", "2000000102"):
@@ -94,7 +88,7 @@ class SourceTests(StorageTestCase):
                 "2000000101": ("Device 2000000101", 3 * ROWS + 700 - moved + 2 * 500 + 1, False, 1),
                 "2000000102": ("Device 2000000102", 3 * ROWS + moved + 1, False, 1),
                 "simulator": ("simulator", 3 * ROWS, False, 0),
-                "2000000029": ("Device 2000000029", 0, False, 0),  # of the setup, and only has events
+                "2000000029": ("Device 2000000029", 0, False, 0),
             },
         )
         self.assertGreater(before["2000000101"]["events"], 0)
@@ -118,13 +112,11 @@ class SourceTests(StorageTestCase):
         self.assertAlmostEqual(sum(source["bytes"] for source in after.values()) / sum(smaller.values()), 1, delta=0.15)
         self.assertEqual(self.query("SELECT DISTINCT device FROM command_log"), [("2000000102",)])
 
-        # The alert that it is not connected stays, and so does what Praxis needs when it connects again.
         about_device = "device = '2000000101'"
         self.assertEqual(self.query(f"SELECT key FROM event WHERE {about_device}"), [("connection:2000000101",)])
         self.assertEqual(self.query(f"SELECT count(*) FROM device_session WHERE {about_device}"), [(1,)])
         self.assertEqual(self.query(f"SELECT count(*) FROM clock_offset WHERE {about_device}"), [(1,)])
 
-        # The memory of the API has the same.
         events = self.events()
         self.assertEqual([event["end"] for event in events if event["device"] == "2000000101"], [None])
         self.assertGreater(len([event for event in events if event["device"] == "2000000102"]), 1)
@@ -155,14 +147,13 @@ class EverythingTests(StorageTestCase):
             self.send(device, 0, {"c_2000000101": 1})
             self.wait_for_ack(device, 0)
         nodes = self.http.get("/nodes").json()
-        self.assertEqual(self.sources().keys(), {"2000000101", "simulator", "2000000029"})  # the last one is of the setup
+        self.assertEqual(self.sources().keys(), {"2000000101", "simulator", "2000000029"})
         self.assertEqual(self.admin.delete("/data").status_code, 202)
         self.assertEqual(self.sources(), {})
         self.assertEqual((self.samples("true"), self.chunks()), (0, {}))
         self.assertEqual(self.query("SELECT text FROM event WHERE ended_at IS NOT NULL"), [("admin deleted all recorded data",)])
         self.assertEqual(self.http.get("/nodes").json(), nodes)
 
-        # A deletion continues when the API starts again, and here it is another one that starts.
         self.fill("simulator", "c_simulator", 3, rows=100)
         self.sql("INSERT INTO deletion (everything, devices, channels, requested_by, api_time) VALUES (false, '{simulator}', '{}', 'admin', now())")
         time.sleep(0.5)
@@ -175,8 +166,6 @@ class EverythingTests(StorageTestCase):
 
 
 class RecordingTests(StorageTestCase):
-    """A device that goes on during a deletion."""
-
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
@@ -210,7 +199,6 @@ class RecordingTests(StorageTestCase):
                 task.start()
             time.sleep(0.5)
             self.assertTrue(self.sources()["2000000103"]["is_connected"])
-            # Reads every chunk until the end, like a backup. Nothing can be dropped or rewritten in the meantime.
             with self.connect_database() as backup:
                 backup.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
                 backup.execute("SELECT count(*) FROM sample")

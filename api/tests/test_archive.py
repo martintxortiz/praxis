@@ -4,7 +4,7 @@ import unittest
 from contextlib import contextmanager
 
 import httpx
-from server import START, DeviceTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
+from server import START, DeviceTestCase, setUpModule  # noqa: F401
 
 
 class ArchiveTests(DeviceTestCase):
@@ -32,7 +32,6 @@ class ArchiveTests(DeviceTestCase):
         return self.admin.post("/archive/delete", json={"ids": ids, "with_data": with_data})
 
     def nodes_of(self, device: str) -> dict[str, str]:
-        """What a device added: the names and IDs of its folder, its channels, its commands and itself."""
         return dict(self.query(f"SELECT name, id::text FROM node WHERE created_by = '{device}'"))
 
     def count(self, condition: str) -> int:
@@ -40,7 +39,6 @@ class ArchiveTests(DeviceTestCase):
 
     @contextmanager
     def recorded(self, device: str, *channels: str, session: str = "", seq: int = 0):
-        """A connected device that sent one frame."""
         with self.device(device, live_from=seq, session=session) as socket:
             self.send(socket, seq, {channel: 1 for channel in channels})
             self.wait_for_ack(socket, seq)
@@ -51,7 +49,7 @@ class ArchiveTests(DeviceTestCase):
         inner = self.create("Tests", "GROUP", folder)
         schematic = self.create("Fill", "SCHEMATIC", inner, {"elements": ["big"]})
         other = self.create("Pad 2", "GROUP", self.root("Workspaces"))
-        self.assertEqual(self.delete(schematic).status_code, 409)  # not archived
+        self.assertEqual(self.delete(schematic).status_code, 409)
         self.archive(folder)
 
         found = self.archived()
@@ -65,7 +63,7 @@ class ArchiveTests(DeviceTestCase):
             answer = self.delete(*ids)
             self.assertEqual((answer.status_code, answer.json()["detail"]), (409, "The archive has changed in the meantime. Nothing was deleted."))
         self.assertEqual(self.archived().keys() & {folder, inner, schematic}, {folder, inner, schematic})
-        self.assertEqual(self.delete(schematic).status_code, 204)  # only a part of the folder
+        self.assertEqual(self.delete(schematic).status_code, 204)
         self.assertEqual(self.delete(folder, inner).status_code, 204)
         self.assertEqual(self.query(f"SELECT name FROM node WHERE id IN ('{folder}', '{inner}', '{schematic}', '{other}')"), [("Pad 2",)])
         self.assertEqual(self.http.patch(f"/nodes/{folder}", json={"archived": False}).status_code, 404)
@@ -86,12 +84,11 @@ class ArchiveTests(DeviceTestCase):
         self.wait_until(lambda: self.archived()[devices["u_a"]]["used_by"] is None)
         self.assertEqual(self.delete(*devices.values()).status_code, 204)
 
-        # When it connects again, all of it is added again, also without a restart of the API.
         with self.recorded("2000000201", "u_a", seq=1) as device:
             device.send(json.dumps({"commands": {"u_set": {"type": "bool"}}}))
             self.wait_until(lambda: {"u_a", "u_set", "Device 2000000201"} <= self.nodes_of("2000000201").keys())
             self.assertIn({"id": 2000000201, "name": "Device 2000000201"}, self.http.get("/devices").json())
-        self.assertEqual(self.count("channel = 'u_a'"), 2)  # nobody asked to delete the first one
+        self.assertEqual(self.count("channel = 'u_a'"), 2)
 
     def test_recorded_data_is_only_deleted_when_asked(self) -> None:
         with self.recorded("2000000202", "r_a", "r_b", "r_shared"):
@@ -130,7 +127,6 @@ class ArchiveTests(DeviceTestCase):
         self.assertIn("2000000204", refusal)
 
     def wait_until_later(self, is_done) -> None:
-        """For alerts, because the API waits before it raises the first one."""
         deadline = time.monotonic() + 15
         while not is_done():
             self.assertLess(time.monotonic(), deadline)

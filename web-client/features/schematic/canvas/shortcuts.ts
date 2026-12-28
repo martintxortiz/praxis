@@ -4,7 +4,6 @@ import type { CanvasView } from "./canvas-view.ts";
 
 type Action = () => void;
 
-/** Keys pressed here belong to the control that has the focus, not to the canvas. */
 const TEXT_FIELDS = 'input, textarea, select, [contenteditable="true"]';
 const POPUPS = '[role="dialog"], [role="menu"], [role="menuitem"]';
 const IGNORED_BY_PASTING = `${TEXT_FIELDS}, ${POPUPS}`;
@@ -20,7 +19,6 @@ const NUDGE: Record<string, readonly [number, number]> = {
 };
 const FAST_NUDGE = 10;
 
-/** What a key press does, or undefined when the canvas does not use it. */
 export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefined {
   if (e.defaultPrevented) return undefined;
   if (e.code === "Space") return isIn(e, IGNORED_BY_SPACE) ? undefined : () => view.setSpaceHeld(true);
@@ -30,7 +28,6 @@ export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefi
   return zoomShortcut(view, e) ?? (view.editor.getState().isEditing ? widgetShortcut(view, e) : undefined);
 }
 
-/** What a key press does in schematics and grids alike. */
 export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Action | undefined {
   if (e.defaultPrevented) return undefined;
   if (e.code === "Escape") return isIn(e, IGNORED_BY_ESCAPE) ? undefined : () => editor.select(new Set());
@@ -51,10 +48,8 @@ export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Actio
 
 const isIn = (e: KeyboardEvent, selector: string) => e.target instanceof Element && e.target.closest(selector) !== null;
 
-/** Pasting has an event of its own, which gives access to the clipboard without asking the user for permission. */
 export const acceptsPaste = () => !document.activeElement?.closest(IGNORED_BY_PASTING);
 
-/** Ctrl on Windows and Linux, Command on a Mac. */
 const hasCommandKey = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey;
 
 function zoomShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
@@ -69,7 +64,6 @@ function zoomShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
   return undefined;
 }
 
-/** What only makes sense on a canvas: stacking, turning and moving the selected widgets. */
 function widgetShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined {
   const { editor } = view;
   if (editor.selectedWidgets.length === 0) return undefined;

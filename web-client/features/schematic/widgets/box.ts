@@ -11,7 +11,6 @@ import { sourceFields } from "./source.ts";
 const MIN_SIDE = LIMITS.widgetSize[0];
 const NO_VALUE_SIZE = 14;
 
-/** Plain rectangle for tanks and enclosures. With a channel it shows a level, on top of its fill. Without a fill, clicks pass through its middle to what is behind. */
 export const boxWidget = defineWidget({
   kind: "box",
   name: "Box",
@@ -27,7 +26,6 @@ export const boxWidget = defineWidget({
     borderRadius: number(CORNER_RADIUS, LIMITS.borderRadius, 2),
     ...sourceFields,
     levelColor: color(COLORS.accent),
-    /** Channel values at which the box is empty and full. */
     minValue: number(0, LIMITS.channelValue, 6),
     maxValue: number(100, LIMITS.channelValue, 6),
   },
@@ -39,7 +37,6 @@ export const boxWidget = defineWidget({
     if (w.fillColor) painter.fillRect(rect, w.borderRadius, w.fillColor);
     const level = w.channel ? levelOf(telemetry.latest(w.channel), w.minValue, w.maxValue) : 0;
     if (level) {
-      // Measured between the borders, so that a thick border does not hide the last bit.
       const height = w.strokeWidth + Math.max(0, rect.height - w.strokeWidth * 2) * level;
       const { ctx } = painter;
       ctx.save();
@@ -59,13 +56,11 @@ export const boxWidget = defineWidget({
   outsideLabel,
 });
 
-/** How full a box is, from 0 to 1. Null without a usable value, which must not look like an empty tank. */
 export function levelOf(value: unknown, min: number, max: number): number | null {
   if (!isFiniteNumber(value) || min === max) return null;
   return clamp((value - min) / (max - min), 0, 1);
 }
 
-/** True when `point` is inside an unfilled box, away from its border. */
 export const isInsideHollowBox = (
   box: { readonly fillColor: string | null; readonly strokeWidth: number },
   rect: Rect,

@@ -5,7 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
-from server import ADMIN_PASSWORD, PASSWORD, PROGRAM, ApiTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
+from server import ADMIN_PASSWORD, PASSWORD, PROGRAM, ApiTestCase, setUpModule  # noqa: F401
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection, connect
 from websockets.typing import Origin
@@ -34,7 +34,6 @@ class AuthTests(ApiTestCase):
         self.assertEqual(refusal.exception.response.status_code, 401)
 
     def add_key(self, name: str = "Stand PC") -> str:
-        """Creates a key, and waits until the API knows it."""
         key = self.manage("add-key", name)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -49,7 +48,7 @@ class AuthTests(ApiTestCase):
         deadline = time.monotonic() + 10
         with self.assertRaises(ConnectionClosed):
             while time.monotonic() < deadline:
-                socket.send("{}")  # a device has to say something
+                socket.send("{}")
                 socket.recv(timeout=2)
 
     def test_everything_needs_a_login_except_the_health(self) -> None:
@@ -89,7 +88,7 @@ class AuthTests(ApiTestCase):
         browser = self.client()
         self.log_in(browser, "target")
         browser.post("/logout").raise_for_status()
-        time.sleep(6)  # until the API knows the new user
+        time.sleep(6)
         body = {"name": "target", "password": "wrong"}
         forged = {"Cookie": "praxis_browser=wrong"}
         stranger = self.client()
@@ -99,7 +98,6 @@ class AuthTests(ApiTestCase):
         self.assertEqual(stranger.post("/login", json=body | {"password": PASSWORD}).status_code, 429)
         self.log_in(browser, "target")
         self.assertEqual(stranger.post("/login", json=body).status_code, 429, "the login does not give strangers new attempts")
-        # The proof is for one name only.
         self.assertEqual(browser.get("/nodes").status_code, 200)
         while (answer := browser.post("/login", json=body | {"name": "someone"}, timeout=20)).status_code == 401:
             pass
@@ -175,7 +173,6 @@ class AuthTests(ApiTestCase):
         self.manage("add-user", body["name"], body["password"])
         with ThreadPoolExecutor(max_workers=1) as pool, self.connect_database() as db:
             with db.transaction():
-                # The login reads the old password while this change waits for commit.
                 db.execute(
                     "UPDATE app_user SET password_hash = (SELECT password_hash FROM app_user WHERE name = 'tester') "
                     "WHERE name = 'changing'"
@@ -234,14 +231,14 @@ class AuthTests(ApiTestCase):
             self.wait_until_closed(device)
         self.assert_refused(new)
         with self.connect_device(other):
-            pass  # the other key still works
+            pass
 
     def test_commands_and_devices_work_while_the_database_fails(self) -> None:
         key = self.add_key("Pump PC")
         self.sql("ALTER TABLE user_session RENAME TO session_away")
         self.sql("ALTER TABLE api_key RENAME TO key_away")
         try:
-            time.sleep(6)  # the API tries to read them in the meantime
+            time.sleep(6)
             with self.connect_device(key, "2000000004") as device:
                 device.send(json.dumps({"commands": {"a_lamp": {"type": "bool"}}}))
                 deadline = time.monotonic() + 5
@@ -268,7 +265,6 @@ class AuthTests(ApiTestCase):
         self.assertEqual(admin.post("/users/2000000001", json=body).status_code, 422)
         self.assertEqual(admin.post("/users/short", json={"password": "x" * 14}).status_code, 422)
 
-        # Both changes count from the next request on.
         client = self.client()
         self.log_in(client, "web.user@example.com")
         self.assertEqual(admin.put("/users/web.user@example.com", json={"password": "x" * 14}).status_code, 422)
@@ -307,7 +303,6 @@ class AuthTests(ApiTestCase):
     def test_only_a_database_without_users_gets_an_admin(self) -> None:
         self.log_in(self.client(), "admin", ADMIN_PASSWORD)
         before = self.query("SELECT name, password_hash FROM app_user ORDER BY name")
-        # The address is in use, so this only has to be another one.
         settings = self.settings | {"PRAXIS_API_ADDRESS": "127.0.0.1:0", "PRAXIS_ADMIN_PASSWORD": "another password for the admin"}
         second = subprocess.Popen([PROGRAM], env=settings | {"RUST_LOG": "info"}, stdout=subprocess.PIPE, text=True)
         try:

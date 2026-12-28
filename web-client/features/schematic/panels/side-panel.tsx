@@ -7,7 +7,6 @@ import { PropertiesPanel } from "./properties-panel";
 
 const WIDTH: PanelSize = { storageKey: "praxis:assets-panel-width", initial: 400, min: 220, max: 720 };
 
-/** Shown while editing: what can be added to the workspace, or the properties of what is selected. */
 export function SidePanel(props: { view: EditorView }) {
   const isPropertiesOpen = editorState(
     untrack(() => props.view.editor),

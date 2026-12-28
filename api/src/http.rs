@@ -1,5 +1,3 @@
-//! What every HTTP request has in common: reading its input, and explaining errors as `{"detail": "…"}`.
-
 use std::time::Duration;
 
 use axum::{
@@ -14,7 +12,6 @@ use tokio::time;
 
 use crate::db;
 
-/// Queries end after 10 seconds. A request that takes this long waits for a dead connection, or for input that does not come.
 const GIVE_UP: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
@@ -63,7 +60,6 @@ impl From<sqlx::Error> for ApiError {
     }
 }
 
-/// The same as in axum, but with our errors.
 #[derive(FromRequest)]
 #[from_request(via(axum::Json), rejection(ApiError))]
 pub struct Json<T>(pub T);
@@ -95,7 +91,6 @@ impl From<rejection::QueryRejection> for ApiError {
     }
 }
 
-/// The web server in front of the API forwards the public host when it passes a request on to the internal address.
 pub fn is_own_page(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else { return false };
     let Some((scheme @ ("http" | "https"), address)) = origin.split_once("://") else { return false };
@@ -106,10 +101,7 @@ pub fn is_own_page(headers: &HeaderMap) -> bool {
     !address.is_empty() && host.is_some_and(|host| host.as_bytes().eq_ignore_ascii_case(address.as_bytes()))
 }
 
-/// Ends every request in time, and finishes a change also when whoever asked for it is gone. axum would stop in the middle, such as
-/// between sending a command and recording how it ended.
 pub async fn finish(request: Request, next: Next) -> Response {
-    // Command line clients can omit both browser headers.
     let headers = request.headers();
     if !request.method().is_safe()
         && (headers.get("sec-fetch-site").is_some_and(|site| site != "same-origin")

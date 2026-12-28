@@ -10,11 +10,10 @@ from websockets.sync.server import ServerConnection, serve
 
 from device import Device
 
-NOWHERE = "ws://127.0.0.1:9"  # nothing listens here, so these tests cannot reach a real API
+NOWHERE = "ws://127.0.0.1:9"
 
 
 def waiting_from(device: Device) -> int:
-    """The first value that is not stored yet."""
     with device._changed:
         return device._frames[0][0] if device._frames else device._next_seq
 
@@ -34,11 +33,10 @@ class DeviceTests(unittest.TestCase):
                 for message in socket:
                     frame = json.loads(message)
                     if len(live_from) == 1 and frame["seq"] == 3:
-                        return  # the first connection dies with a frame that was sent but not stored
+                        return
                     stored[frame["seq"]] = frame
                     socket.send(json.dumps({"ack": frame["seq"]}))
 
-        # The device starts first, so its values have to wait for the API.
         with serve(api, "127.0.0.1", 0) as server:
             device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}", key="praxis_1")
             device.create_channel("a", unit="%", type=float)
@@ -74,7 +72,7 @@ class DeviceTests(unittest.TestCase):
         with patch("time.time_ns", return_value=start + 5_000_000_000):
             device.push({"a": 1.0}, timestamp_ns=start)
             device.push({"a": 2.0}, timestamp_ns=start + 1_000_000)
-            device.push({"b": 1.0}, timestamp_ns=start)  # another card, which measured at the same time
+            device.push({"b": 1.0}, timestamp_ns=start)
             device.push({"a": 3.0})
         times = [json.loads(text)["time"] - start for _, text in device._frames]
         self.assertEqual(times, [0, 1_000_000, 0, 5_000_000_000])
@@ -82,7 +80,6 @@ class DeviceTests(unittest.TestCase):
         for wrong in (time.time(), True, "1767225600000000000"):
             with self.assertRaises(TypeError, msg=wrong):
                 device.push({"a": 4.0}, timestamp_ns=wrong)
-        # Seconds, milliseconds, microseconds, time since the hardware was turned on, and too big for the API.
         for wrong in (start // 10**9, start // 10**6, start // 1000, 3600 * 10**9, -1, 2**63):
             with self.assertRaises(ValueError, msg=wrong):
                 device.push({"a": 4.0}, timestamp_ns=wrong)
@@ -152,7 +149,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_commands_run_beside_the_connection_and_never_after_it(self) -> None:
         connections: list[ServerConnection] = []
-        inbox: list[tuple[int, dict]] = []  # the number of the connection, and the message
+        inbox: list[tuple[int, dict]] = []
 
         def api(socket: ServerConnection) -> None:
             connections.append(socket)
@@ -210,8 +207,8 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual([(r["id"], r["ok"]) for r in results(1)], [("1", True), ("2", False), ("3", False), ("4", False)])
             self.assertEqual(results(1)[2]["error"], "no power")
 
-            send("5", "lamp", False)  # hangs
-            send("6", "lamp", True)  # waits for it
+            send("5", "lamp", False)
+            send("6", "lamp", True)
             wait_for(lambda: called == [True, False])
             before = len(inbox)
             device.push({"state": True})
@@ -236,7 +233,7 @@ class DeviceTests(unittest.TestCase):
             events.append("connected")
             if events.count("connected") == 3:
                 done.set()
-            socket.recv(timeout=5)  # returning closes the connection
+            socket.recv(timeout=5)
 
         def make_safe() -> None:
             events.append("lost")
@@ -300,12 +297,12 @@ class DeviceTests(unittest.TestCase):
             for value, priority in [("n1", "normal"), ("n2", "normal"), ("h", "high")]:
                 send(value, priority)
             started = time.monotonic()
-            send("abort", "critical")  # nothing is pushed, so this also shows that receiving does not wait for sending
+            send("abort", "critical")
             wait_for(lambda: "abort" in results())
             self.assertLess(time.monotonic() - started, 0.5)
-            wait_for(lambda: "late" in results())  # answered while the handler is still busy
+            wait_for(lambda: "late" in results())
             self.assertEqual(called, ["slow", "abort"])
-            send("stalled", "critical", start_within=0.3, delay=0.5)  # the network held it up, and nothing else is running
+            send("stalled", "critical", start_within=0.3, delay=0.5)
             sockets[0].send(json.dumps({"command": {"id": "old", "name": "run", "value": "old", "priority": "critical", "start_within": 10}}))
             wait_for(lambda: {"stalled", "old"} <= results().keys())
             release.set()
@@ -316,7 +313,7 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(results(), {"slow": True, "abort": True, "late": False, "h": True, "n1": True, "n2": True, "stalled": False, "old": False})
 
     def test_every_connection_gets_the_definitions(self) -> None:
-        frames: list[list[dict]] = []  # of each connection
+        frames: list[list[dict]] = []
 
         def api(socket: ServerConnection) -> None:
             frames.append([])
@@ -324,7 +321,7 @@ class DeviceTests(unittest.TestCase):
             with suppress(ConnectionClosed):
                 for message in socket:
                     frames[-1].append(json.loads(message))
-                    if number > 2:  # the first two never confirm anything
+                    if number > 2:
                         socket.send(json.dumps({"ack": frames[-1][-1]["seq"]}))
                     if len(frames[-1]) >= 4:
                         return

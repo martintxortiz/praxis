@@ -3,7 +3,6 @@ import { createSignal } from "solid-js";
 import type { Result } from "@/lib/result";
 import { DialogFooter, ModalDialog, type DialogProps } from "./dialog";
 
-/** Asks before something is deleted for good. It stays open until the server answered. */
 export function DeleteDialog(
   props: DialogProps & { title: string; disabled?: boolean; children: JSX.Element; onConfirm: () => Promise<Result<unknown>> },
 ) {

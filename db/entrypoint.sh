@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -Eeo pipefail
 
-# If PGDATA already contains an initialized cluster, ensure POSTGRES_USER,
-# POSTGRES_PASSWORD, POSTGRES_DB, and the timescaledb extension match the
-# current environment before starting PostgreSQL normally.
 if [ "${1:-}" = "postgres" ] && [ -s "${PGDATA}/PG_VERSION" ]; then
     if [ "$(id -u)" = "0" ]; then
         exec gosu postgres "$0" "$@"

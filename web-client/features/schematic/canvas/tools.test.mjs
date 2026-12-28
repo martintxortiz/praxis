@@ -4,7 +4,6 @@ import { SchematicEditor } from "../editing/editor.ts";
 import { CanvasView } from "./canvas-view.ts";
 import { press } from "./tools.ts";
 
-// Enough of a browser for dragging. Set after the imports, because uPlot expects a whole one if it finds any.
 globalThis.window = new EventTarget();
 globalThis.requestAnimationFrame = () => 1;
 

@@ -1,5 +1,3 @@
-/** The icons of Carbon that Praxis uses. Never import from the package itself, because it has more than 10,000 of them. */
-
 export { default as AddIcon } from "@carbon/icons/es/add/16.js";
 export { default as AddAltIcon } from "@carbon/icons/es/add--alt/16.js";
 export { default as ArrowLeftIcon } from "@carbon/icons/es/arrow--left/16.js";

@@ -7,7 +7,6 @@ import { Clock } from "./clock";
 import { ConnectionStatus } from "./connection-status";
 import { PageTitle } from "./page-title";
 
-/** The top bar: logo, name of the open item, UTC clock and connection status. */
 export function Header() {
   return (
     <header class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line pr-1">
@@ -17,12 +16,6 @@ export function Header() {
             <Logo />
           </a>
         </div>
-
-        {/* <button type="button" class={cn("flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[2px] px-2 hover:bg-surface-hover", FOCUS_RING)}> */}
-        {/* PROJECTS PART DO NOT DELETE */}
-        {/* <span class="text-sm text-neutral-500">NOUS</span> */}
-        {/* <span class="text-xs text-neutral-600">/</span> */}
-        {/* </button> */}
 
         <PageTitle />
       </div>

@@ -1,5 +1,3 @@
-"""Fluid pipe segment with Darcy-Weisbach friction and minor losses."""
-
 from __future__ import annotations
 
 import math
@@ -10,8 +8,6 @@ from simulator.fluid import AMBIENT_PRESSURE_PA, PA_TO_BAR, STANDARD_GRAVITY_M_S
 
 @dataclass
 class Line:
-    """Pipe or tube segment carrying fluid between two pressure nodes."""
-
     name: str
     inner_diameter_m: float
     length_m: float
@@ -40,7 +36,6 @@ class Line:
 
     @property
     def area_m2(self) -> float:
-        """Internal cross-sectional flow area in square meters."""
         return self._area_m2
 
     @property
@@ -52,28 +47,23 @@ class Line:
         return self.outlet_pressure_pa * PA_TO_BAR
 
     def hydrostatic_head_pa(self, fluid: Fluid) -> float:
-        """Pressure required to overcome elevation gain from inlet to outlet."""
         return fluid.density_kg_m3 * STANDARD_GRAVITY_M_S2 * self.elevation_change_m
 
     def friction_factor(self, fluid: Fluid, mass_flow_kg_s: float) -> float:
-        """Compute Darcy friction factor using laminar Poiseuille or turbulent Haaland formula."""
         velocity = abs(mass_flow_kg_s) / (fluid.density_kg_m3 * self._area_m2)
         reynolds = fluid.density_kg_m3 * velocity * self.inner_diameter_m / fluid.viscosity_pa_s
         if reynolds < 2300.0:
-            # Clamp minimum Reynolds number so friction remains bounded near zero flow.
             return 64.0 / max(reynolds, 64.0)
         rel_roughness = self.roughness_m / self.inner_diameter_m
         inv_sqrt_f = -1.8 * math.log10((rel_roughness / 3.7) ** 1.11 + 6.9 / reynolds)
         return 1.0 / (inv_sqrt_f * inv_sqrt_f)
 
     def resistance(self, fluid: Fluid, reference_mass_flow_kg_s: float) -> float:
-        """Quadratic hydraulic resistance R such that delta_p = R * m_dot * |m_dot|."""
         f_darcy = self.friction_factor(fluid, reference_mass_flow_kg_s)
         total_k = f_darcy * (self.length_m / self.inner_diameter_m) + self.minor_loss_k
         return total_k / (2.0 * fluid.density_kg_m3 * self._area_m2 * self._area_m2)
 
     def record_state(self, inlet_pressure_pa: float, outlet_pressure_pa: float, mass_flow_kg_s: float) -> None:
-        """Store the solved pressures and flow rate for telemetry readout."""
         self.inlet_pressure_pa = inlet_pressure_pa
         self.outlet_pressure_pa = outlet_pressure_pa
         self.mass_flow_kg_s = mass_flow_kg_s

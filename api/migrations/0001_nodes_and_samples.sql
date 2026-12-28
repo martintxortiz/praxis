@@ -1,4 +1,3 @@
--- The tables from before there were migrations. Existing databases already have them, so everything is IF NOT EXISTS.
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 
 CREATE TABLE IF NOT EXISTS node (
@@ -16,11 +15,8 @@ CREATE TABLE IF NOT EXISTS node (
 CREATE INDEX IF NOT EXISTS ix_node_type ON node (type);
 CREATE INDEX IF NOT EXISTS ix_node_parent_id ON node (parent_id);
 CREATE INDEX IF NOT EXISTS ix_node_archived ON node (archived);
--- The ID of a device is stored as `key` in its content, like the key of a channel.
 CREATE UNIQUE INDEX IF NOT EXISTS node_device_id ON node ((content->>'key')) WHERE type = 'DEVICE';
 
--- A hypertable: one partition per day, compressed once it is a day old.
--- The primary key makes storing a frame twice harmless, so devices can resend after a lost connection.
 CREATE TABLE IF NOT EXISTS sample (
     time TIMESTAMPTZ NOT NULL,
     channel TEXT NOT NULL,

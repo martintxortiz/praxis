@@ -14,7 +14,6 @@ import { THEME_KEY, THEME_LABELS, THEMES, parseTheme, setTheme } from "@/lib/the
 
 async function logOut() {
   const response = await fetch("/api/v1/logout", { method: "POST" }).catch(() => null);
-  // 401 means that the session has already ended.
   if (response?.ok || response?.status === 401) location.assign(LOGIN);
   else showToast({ type: "error", title: "Couldn’t log out", text: CONNECTION_LOST.error });
 }

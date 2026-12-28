@@ -5,13 +5,10 @@ import { request } from "@/features/nodes/api";
 
 const CONNECTION_ID = "live-connection";
 
-/** Tells the user when live values stop or recorded values are missing because of a problem. Call it once. */
 export function announceTelemetryProblems() {
-  // It tries to reconnect every second, which must not bring back a toast that the user closed.
   let isLost = false;
   telemetry.onStateChange(() => {
     const state = telemetry.state();
-    // A WebSocket does not tell why it was refused. When the session ended, this request opens the login.
     if (state === "disconnected") void request("/session");
     if (state === "disconnected" && !isLost) {
       isLost = true;

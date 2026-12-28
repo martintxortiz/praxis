@@ -5,31 +5,24 @@ import { createStored } from "@/lib/follow";
 import { writeStored } from "@/lib/storage";
 import { clamp, isFiniteNumber } from "@/lib/values";
 
-/** The width of a panel at the side, or the height of one at the bottom. */
 export interface PanelSize {
-  /** Where the size is remembered in this browser. */
   readonly storageKey: string;
   readonly initial: number;
   readonly min: number;
   readonly max: number;
 }
 
-/** Room kept for the two rails, or the two bars, and the smallest useful main area. */
 const RESERVED = 232;
 const KEYBOARD_STEP = 16;
 
-/** What the arrow that makes the panel bigger is, and the one that makes it smaller. */
 const ARROWS = { left: ["ArrowRight", "ArrowLeft"], right: ["ArrowLeft", "ArrowRight"], bottom: ["ArrowUp", "ArrowDown"] } as const;
 const BORDERS = { left: "border-r", right: "border-l", bottom: "border-t" } as const;
 
-/** Panel beside or below the main area. Dragging the edge that faces the main area changes its size; a double click resets it. */
 export function ResizablePanel(props: {
   label: string;
   side: "left" | "right" | "bottom";
   size: PanelSize;
-  /** CSS limit that keeps the main area visible in small windows. */
   maxSize: string;
-  /** Fit the remaining controls and keep the saved size for when the panel reopens. */
   collapsed?: boolean;
   hidden?: boolean;
   children: JSX.Element;
@@ -46,7 +39,6 @@ export function ResizablePanel(props: {
   const [draggedSize, setDraggedSize] = createSignal<number | null>(null);
   const size = () => draggedSize() ?? stored();
   const save = (value: number) => writeStored(props.size.storageKey, value);
-  /** How much bigger the panel is than the pointer says, so that it does not jump when the drag starts. */
   let grabOffset = 0;
 
   const fit = (value: number) => {
@@ -107,7 +99,6 @@ export function ResizablePanel(props: {
           save(fit(e.key === "Home" ? props.size.initial : currentSize() + (e.key === bigger ? KEYBOARD_STEP : -KEYBOARD_STEP)));
         }}
         class={cn(
-          // Easier to grab from the main area. Inside the panel it would cover the scrollbar.
           "group absolute z-10 touch-none select-none focus-visible:outline-none",
           isBottom() ? "inset-x-0 -top-2.25 h-3 cursor-row-resize" : "inset-y-0 w-3 cursor-col-resize",
           props.side === "left" && "-right-2.25",

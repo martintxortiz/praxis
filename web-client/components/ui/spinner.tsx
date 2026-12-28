@@ -1,6 +1,5 @@
 import { cn } from "@/lib/cn";
 
-/** A circle of dots that light up one after another. */
 export const Spinner = (props: { class?: string }) => (
   <svg
     width="16"

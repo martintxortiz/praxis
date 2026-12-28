@@ -12,13 +12,11 @@ import type { CanvasView } from "./canvas-view";
 import { createEnableEditDialog } from "./enable-edit-dialog";
 import { doubleClick, press, selectForMenu } from "./tools";
 
-/** The drawing area. Everything on it is drawn by `CanvasView`; this connects it to the page. */
 export function SchematicCanvas(props: { view: CanvasView }) {
   const view = untrack(() => props.view);
   const { editor } = view;
   const isEditing = editorState(editor, (state) => state.isEditing);
   let canvas: HTMLCanvasElement | undefined;
-  /** What may open the menu. On touch screens that is a long press. */
   let pressed: MouseEvent | undefined;
   let menuPoint: Point = { x: 0, y: 0 };
   const { ask, dialog } = createEnableEditDialog();
@@ -27,7 +25,6 @@ export function SchematicCanvas(props: { view: CanvasView }) {
   const openMenu = () => {
     if (!pressed) return;
     menuPoint = view.toCanvas(pressed);
-    // The menu key opens it for the selection, wherever the pointer is.
     const isFromKeyboard = "pointerType" in pressed && pressed.pointerType === "";
     if (editor.getState().isEditing && !isFromKeyboard) selectForMenu(view, menuPoint);
   };
@@ -57,7 +54,7 @@ export function SchematicCanvas(props: { view: CanvasView }) {
         onPointerDown={(e) => (pressed = e)}
         onContextMenu={(e) => {
           pressed = e;
-          if (e.target !== canvas || view.isDragging) e.preventDefault(); // Neither this menu nor that of the browser opens.
+          if (e.target !== canvas || view.isDragging) e.preventDefault();
         }}
         onDragOver={(e) => {
           if (!e.dataTransfer || (!assetDrag.isIn(e.dataTransfer) && !channelDrag.isIn(e.dataTransfer))) return;
@@ -94,10 +91,8 @@ export function SchematicCanvas(props: { view: CanvasView }) {
   );
 }
 
-/** Blue frame around the viewport while editing. */
 export const EditingFrame = () => <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />;
 
-/** Pressing on the canvas does not move the focus by itself, and shortcuts do not work while a text field has it. */
 function leaveTextFields() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }

@@ -1,7 +1,3 @@
-//! What happened, and what is wrong right now. An alert is an event of a higher level than `info`.
-//!
-//! The events of devices are channels, see `EventDefinition`. Praxis itself adds the ones about devices and the database.
-
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     sync::Arc,
@@ -23,50 +19,35 @@ use crate::{
     storage::Deletion,
 };
 
-/// The system of everything that Praxis itself noticed.
 pub const PRAXIS: &str = "Praxis";
-/// How many events viewers get. Active alerts are always among them.
 const MAX_RECENT: usize = 100;
 
-/// Something that happened at one moment, or that lasts until its cause is gone.
 #[derive(Clone, sqlx::FromRow)]
 pub struct Event {
     pub id: Uuid,
     pub system: String,
     #[sqlx(try_from = "String")]
     pub level: Level,
-    /// Its channel, or what Praxis noticed. Only one event with the same key is active. Empty for a single moment.
     pub key: String,
-    /// The ID of the device that it is about. None when it is about Praxis itself.
     pub device: Option<String>,
     pub text: String,
-    /// By the clock of the API, like `ended_at`. Only what happened while a device was offline has the time of the device.
     pub started_at: DateTime<Utc>,
-    /// None while it is active.
     pub ended_at: Option<DateTime<Utc>>,
 }
 
-/// What every viewer gets after a change, as JSON.
 pub struct Snapshot {
     pub events: Box<RawValue>,
     pub systems: Box<RawValue>,
 }
 
-/// The newest events and every active one. Kept in memory, so that alerts about the database still reach the viewers.
 pub struct EventLog {
     journal: Journal,
     pub changed: watch::Sender<()>,
-    /// From old to new.
     recent: VecDeque<Event>,
-    /// The IDs of active events, by key.
     active: HashMap<String, Uuid>,
-    /// Those that have events defined, also when nothing happened.
     systems: BTreeSet<String>,
-    /// Also of archived channels.
     definitions: HashMap<ChannelKey, EventDefinition>,
-    /// The session and `seq` of the last frame of each device.
     handled: HashMap<DeviceId, (String, i64)>,
-    /// Made once for all viewers. None after a change.
     snapshot: Option<Arc<Snapshot>>,
 }
 
@@ -84,7 +65,6 @@ impl EventLog {
         }
     }
 
-    /// Continues where the API stopped. Events that are over end when their cause is checked again.
     pub async fn load(journal: Journal, pool: &PgPool, catalog: &Catalog) -> sqlx::Result<Self> {
         let mut recent: Vec<Event> = sqlx::query_as(
             "SELECT id, system, level, key, device, text, started_at, ended_at FROM event
@@ -94,7 +74,6 @@ impl EventLog {
         .fetch_all(pool)
         .await?;
         let mut log = Self::new(journal);
-        // From new to old. When the end of an event was lost, a newer one with the same key shows that it is over.
         let mut newer: HashMap<String, DateTime<Utc>> = HashMap::new();
         for event in recent.iter_mut().rev().filter(|event| event.ended_at.is_none()) {
             if let Some(ended_at) = newer.insert(event.key.clone(), event.started_at) {
@@ -105,18 +84,16 @@ impl EventLog {
             }
         }
         log.recent = recent.into();
-        log.definitions.clone_from(&catalog.events); // devices only send them when they connect
+        log.definitions.clone_from(&catalog.events);
         log.update_systems(catalog);
         Ok(log)
     }
 
-    /// Drops the snapshot and wakes every viewer.
     fn mark_changed(&mut self) {
         self.snapshot = None;
         self.changed.send_replace(());
     }
 
-    /// Call this after a definition changed, or when a channel may have been archived.
     pub fn update_systems(&mut self, catalog: &Catalog) {
         let visible = self.definitions.iter().filter(|(key, _)| !catalog.archived_events.contains(*key));
         let systems: BTreeSet<String> = visible.map(|(_, definition)| definition.system.clone()).collect();
@@ -130,20 +107,18 @@ impl EventLog {
         }
     }
 
-    /// Starts and ends the events of a device. Frames from while it was offline count too, because something may have happened.
     pub fn receive(&mut self, link: &DeviceLink, frame: &Frame, is_live: bool, catalog: &Catalog) {
         let received_at = Utc::now();
         for (key, definition) in &frame.channels {
             if let Some(event) = &definition.event {
                 self.definitions.insert(key.clone(), event.clone());
             } else if self.definitions.remove(key).is_some() {
-                self.end(key.as_str(), received_at); // the code of the device changed
+                self.end(key.as_str(), received_at);
             }
         }
         if !frame.channels.is_empty() {
             self.update_systems(catalog);
         }
-        // A device sends frames again that were not confirmed, and those must not start an event twice.
         match self.handled.get_mut(&link.device) {
             Some((session, seq)) if *session == link.session => {
                 if !is_live && frame.seq <= *seq {
@@ -160,7 +135,6 @@ impl EventLog {
         }
         let at = if is_live { received_at } else { sample_time(frame.time) };
         for (key, value) in &frame.values {
-            // Without a valid reading nobody knows, so the event stays as it is.
             if *value == Value::Missing || catalog.archived_events.contains(key) {
                 continue;
             }
@@ -174,7 +148,6 @@ impl EventLog {
         }
     }
 
-    /// Records something that happened just now, to a device or to Praxis itself.
     pub fn add(&mut self, device: Option<DeviceId>, level: Level, text: String) {
         let now = Utc::now();
         self.push(Event {
@@ -189,7 +162,6 @@ impl EventLog {
         });
     }
 
-    /// Starts the event with this key, unless it is active already.
     pub fn start(&mut self, key: &str, device: Option<DeviceId>, system: &str, level: Level, text: String, at: DateTime<Utc>) {
         if self.active.contains_key(key) {
             return;
@@ -200,21 +172,16 @@ impl EventLog {
         self.push(Event { id, system: system.into(), level, key: key.into(), device, text, started_at: at, ended_at: None });
     }
 
-    /// Ends the event with this key, if it is active.
     pub fn end(&mut self, key: &str, at: DateTime<Utc>) {
         let Some(id) = self.active.remove(key) else { return };
-        // Active events are always among the recent ones.
         if let Some(event) = self.recent.iter_mut().find(|event| event.id == id) {
-            let ended_at = at.max(event.started_at); // the clock of the device can be behind
+            let ended_at = at.max(event.started_at);
             event.ended_at = Some(ended_at);
             self.journal.write(Record::EventEnded { id, ended_at });
         }
         self.mark_changed();
     }
 
-    /// Forgets the events that are deleted. Returns the IDs of the active ones, which stay until their cause is gone.
-    ///
-    /// ponytail: older events of other devices only take their place after a restart of the API.
     pub fn forget(&mut self, deletion: &Deletion) -> Vec<Uuid> {
         self.recent.retain(|event| {
             event.ended_at.is_none() || event.started_at > deletion.api_time || !deletion.covers(event.device.as_deref(), &event.key)
@@ -223,8 +190,6 @@ impl EventLog {
         self.active.values().copied().collect()
     }
 
-    /// Call this after these channels were removed from the tree, and before the catalog is read again. A device that still has one
-    /// defines it again when it connects.
     pub fn forget_definitions(&mut self, channels: &[String]) {
         for key in channels {
             self.definitions.remove(key.as_str());
@@ -232,7 +197,6 @@ impl EventLog {
         }
     }
 
-    /// Adds an event. When there are too many, the oldest one that has ended is removed from memory.
     fn push(&mut self, event: Event) {
         self.journal.write(Record::EventStarted(event.clone()));
         self.recent.push_back(event);
@@ -244,9 +208,7 @@ impl EventLog {
         self.mark_changed();
     }
 
-    /// Returns the events and systems as JSON, and builds it only after a change.
     pub fn snapshot(&mut self) -> serde_json::Result<Arc<Snapshot>> {
-        /// Times are in Unix milliseconds.
         #[derive(Serialize)]
         struct EventMessage<'a> {
             id: Uuid,
@@ -288,7 +250,7 @@ mod tests {
         let (journal, _records) = Journal::new();
         let mut log = EventLog::new(journal);
         for _ in 0..2 {
-            log.start("a", None, PRAXIS, Level::Critical, "Old".into(), Utc::now()); // the second time changes nothing
+            log.start("a", None, PRAXIS, Level::Critical, "Old".into(), Utc::now());
         }
         for number in 0..MAX_RECENT * 2 {
             log.add(None, Level::Info, number.to_string());

@@ -10,9 +10,6 @@ import { reorder } from "../model/document.ts";
 import { isInsideHollowBox } from "../widgets/box.ts";
 import { definitionOf, type Widget } from "../widgets/registry.ts";
 
-/** Working out what is under the pointer. */
-
-/** What pressing the mouse button would act on. */
 export type Target =
   | { readonly kind: "resize"; readonly placed: PlacedWidget; readonly handle: ResizeHandle }
   | { readonly kind: "connectionEnd"; readonly connection: Connection; readonly end: "from" | "to" }
@@ -24,10 +21,8 @@ export type Target =
 type Body =
   | { readonly kind: "widget"; readonly widget: Widget }
   | { readonly kind: "connection"; readonly connection: Connection }
-  /** Empty canvas. With Shift, which sets `clicked`, dragging draws a selection box and clicking selects what was clicked. */
   | { readonly kind: "canvas"; readonly clicked?: Body };
 
-/** Every widget in the order it is drawn, with the selection in front while editing. */
 export function drawingOrder(editor: SchematicEditor): readonly Widget[] {
   const { isEditing, raisesSelection, selectedIds } = editor.getState();
   const { widgets } = editor.shownDocument;
@@ -37,7 +32,6 @@ export function drawingOrder(editor: SchematicEditor): readonly Widget[] {
 const isInsideHollow = ({ widget, rect }: PlacedWidget, point: Point, tolerance: number) =>
   widget.kind === "box" && isInsideHollowBox(widget, rect, point, tolerance);
 
-/** The front widget at this point. Unfilled boxes only count when there is nothing else inside them. */
 function widgetAt(editor: SchematicEditor, point: Point, scale: number): PlacedWidget | null {
   const { placed } = editor.layout;
   let hollow: PlacedWidget | null = null;
@@ -50,15 +44,12 @@ function widgetAt(editor: SchematicEditor, point: Point, scale: number): PlacedW
   return hollow;
 }
 
-/** How far the point is from the stroke of a connection, and 0 on the stroke itself. */
 const distanceToConnection = (editor: SchematicEditor, { id, strokeWidth }: Connection, point: Point) =>
   Math.max(0, (closestOnLine(editor.layout.routes.get(id) ?? [], point)?.distance ?? Infinity) - strokeWidth / 2);
 
-/** The closest connection within reach. The one in front wins when several run over each other. */
 const connectionAt = (editor: SchematicEditor, point: Point, scale: number): Connection | null =>
   lowestBy(editor.shownDocument.connections.toReversed(), (c) => distanceToConnection(editor, c, point), SCREEN.hitTolerance / scale) ?? null;
 
-/** The widget or connection at this point. Connections win over the empty inside of a box. */
 export function bodyAt(editor: SchematicEditor, point: Point, scale: number): Body {
   const placed = widgetAt(editor, point, scale);
   const connection = !placed || isInsideHollow(placed, point, SCREEN.hitTolerance / scale) ? connectionAt(editor, point, scale) : null;
@@ -70,14 +61,12 @@ export const controlsOf = ({ widget, rect }: PlacedWidget) => definitionOf(widge
 
 export type Control = ReturnType<typeof controlsOf>[number];
 
-/** What can be pressed at this point while the schematic is not being edited. */
 export function controlAt(editor: SchematicEditor, point: Point, scale: number): { readonly widgetId: string; readonly control: Control } | null {
   const placed = widgetAt(editor, point, scale);
   const control = placed && controlsOf(placed).find(({ rect }) => pointInRect(point, rect));
   return control ? { widgetId: placed.widget.id, control } : null;
 }
 
-/** The connection whose ends and segments can be dragged: the only thing selected. */
 export function reshapableConnection(editor: SchematicEditor): { connection: Connection; route: readonly Point[] } | null {
   const { selectedIds } = editor.getState();
   if (selectedIds.size !== 1) return null;
@@ -86,7 +75,6 @@ export function reshapableConnection(editor: SchematicEditor): { connection: Con
   return route.length >= 2 ? { connection, route } : null;
 }
 
-/** The segment of the selected connection at this point, unless another connection is closer. */
 export function segmentTargetAt(editor: SchematicEditor, point: Point, scale: number): Extract<Target, { kind: "segment" }> | null {
   const single = reshapableConnection(editor);
   const segment = single && segmentAt(single.route, point, scale, single.connection.strokeWidth);
@@ -111,7 +99,6 @@ const cornerOf = (rect: Rect, handle: ResizeHandle): Point => {
   return { x: center.x + (handle.x * rect.width) / 2, y: center.y + (handle.y * rect.height) / 2 };
 };
 
-/** The edge or corner of the only selected widget. Corners are easier to grab than edges. */
 function resizeAt(editor: SchematicEditor, point: Point, scale: number): Extract<Target, { kind: "resize" }> | null {
   const { selectedWidgets } = editor;
   const placed = selectedWidgets.length === 1 ? editor.layout.placed.get(selectedWidgets[0].id) : undefined;
@@ -136,11 +123,9 @@ function resizeAt(editor: SchematicEditor, point: Point, scale: number): Extract
 
 export interface Hover {
   readonly target: Target;
-  /** The widget whose ports are shown. */
   readonly widgetId: string | null;
 }
 
-/** What is under the pointer while editing. `hoveredId` keeps ports that stick out of their widget reachable. */
 export function pick(
   editor: SchematicEditor,
   point: Point,
@@ -185,7 +170,6 @@ export function pick(
   return { target: findTarget(), widgetId };
 }
 
-/** Mouse cursor for each target. An empty string is the normal arrow. */
 export function cursorFor(target: Target): string {
   switch (target.kind) {
     case "resize": {

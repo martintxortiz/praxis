@@ -17,28 +17,23 @@ import { CURVES } from "./options";
 
 const DEFAULT_COLOR = chartWidget.fields.curves.fallback[0].lineColor;
 
-/** One section for each curve of a chart. With several charts selected, these are the curves that all of them have. */
 export function CurveSections(props: { editor: SchematicEditor; charts: readonly Extract<SchematicItem, { kind: "chart" }>[] }) {
-  /** For each section, the curve at its position of every selected chart. */
   const sections = createMemo(() => {
     const [first, ...others] = props.charts.map(({ curves }) => curves);
     return (first ?? [])
       .slice(0, Math.min(...others.map((curves) => curves.length), MAX_CURVES))
       .map((curve, index) => [curve, ...others.map((curves) => curves[index])]);
   });
-  /** Positions of the sections that are open. */
   const [open, setOpen] = createSignal<ReadonlySet<number>>(new Set([0]));
 
   const edit = (change: (curves: readonly ChartCurve[]) => readonly ChartCurve[]) =>
     props.editor.edit((item) => (item.kind === "chart" ? { curves: change(item.curves) } : {}));
-  /** Closes the others, so that the new one is easy to find. */
   const add = () => {
     setOpen(new Set([sections().length]));
     edit(withNewCurve);
   };
   const remove = (index: number) => {
     edit((curves) => curves.filter((_, i) => i !== index));
-    // The curves after it move up.
     setOpen((current) => new Set([...current].flatMap((i) => (i === index ? [] : [i > index ? i - 1 : i]))));
   };
 
@@ -65,7 +60,6 @@ export function CurveSections(props: { editor: SchematicEditor; charts: readonly
 }
 
 interface CurveProps {
-  /** The curve at this position of every selected chart. */
   curves: readonly ChartCurve[];
   onEdit: (patch: Partial<ChartCurve>) => void;
 }
@@ -75,11 +69,9 @@ function CurveSection(
     title: string;
     isOpen: boolean;
     onToggle: () => void;
-    /** Undefined for the last curve, because a chart always has one. */
     onRemove?: () => void;
   },
 ) {
-  /** Connects a row to a property. */
   const bind = <K extends keyof ChartCurve>(key: K) => ({
     get values() {
       return props.curves.map((curve) => curve[key]);
@@ -131,7 +123,6 @@ function CurveSection(
   );
 }
 
-/** Chooses the channel of a curve, which also names the curve unless the user gave it another name. */
 function CurveChannelRow(props: CurveProps) {
   const nameOf = (channel: string) => nodesOf("Channels").find((other) => channelKey(other) === channel)?.name ?? "";
   const choose = (channel: string) => {

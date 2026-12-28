@@ -1,5 +1,3 @@
-"""Actuated valve model with finite stroke time and orifice flow resistance."""
-
 from __future__ import annotations
 
 import math
@@ -10,8 +8,6 @@ from simulator.fluid import Fluid
 
 @dataclass
 class Valve:
-    """Two-position actuated valve with linear opening travel."""
-
     name: str
     orifice_diameter_m: float
     discharge_coefficient: float = 0.65
@@ -33,11 +29,9 @@ class Valve:
         self._full_area_m2 = math.pi * (self.orifice_diameter_m * 0.5) ** 2
 
     def command(self, opened: bool) -> None:
-        """Set the commanded target state of the valve."""
         self.commanded_open = opened
 
     def step(self, delta_seconds: float) -> None:
-        """Advance valve travel toward the commanded position."""
         if not math.isfinite(delta_seconds) or delta_seconds < 0.0:
             raise ValueError("Time step must be nonnegative and finite.")
         target = 1.0 if self.commanded_open else 0.0
@@ -52,16 +46,13 @@ class Valve:
 
     @property
     def is_open(self) -> bool:
-        """Return True when the valve position is past the midpoint."""
         return self.position >= 0.5
 
     @property
     def effective_area_m2(self) -> float:
-        """Effective discharge area Cd * A scaled by current valve position."""
         return self.discharge_coefficient * self._full_area_m2 * self.position
 
     def resistance(self, fluid: Fluid) -> float:
-        """Quadratic hydraulic resistance R such that delta_p = R * m_dot * |m_dot|."""
         eff_area = self.effective_area_m2
         if eff_area <= 0.0:
             return math.inf

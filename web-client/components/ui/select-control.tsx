@@ -9,27 +9,20 @@ import { OverflowText } from "./overflow-text";
 import { BARE_INPUT, FADE, FOCUS_RING, PANEL_FIELD, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 import { rowHeight, rowsHeight } from "./tree-row";
 
-/** Letters typed faster than this look for a label that starts with all of them. */
 const TYPING_MS = 500;
 
 interface ListProps<T extends string> {
-  /** What it chooses, for screen readers. */
   label: string;
   options: readonly Option<T>[];
-  /** Undefined without a value, or when the edited items differ. */
   value: T | undefined;
-  /** For lists that can get long. */
   hasSearch?: boolean;
 }
 
-/** Drop-down list. */
 export function SelectControl<T extends string>(
   props: ListProps<T> & {
     id?: string;
-    /** Shown without a value. */
     placeholder?: string;
     disabled?: boolean;
-    /** Gets the focus first when its dialog opens. */
     autoFocus?: boolean;
     surface?: string;
     onChange: (value: T) => void;
@@ -84,7 +77,6 @@ export function SelectControl<T extends string>(
   );
 }
 
-/** The open list. The focus stays on the search box, or on the list when there is none, and the arrow keys move the highlight. */
 function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?: Option<T>) => void }) {
   const id = createUniqueId();
   let scroller: HTMLElement | undefined;
@@ -93,10 +85,8 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
     const text = query().trim().toLowerCase();
     return props.options.filter(({ label }) => label.toLowerCase().includes(text));
   });
-  /** Only the options in view are rendered. They are as high as the rows of the tree. */
   const { scrollRef, first, end } = createRowsInView(() => shown().length);
   const inView = createMemo(() => shown().slice(first(), end()));
-  /** Position of the highlighted option. A search starts again at the first one. */
   const [highlighted, setHighlighted] = createSignal(() =>
     query()
       ? 0
@@ -106,7 +96,6 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
         ),
   );
 
-  /** Unlike `scrollIntoView`, this never moves the page, and it also works for an option that is not rendered yet. */
   const reveal = (index: number) => {
     if (!scroller) return;
     const top = index * rowHeight();
@@ -114,7 +103,6 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
     if (top < scroller.scrollTop) scroller.scrollTop = top;
     else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight;
   };
-  // Also when the list opens.
   createEffect(
     () => ({ query: query(), first: untrack(highlighted) }),
     ({ first }) => reveal(first),
@@ -135,7 +123,7 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
 
   const handleKey = (e: KeyboardEvent) => {
     const last = shown().length - 1;
-    const isTyping = props.hasSearch; // These keys belong to the text in the search box.
+    const isTyping = props.hasSearch;
     if (e.key === "ArrowDown") highlight(Math.min(highlighted() + 1, last));
     else if (e.key === "ArrowUp") highlight(Math.max(highlighted() - 1, 0));
     else if (e.key === "Home" && !isTyping) highlight(0);

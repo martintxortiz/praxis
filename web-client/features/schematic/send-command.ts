@@ -3,7 +3,6 @@ import { closeToast, showToast } from "@/components/ui/toast";
 import { formatCommandValue, outcomeToasts, problemToastId, sendCommand } from "@/features/channels/commands";
 import type { CommandRequest } from "./widgets/command";
 
-/** Sends what was pressed on a schematic. What the hardware did only shows in the state channel. The test page replaces `send`. */
 export async function sendFromSchematic({ command, value }: CommandRequest, send = sendCommand) {
   if (!command) return showToast({ type: "info", text: "This control has no command yet. Choose one in edit mode." });
   if (value === null) return showToast({ type: "warning", title: command, text: "Not sent, because the current state is unknown or stale." });

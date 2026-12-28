@@ -21,10 +21,8 @@ const TABS: readonly { readonly id: SidebarTab; readonly label: string; readonly
 const OPEN_KEY = "praxis:sidebar-open";
 const WIDTH: PanelSize = { storageKey: "praxis:sidebar-width", initial: 300, min: 180, max: 600 };
 
-/** The activity bar on the far left, and the panel it switches. */
 export function Sidebar(props: { panels: Record<SidebarTab, () => JSX.Element> }) {
   const pageTab = () => parseItemPath(currentPath())?.tab;
-  /** Opening another page shows the tab that page belongs to. The settings do not stay open on a page without a tab. */
   const [activeTab, setActiveTab] = createSignal<SidebarTab>(
     (previous) => pageTab() ?? (previous === undefined || previous === "settings" ? "explorer" : previous),
   );

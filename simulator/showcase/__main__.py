@@ -1,5 +1,3 @@
-"""Send simulated telemetry for four fluid/propulsion/thermal test rigs to Praxis."""
-
 from __future__ import annotations
 
 import logging

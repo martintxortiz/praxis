@@ -5,26 +5,17 @@ import type { TelemetryValue } from "./telemetry.ts";
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
 const RETRY_MS = 1000;
-/** The API sends something every second. After a longer silence the connection is dead, even if the browser still calls it open. */
 const SILENCE_MS = 5000;
-/**
- * A channel without a new value for this long is stale, unless a listener chose another time.
- * The reason does not matter: a sensor, a device, the API or the network.
- */
 export const STALE_MS = 5000;
-/** How late a listener can hear that a channel became stale. One timer checks all channels, so it stays cheap with many of them. */
 const STALE_CHECK_MS = 500;
 
-/** A value and when it was measured, in Unix milliseconds by the clock of the device. */
 type Peak = readonly [time: number, value: TelemetryValue];
 const NO_PEAKS: readonly Peak[] = [];
 
-/** The latest value of a channel. */
 interface Reading {
   readonly value: TelemetryValue;
   readonly time: number;
   readonly peaks: readonly Peak[];
-  /** When the API received it, by `performance.now()`. Unlike the clocks of the device and the computer, that never jumps. */
   readonly receivedAt: number;
 }
 
@@ -37,11 +28,6 @@ const isValue = (value: unknown): value is TelemetryValue => value === null || [
 
 const isPeak = (peak: unknown): peak is Peak => Array.isArray(peak) && isFiniteNumber(peak[0]) && isValue(peak[1]);
 
-/**
- * Live values from the API, over one WebSocket for the whole page. It opens when first needed and reconnects by itself.
- * The API only sends the channels someone listens to, and only when they change.
- * The latest value always stays available. `isStale` tells when it is not being updated anymore.
- */
 export function createLiveSource(initialUrl = "") {
   const listeners = new Map<string, Set<Listener>>();
   const readings = new Map<string, Reading>();
@@ -77,7 +63,7 @@ export function createLiveSource(initialUrl = "") {
     if (!nextUrl || nextUrl === url) return;
     url = nextUrl;
     close("connecting");
-    notifyState(); // The address changed, also when the state did not.
+    notifyState();
     if (isStarted) connect();
   }
 
@@ -104,7 +90,6 @@ export function createLiveSource(initialUrl = "") {
       if (socket !== opened) return;
       setState("connected");
       sendChoice();
-      // Devices may have added channels in the meantime.
       if (wasLost) for (const listener of treeListeners) listener();
       wasLost = false;
     };
@@ -127,7 +112,6 @@ export function createLiveSource(initialUrl = "") {
     retryTimer = setTimeout(connect, RETRY_MS);
   }
 
-  /** Does not wait for the browser to report the socket as closed, because that can take minutes on a dead connection. */
   function close(next: ConnectionState) {
     clearTimeout(silenceTimer);
     clearTimeout(retryTimer);
@@ -137,7 +121,6 @@ export function createLiveSource(initialUrl = "") {
     setState(next);
   }
 
-  /** Tells every listener whose channel became stale since the previous check, because no new value will. */
   function checkStale() {
     const now = performance.now();
     for (const [channel, { receivedAt }] of readings) {
@@ -166,7 +149,7 @@ export function createLiveSource(initialUrl = "") {
         if (!listeners.has(channel) || !isValue(value)) continue;
         const time = measuredAt[channel];
         const between = newPeaks[channel];
-        const age = ages[channel]; // Only sent for values that did not just arrive.
+        const age = ages[channel];
         readings.set(channel, {
           value,
           time: isFiniteNumber(time) ? time : Date.now(),
@@ -186,7 +169,6 @@ export function createLiveSource(initialUrl = "") {
 
   const notify = (channel: string) => listeners.get(channel)?.forEach((listener) => listener.notify());
 
-  /** Tells the API which channels to send. Waits a moment, because a schematic subscribes to all of its channels at once. */
   function queueChoice() {
     if (isChoiceQueued) return;
     isChoiceQueued = true;
@@ -210,20 +192,14 @@ export function createLiveSource(initialUrl = "") {
   };
 
   return {
-    /** The last value that was received, also when it is stale. Undefined when there never was one. */
     latest: (channel: string) => readings.get(channel)?.value,
-    /** Whether there was no new value for `staleMs`. A channel that never had a value is empty, not stale. */
     isStale(channel: string, staleMs = STALE_MS) {
       const reading = readings.get(channel);
       return reading !== undefined && performance.now() - reading.receivedAt >= staleMs;
     },
-    /** When the latest value was measured, in Unix milliseconds by the clock of the device. */
     time: (channel: string) => readings.get(channel)?.time,
-    /** The lowest and highest value between the latest value and the one before it, from old to new. For signals that change quickly. */
     peaks: (channel: string) => readings.get(channel)?.peaks ?? NO_PEAKS,
-    /** Goes up whenever any value may have changed. */
     revision: () => revision,
-    /** Calls `notify` whenever the channel has a new value, and when there was none for `staleMs`. Returns the function that stops it. */
     subscribe(channel: string, notify: () => void, staleMs = STALE_MS) {
       const listener: Listener = { notify, staleMs };
       const channelListeners = listeners.get(channel) ?? new Set();
@@ -243,14 +219,10 @@ export function createLiveSource(initialUrl = "") {
     },
     setUrl,
     state: () => state,
-    /** Total size of the messages since the page was loaded. */
     bytes: (direction: keyof typeof bytes) => bytes[direction],
     onStateChange: listen(stateListeners),
-    /** A device added channels to the tree, or may have while there was no connection. */
     onTreeChange: listen(treeListeners),
-    /** The newest events and every active one, as the API last sent them. */
     events: () => events,
-    /** Every system that has events defined, also when nothing happened. */
     systems: () => systems,
     onEventsChange: listen(eventListeners),
   };

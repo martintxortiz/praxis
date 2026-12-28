@@ -5,11 +5,9 @@ import { cardFields, cardMetrics, drawCard, keepAboveMinimum, scaled } from "./c
 import { commandFields, reportedState, toggleRequest } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 
-/** What pressing the button sends: the opposite of the reported state, or always the same value. */
 export const ACTUATIONS = ["toggle", "on", "off"] as const;
 const ACTUATION_LABELS = { toggle: "Toggle", on: "Send TRUE", off: "Send FALSE" } as const;
 
-/** Sends a command. It does not show the state, which only decides what "toggle" sends. */
 export const buttonWidget = defineWidget({
   kind: "button",
   name: "Button",

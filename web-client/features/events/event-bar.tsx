@@ -12,7 +12,6 @@ import { cn } from "@/lib/cn";
 import { follow } from "@/lib/follow";
 import { countActive, formatAgo, formatEventTime, grouped, inOrder, systemsOf, type Level, type LiveEvent } from "./event";
 
-/** Each level has its own shape, so that nobody has to tell them apart by color. */
 const LOOKS: Record<Level, { readonly icon: IconShape; readonly active: string }> = {
   critical: { icon: DiamondSolidIcon, active: "bg-danger font-medium text-surface" },
   warning: { icon: TriangleSolidIcon, active: "bg-connecting font-medium text-surface" },
@@ -21,14 +20,13 @@ const LOOKS: Record<Level, { readonly icon: IconShape; readonly active: string }
 
 const HEIGHT: PanelSize = { storageKey: "praxis:events-height", initial: 200, min: 96, max: 600 };
 
-/** The bar at the bottom of every page: a tab for Praxis and for each system that has events. The open one shows its events below the tabs. */
 export function EventBar() {
   const events = follow(telemetry.onEventsChange, telemetry.events);
   const defined = follow(telemetry.onEventsChange, telemetry.systems);
   const isConnected = follow(telemetry.onStateChange, () => telemetry.state() === "connected");
   const [selected, setSelected] = createSignal<string | null>(null);
   const systems = createMemo(() => systemsOf(defined(), events()));
-  const openSystem = () => systems().find((system) => system === selected()); // none when its last channel was archived
+  const openSystem = () => systems().find((system) => system === selected());
   const eventsOf = (system: string) => events().filter((event) => event.system === system);
 
   return (
@@ -38,7 +36,6 @@ export function EventBar() {
           {(system) => (
             <SystemTab
               name={system}
-              // Without a connection nobody knows how many there are, which is not the same as none.
               active={isConnected() ? countActive(eventsOf(system)) : null}
               isOpen={system === openSystem()}
               onClick={() => setSelected(system === openSystem() ? null : system)}
@@ -48,7 +45,6 @@ export function EventBar() {
       </nav>
       <Show when={openSystem()} keyed>
         {(system) => (
-          // The space for the scrollbar is always there, so that nothing moves when it appears.
           <ScrollArea class="border-t border-line px-1 pb-1 [scrollbar-gutter:stable]">
             <EventTable events={eventsOf(system)} />
           </ScrollArea>
@@ -103,13 +99,11 @@ const LevelIcon = (props: { level: Level }) => (
 
 const CELL = "truncate px-2 text-left";
 
-/** Rows have the height of those in the trees. Only alerts that are still active have a background. */
 function EventTable(props: { events: readonly LiveEvent[] }) {
   const now = follow(onTick, () => Math.floor(Date.now() / 1000) * 1000);
   const rows = createMemo(() => inOrder(grouped(props.events)));
   return (
     <Show when={rows().length > 0} fallback={<p class="px-2 py-1 text-[13px] text-neutral-400">No events</p>}>
-      {/* The table also has a gap above the header, which would move the header by a pixel when it sticks. */}
       <table class="-mt-px w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-px text-[13px] tabular-nums">
         <thead class="sticky top-0 z-1 bg-surface text-neutral-400">
           <tr class="h-6.5 *:font-normal">
@@ -147,7 +141,6 @@ function EventTable(props: { events: readonly LiveEvent[] }) {
                   </td>
                   <td class="bg-surface pl-px">
                     <Show when={isActive() && event().level !== "info"}>
-                      {/* It does nothing yet, so it is disabled: nobody should think that an alert was acknowledged. */}
                       <button type="button" disabled title="Not available yet" class={cn(BUTTON, "flex! h-6.5! w-full font-normal")}>
                         Acknowledge
                       </button>
@@ -169,5 +162,4 @@ const Moment = (props: { at: number }) => (
   </>
 );
 
-/** Its ID while the names load, and when it is archived, because then it is not in the tree. */
 const deviceName = (id: string) => (id && nodesOf("Devices").find((node) => node.key === id)?.name) || id;

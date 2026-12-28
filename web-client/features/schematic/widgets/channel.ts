@@ -9,7 +9,6 @@ import { sourceFields } from "./source.ts";
 
 export const TEXT_ALIGNMENTS = ["left", "center", "right"] as const;
 
-/** Live value of a telemetry channel. */
 export const channelWidget = defineWidget({
   kind: "channel",
   name: "Value",
@@ -45,7 +44,6 @@ export const channelWidget = defineWidget({
       painter.text(titleOf(w), { x, y: rect.y + m.padY, width, size: m.titleSize, color: colors.title, align: w.align });
     }
 
-    // The value and its unit are aligned together, as one row on a shared baseline.
     const y = w.showLabel ? rect.y + m.padY + m.titleHeight + m.gap : rect.y + (rect.height - m.textHeight) / 2;
     const unit = channelUnits.get(w.channel);
     const unitWidth = Math.ceil(textWidth(unit, m.unitSize));
@@ -68,10 +66,6 @@ interface Reading {
 const KEEP_WIDTH_MS = 10_000;
 const widest = new Map<string, { readonly text: string; readonly shownAt: number }>();
 
-/**
- * The longest value that was shown lately. Without it, a value between 9.9 and 10.0 would resize its widget all the time,
- * and every pipe has to find a new way around a widget that changes size.
- */
 function roomFor(w: Reading): string {
   const key = `${w.channel} ${w.precision}`;
   const text = channelReading(w);

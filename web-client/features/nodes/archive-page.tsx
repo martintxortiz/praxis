@@ -32,7 +32,6 @@ async function loadArchive(): Promise<Result<readonly ArchivedNode[]>> {
   return nodes ? success(nodes) : failure("Unexpected response from the Praxis API.");
 }
 
-/** Everything that the trees hide, to bring it back or to delete it for good. The API only lets `admin` delete. */
 export function ArchivePage() {
   const [archive, setArchive] = createSignal<Result<readonly ArchivedNode[]>>();
   const [prefs, setPrefs] = createSignal(NO_PREFS);
@@ -42,7 +41,6 @@ export function ArchivePage() {
   const load = async () => {
     const loaded = await loadArchive();
     if (isLeft) return;
-    // Folders start closed, so that a big one does not hide the rest.
     if (loaded.ok && !untrack(archive)) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
     setArchive(loaded);
   };
@@ -62,7 +60,6 @@ export function ArchivePage() {
     return loaded && !loaded.ok ? loaded.error : null;
   });
 
-  /** One folder for each tree. What was archived inside a visible folder is at the top, with the name of that folder. */
   const tree = createMemo(() => {
     const all = nodes() ?? [];
     const ids = new Set(all.map(({ id }) => id));
@@ -92,7 +89,7 @@ export function ArchivePage() {
       changes.map(({ id }) => id),
       async () => {
         const result = await patchNodes(changes).catch(() => CONNECTION_LOST);
-        await refreshNodes(); // Also after an error, because someone else may have changed the same.
+        await refreshNodes();
         return result;
       },
     );
@@ -136,12 +133,10 @@ export function ArchivePage() {
   );
 }
 
-/** Asks before archived items are deleted with everything inside them. */
 function DeleteArchivedDialog(props: DialogProps & { nodes: readonly ArchivedNode[]; ids: readonly string[] }) {
   const { deleted, used } = untrack(() => planDelete(props.nodes, props.ids));
   const ids = deleted.map(({ id }) => id);
   const [withData, setWithData] = createSignal(false);
-  /** Undefined until the API has counted them. */
   const [samples, setSamples] = createSignal<number>();
   if (deleted.some(hasData)) {
     void request("/archive/recorded", "POST", { ids }).then((result) => {

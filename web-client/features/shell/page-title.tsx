@@ -11,7 +11,6 @@ import { parseItemPath } from "@/lib/routes";
 
 const TREES = Object.keys(NODE_TREES) as TreeName[];
 
-/** Name of the open item, in the header and on the browser tab. A folder or an item that does not exist shows the name of the app. */
 export function PageTitle() {
   const open = createMemo(() => {
     const path = parseItemPath(currentPath());
@@ -26,7 +25,6 @@ export function PageTitle() {
   );
 
   return (
-    // Tells screen readers that another page is open, because the browser does not load one.
     <div aria-live="polite" class="flex min-w-0 items-center gap-2">
       <Show when={open()} fallback={<h1 class="sr-only">Praxis</h1>}>
         {(item) => (

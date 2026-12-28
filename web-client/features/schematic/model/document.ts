@@ -10,29 +10,20 @@ import { SIDES, translate, unionRects, type Point } from "./geometry.ts";
 import { LIMITS } from "./style.ts";
 import { widgetEnd } from "./ports.ts";
 
-/** Widgets are drawn in order, so the last one is in front. Documents are never modified, only replaced. */
 export interface SchematicDocument {
   readonly widgets: readonly Widget[];
   readonly connections: readonly Connection[];
-  /** Only for a grid. Without it, the tiles are placed automatically. */
   readonly layout?: GridLayout;
 }
 
-/** How the tiles of a grid divide the page. The name of a tile is the id of its widget. */
 export type GridLayout = SerializedDockview["grid"];
 
-/** What the API stores as the content of a schematic or grid node. */
 export interface SavedSchematic {
   readonly components: readonly Record<string, unknown>[];
   readonly connections: readonly Record<string, unknown>[];
   readonly layout?: GridLayout;
 }
 
-// Reading and saving.
-// The saved names differ from ours in a few places: boxes and symbols share the kind "asset", values
-// have no kind, a value's label is its "title", and a widget's stroke width is its "borderWidth".
-
-/** Reads saved content. `skipped` counts the items that could not be understood and will be missing. */
 export function readDocument(content: Readonly<Record<string, unknown>>): { document: SchematicDocument; skipped: number } {
   const savedWidgets = Array.isArray(content.components) ? content.components : [];
   const savedConnections = Array.isArray(content.connections) ? content.connections : [];
@@ -52,7 +43,6 @@ export const saveDocument = ({ widgets, connections, layout }: SchematicDocument
   ...(layout && { layout }),
 });
 
-/** Only a first check. Dockview checks the rest when it loads the layout, and `GridView` places the tiles again if that fails. */
 const readLayout = (raw: unknown): { layout?: GridLayout } => (isRecord(raw) && isRecord(raw.root) ? { layout: raw as unknown as GridLayout } : {});
 
 const readPosition = (value: number) => clamp(value, ...LIMITS.position);
@@ -70,7 +60,7 @@ function readWidget(raw: unknown): Widget | null {
     label: kind === "channel" ? title : raw.label,
     symbolId: asset,
     embedded: symbol,
-    curves: raw.curves ?? [raw], // Charts used to have one curve, with its properties on the chart itself.
+    curves: raw.curves ?? [raw],
     rotation: raw.rotation ?? (orientation === "vertical" ? 90 : 0),
   };
   const isSize = (value: unknown) => (isFiniteNumber(value) && value > 0 ? Math.min(value, LIMITS.widgetSize[1]) : undefined);
@@ -136,9 +126,6 @@ function readWaypoints(raw: unknown): Point[] | undefined {
   return points.length === raw.length ? points : undefined;
 }
 
-// Creating widgets and connections
-
-/** New widget centred on `center`, sized to its content. */
 export function createWidget(kind: WidgetKind, center: Point, values: Readonly<Record<string, unknown>> = {}): Widget {
   const definition = definitionOf(kind);
   const widget = {
@@ -161,7 +148,6 @@ export function createSymbolWidget(symbolId: string, center: Point): Widget | nu
 
 const COLUMN_GAP = 10;
 
-/** One value widget per channel, stacked in a column that starts at `center`. */
 export function createChannelWidgets(channels: readonly { readonly key: string; readonly name: string }[], center: Point): Widget[] {
   let top: number | null = null;
   return channels.map(({ key, name }) => {
@@ -180,21 +166,16 @@ export const createConnection = (from: ConnectionEnd, to: ConnectionEnd): Connec
   ...readFields(connectionFields, {}),
 });
 
-// Editing properties
-
 type KeysOf<T> = T extends unknown ? keyof T : never;
 type ValueOf<T, K extends PropertyKey> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
 
 export type SchematicItem = Widget | Connection;
 
-/** What kind of thing it is, such as "Ball Valve". */
 export function nameOf(item: SchematicItem): string {
   if (item.kind === "connection") return "Connection";
   return (item.kind === "symbol" && symbolOf(item)?.name) || definitionOf(item.kind).name;
 }
-/** New values for any properties. Each item takes the ones it has and ignores the rest. */
 export type ItemPatch = { readonly [K in KeysOf<SchematicItem>]?: ValueOf<SchematicItem, K> };
-/** The same change for every item, or one worked out per item. */
 export type PatchSource = ItemPatch | ((item: SchematicItem) => ItemPatch);
 
 function patchItem<T extends SchematicItem>(item: T, patch: ItemPatch): T {
@@ -210,14 +191,12 @@ function patchItem<T extends SchematicItem>(item: T, patch: ItemPatch): T {
   return isUnchanged ? item : (next as T);
 }
 
-/** Applies a patch to the selected items. Returns the same document when nothing changed. */
 export function patchDocument(document: SchematicDocument, ids: ReadonlySet<string>, patch: PatchSource): SchematicDocument {
   const apply = <T extends SchematicItem>(items: readonly T[]) =>
     mapChanged(items, (item) => (ids.has(item.id) ? patchItem(item, typeof patch === "function" ? patch(item) : patch) : item));
   return withChanges(document, { ...document, widgets: apply(document.widgets), connections: apply(document.connections) });
 }
 
-/** Like `map`, but returns the original array when no item changed. */
 export function mapChanged<T>(items: readonly T[], change: (item: T) => T): readonly T[] {
   const next = items.map(change);
   return next.some((item, i) => item !== items[i]) ? next : items;
@@ -226,7 +205,6 @@ export function mapChanged<T>(items: readonly T[], change: (item: T) => T): read
 export const withChanges = (document: SchematicDocument, next: SchematicDocument) =>
   next.widgets === document.widgets && next.connections === document.connections ? document : next;
 
-/** Moves widgets, along with the hand-placed corners of the connections between them. */
 export function moveWidgets(document: SchematicDocument, ids: ReadonlySet<string>, by: Point): SchematicDocument {
   if (by.x === 0 && by.y === 0) return document;
   const isMoving = connectionTest(document.connections, (id) => ids.has(id), "every");
@@ -245,8 +223,6 @@ export const reverseConnections = (connections: readonly Connection[], ids: Read
 export const resetWaypoints = (connections: readonly Connection[], ids: ReadonlySet<string>) =>
   mapChanged(connections, (c) => (ids.has(c.id) && c.waypoints ? { ...c, waypoints: undefined } : c));
 
-// Stacking order
-
 export type StackingMove = "front" | "forward" | "backward" | "back";
 
 export function reorder(widgets: readonly Widget[], ids: ReadonlySet<string>, move: StackingMove): readonly Widget[] {
@@ -258,7 +234,6 @@ export function reorder(widgets: readonly Widget[], ids: ReadonlySet<string>, mo
     const others = widgets.filter((w) => !ids.has(w.id));
     return isUp ? [...others, ...chosen] : [...chosen, ...others];
   }
-  // Swap each selected widget with an unselected neighbour, starting from the end they move towards.
   const next = isUp ? widgets.toReversed() : [...widgets];
   for (let i = 1; i < next.length; i++) {
     if (ids.has(next[i].id) && !ids.has(next[i - 1].id)) [next[i - 1], next[i]] = [next[i], next[i - 1]];
@@ -275,16 +250,12 @@ export function stackingOptions(widgets: readonly Widget[], ids: ReadonlySet<str
   };
 }
 
-// Copying
-
-/** The selected widgets, and the connections that run only between them. */
 export function copySelection({ widgets, connections }: SchematicDocument, ids: ReadonlySet<string>): SchematicDocument | null {
   const copied = widgets.filter((w) => ids.has(w.id));
   if (copied.length === 0) return null;
   return { widgets: copied, connections: dropBrokenConnections(connections, new Set(copied.map((w) => w.id))) };
 }
 
-/** A copy with new ids, moved by `offset`. */
 export function cloneDocument({ widgets, connections }: SchematicDocument, offset: Point): SchematicDocument {
   const newIds = new Map([...widgets, ...connections].map(({ id }) => [id, randomId()]));
   const newId = (id: string) => newIds.get(id) ?? id;
@@ -303,7 +274,6 @@ export function cloneDocument({ widgets, connections }: SchematicDocument, offse
   };
 }
 
-/** How far to move `copied` so that it is centred on `target`. */
 export function offsetToCenter(copied: SchematicDocument, target: Point): Point {
   const bounds = unionRects(copied.widgets.map(rectOf)) ?? { ...target, width: 0, height: 0 };
   return { x: Math.round(target.x - bounds.x - bounds.width / 2), y: Math.round(target.y - bounds.y - bounds.height / 2) };

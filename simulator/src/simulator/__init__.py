@@ -1,5 +1,3 @@
-"""Fluid system simulation library for Praxis test devices."""
-
 from simulator.fluid import AMBIENT_PRESSURE_PA, AMBIENT_TEMPERATURE_K, WATER, Fluid
 from simulator.line import Line
 from simulator.network import ManifoldNetwork, PressureSource, TankBranch

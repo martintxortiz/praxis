@@ -1,5 +1,3 @@
-"""Realistic smoothed sensor noise for simulated instruments."""
-
 from __future__ import annotations
 
 import math
@@ -9,12 +7,6 @@ from dataclasses import dataclass, field
 
 @dataclass
 class SensorChannel:
-    """Adds bounded first-order correlated noise to a physical measurement.
-
-    Physical simulation state stays exact while telemetry reflects real transducer
-    jitter and drift.
-    """
-
     amplitude: float
     correlation_time_s: float = 0.4
     min_value: float | None = None
@@ -28,7 +20,6 @@ class SensorChannel:
             raise ValueError("Correlation time must be positive and finite.")
 
     def sample(self, true_value: float, delta_seconds: float, rng: random.Random) -> float:
-        """Advance noise state and return the noisy reading."""
         if self.amplitude > 0.0 and delta_seconds > 0.0:
             decay = math.exp(-delta_seconds / self.correlation_time_s)
             sigma = self.amplitude * 0.4 * math.sqrt(max(0.0, 1.0 - decay * decay))

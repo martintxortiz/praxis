@@ -13,14 +13,9 @@ import type { Widget } from "../widgets/registry";
 import { isStale, sourcesOf } from "../widgets/source";
 import { controlsOf } from "./pick";
 
-// ponytail: only the first items, because more are not useful one by one and slow down the page. Limit it to what is on screen if that is not enough.
 const MAX_LISTED = 500;
 const READINGS_INTERVAL_MS = 2000;
 
-/**
- * What is on the canvas, for the keyboard and for screen readers. It goes inside the <canvas>, where browsers do not show it
- * but can focus it. The canvas draws an outline around what has the focus.
- */
 export function CanvasContents(props: { view: CanvasView }) {
   const isEditing = editorState(
     untrack(() => props.view.editor),
@@ -35,7 +30,6 @@ export function CanvasContents(props: { view: CanvasView }) {
 
 export const titleOf = (item: SchematicItem) => item.label || nameOf(item);
 
-/** Everything that can be pressed while viewing, such as switches and valves, and the values of the channels. */
 function Controls(props: { view: CanvasView }) {
   const view = untrack(() => props.view);
   const { editor } = view;
@@ -47,7 +41,6 @@ function Controls(props: { view: CanvasView }) {
       const found = editor.layout.placed.get(widget.id);
       if (!found) return [];
       return controlsOf(found).map(({ label, isOn }, index) => {
-        /** As it is when it is used, because a button can send something else after its state changed. */
         const current = () => {
           const placed = editor.layout.placed.get(widget.id);
           return placed && controlsOf(placed)[index];
@@ -73,7 +66,6 @@ function Controls(props: { view: CanvasView }) {
   );
 }
 
-/** Changes regularly. What controls and values show comes from telemetry, which changes too often to follow every time. */
 export function createReadingsTick(): Accessor<number> {
   const [tick, setTick] = createSignal(0);
   onSettled(() => {
@@ -83,7 +75,6 @@ export function createReadingsTick(): Accessor<number> {
   return tick;
 }
 
-/** The latest value of every channel that these widgets show. */
 export function Readings(props: { widgets: readonly Widget[] }) {
   const tick = createReadingsTick();
   const readings = createMemo(() => {
@@ -110,7 +101,6 @@ export function Readings(props: { widgets: readonly Widget[] }) {
   );
 }
 
-/** Everything that can be selected while editing. After selecting, the canvas has the focus, so that the arrow keys move the selection. */
 function Items(props: { view: CanvasView }) {
   const view = untrack(() => props.view);
   const { editor } = view;
@@ -143,17 +133,13 @@ function Items(props: { view: CanvasView }) {
 interface Entry {
   readonly id: string;
   readonly label: string;
-  /** Undefined when it is not known. */
   readonly isPressed: boolean | undefined;
-  /** Where it is on the canvas now. */
   readonly rectOf: () => Rect | null;
   readonly press: (isAdding: boolean) => void;
 }
 
-/** For a button that is on, off, or not known. */
 export const ariaPressed = (isPressed: boolean | undefined) => (isPressed === undefined ? undefined : isPressed ? "true" : "false");
 
-/** Buttons that are one tab stop together. The up and down arrows move between them. */
 function EntryList(props: { label: string; entries: readonly Entry[]; view: CanvasView }) {
   const [focusedId, setFocusedId] = createSignal<string>();
   const tabStopId = createMemo(() => (props.entries.some(({ id }) => id === focusedId()) ? focusedId() : props.entries[0]?.id));

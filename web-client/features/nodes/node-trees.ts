@@ -18,8 +18,6 @@ import type { SidebarTab } from "@/lib/routes";
 import { DATA_TYPES, LEAF_TYPES } from "@/lib/rules";
 import type { DataType, NodeType, Priority, TreeName } from "./node";
 
-/** How each type of node and each tree is shown. A new type has to be added to the API first, see `lib/rules.ts`. */
-
 export const NODE_TYPES: Record<NodeType, { readonly label: string; readonly icon: IconShape }> = {
   SCHEMATIC: { label: "Schematic", icon: ChartVennDiagramIcon },
   GRID: { label: "Grid", icon: GridIcon },
@@ -42,7 +40,6 @@ export const DATA_TYPE_OPTIONS = DATA_TYPES.map((type) => ({ value: type, ...DAT
 
 const PRIORITY_BARS = ["M1 8h4v4H1Z", ["M6 5h4v7H6ZM7 6v5h2V6Z", "M6 5h4v7H6Z"], ["M11 2h4v10h-4ZM12 3v8h2V3Z", "M11 2h4v10h-4Z"]] as const;
 
-/** Stepped priority bars on a 16×16 grid, aligned to the text baseline so they sit level with the label. */
 function priorityIcon(filled: 1 | 2 | 3): IconShape {
   const d = `${PRIORITY_BARS[0]}${PRIORITY_BARS[1][filled >= 2 ? 1 : 0]}${PRIORITY_BARS[2][filled >= 3 ? 1 : 0]}`;
   return { attrs: { viewBox: "0 0 16 16" }, content: [{ elem: "path", attrs: { d } }] };
@@ -69,9 +66,7 @@ export const PRIORITY_OPTIONS: readonly Option<Priority>[] = [
 interface NodeTreeDefinition {
   readonly tab: SidebarTab;
   readonly itemName: string;
-  /** Items open a page when clicked. Otherwise a click selects them. */
   readonly hasPages: boolean;
-  /** Shows names in the monospaced font. */
   readonly isMono: boolean;
 }
 

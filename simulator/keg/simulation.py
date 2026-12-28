@@ -1,5 +1,3 @@
-"""KEG uses constant fluid properties and an unlimited supply for each tank."""
-
 import math
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -24,8 +22,6 @@ ETOH = Fluid(temperature_c=config.ETOH_TEMPERATURE_C, density_kg_per_liter=confi
 
 
 class Valve(StrEnum):
-    """The valves of a tank. The values are part of the channel names."""
-
     SUPPLY = "supply"
     PRESS = "press"
     MAIN = "main"
@@ -35,8 +31,6 @@ class Valve(StrEnum):
 
 @dataclass
 class NitrogenSupply:
-    """The outlet that feeds the press and purge valves of both tanks."""
-
     opened: bool = False
 
     @property
@@ -49,8 +43,6 @@ class NitrogenSupply:
 
 @dataclass
 class Tank:
-    """One propellant tank with its valves. Tracks the liquid mass and the pressure above ambient."""
-
     fluid: Fluid
     capacity_liters: float
     target_liters: float
@@ -106,7 +98,6 @@ class Tank:
 
     @property
     def manifold_pressure_bar(self) -> float:
-        # A purge feeds the manifold directly, bypassing the tank.
         purge = self.nitrogen.pressure_bar if self.is_open(Valve.PURGE) else 0.0
         main = self._gauge_bar if self.is_open(Valve.MAIN) and self._mass_kg > 0 else 0.0
         return max(purge, main)
@@ -123,7 +114,6 @@ class Tank:
 
     @property
     def main_fraction(self) -> float:
-        """Fraction of the demo flow available through the liquid path alone."""
         if not self.is_open(Valve.MAIN) or self._mass_kg <= 0 or config.N2_GAUGE_BAR == 0:
             return 0.0
         return math.sqrt(self._gauge_bar / config.N2_GAUGE_BAR)
@@ -139,7 +129,6 @@ class Tank:
     def advance(self, seconds: float) -> None:
         if not math.isfinite(seconds) or seconds < 0:
             raise ValueError("Elapsed time must be nonnegative and finite.")
-        # A sealed tank holds pressure. Venting takes precedence over pressurization.
         main = self.is_open(Valve.MAIN)
         vent = self.is_open(Valve.VENT)
         press = self.is_open(Valve.PRESS) and self.nitrogen.pressure_bar > 0
@@ -148,7 +137,6 @@ class Tank:
             fraction = -math.expm1(-seconds / config.PRESSURE_RESPONSE_SECONDS)
             self._gauge_bar += (goal - self._gauge_bar) * fraction
         mass = max(0.0, self._mass_kg + (self.supply_rate_kg_s - self.main_rate_kg_s) * seconds)
-        # Repeated small time steps can leave the mass just below the cutoff.
         target = self.target_kg
         if mass >= target or math.isclose(mass, target, rel_tol=1e-12):
             self._mass_kg = target
@@ -158,8 +146,6 @@ class Tank:
 
 
 class KegSimulation:
-    """Both tanks, their nitrogen supply, and the chamber readings that follow from the main flows."""
-
     def __init__(
         self,
         *,
@@ -197,7 +183,6 @@ class KegSimulation:
 
     @property
     def engine_fraction(self) -> float:
-        """The lower of the two main flows, as a fraction. Zero unless both tanks deliver liquid."""
         if config.MAIN_DRAIN_LITERS_S == 0:
             return 0.0
         return min(self.lox.main_fraction, self.etoh.main_fraction)
@@ -208,7 +193,6 @@ class KegSimulation:
 
     @property
     def chamber_pressure_bar(self) -> float:
-        """Rises slowly with the flow, and drops at once when either flow stops."""
         return config.DEMO_CHAMBER_BAR * min(self._response, self.engine_fraction)
 
     @property
@@ -226,8 +210,6 @@ class KegSimulation:
     def advance(self, seconds: float) -> None:
         if not math.isfinite(seconds) or seconds < 0:
             raise ValueError("Elapsed time must be nonnegative and finite.")
-        # A late sample can span changes in pressure, flow and tank level.
-        # Bound each integration step independently of the telemetry rate.
         while seconds > 0:
             step = min(0.05, seconds)
             self.lox.advance(step)

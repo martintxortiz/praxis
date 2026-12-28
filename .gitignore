@@ -1,17 +1,13 @@
-# Environment & secrets
 .env
 .env.*
 !.env.example
 
-# Node
 node_modules/
 coverage/
 npm-debug.log*
 
-# Rust
 target/
 
-# Python / uv
 .venv/
 venv/
 __pycache__/
@@ -26,10 +22,8 @@ dist/
 wheels/
 *.egg-info/
 
-# Browser profiles of automated screenshots. They can contain cookies.
 _chrome_*/
 
-# OS / misc
 .DS_Store
 Thumbs.db
 *.pem

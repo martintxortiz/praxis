@@ -53,7 +53,7 @@ test("what happens again and again is one row, with its first and last start", (
   const events = readEvents([
     raw("a", "critical", 10, 20),
     { ...raw("b", "critical", 30, null), text: "a" },
-    { ...raw("late", "critical", 5, 6), text: "a" }, // from while the device was offline
+    { ...raw("late", "critical", 5, 6), text: "a" },
     { ...raw("other device", "critical", 40, 50), text: "a", device: "1000000001" },
   ]);
   assert.deepEqual(

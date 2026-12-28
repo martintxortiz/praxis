@@ -1,17 +1,13 @@
 import { FONT_FAMILY } from "./style.ts";
 
-/** Text measuring for the monospace canvas font. Without a DOM (server, tests) it uses the font's nominal proportions. */
-
 let context: CanvasRenderingContext2D | null = null;
 const cache = new Map<number, { charWidth: number; baseline: number }>();
 
-/** Loads the web font. Draw everything again after it, because earlier measurements used the fallback font. */
 export async function loadFont() {
   await document.fonts.load(fontOf(18)).catch(() => []);
   cache.clear();
 }
 
-/** `baseline` is the distance from the top of a line of text down to its baseline. */
 export function fontMetrics(fontSize: number) {
   let metrics = cache.get(fontSize);
   if (!metrics) {

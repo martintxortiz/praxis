@@ -23,7 +23,7 @@ test("the time follows the clock of the device without shaking, and old samples 
   const history = new ChannelHistory(100);
   history.add(5000, 1);
   const start = history.now();
-  history.add(5020, 1); // arrives together with the previous one
+  history.add(5020, 1);
   assert.equal(history.now(), start + 1);
   history.add(5100, 1);
   t.mock.timers.setTime(1350);
@@ -32,13 +32,13 @@ test("the time follows the clock of the device without shaking, and old samples 
   t.mock.timers.setTime(9000);
   history.forgetOld();
   assert.deepEqual(history.times, [5100]);
-  history.add(90_000, 1); // the clock was set, which is followed at once
+  history.add(90_000, 1);
   assert.equal(history.now(), 90_000 - 200);
 });
 
 test("many samples in a short time are thinned out, but never the peaks", (t) => {
   at(t, 1000);
-  const history = new ChannelHistory(400_000); // steps of a second
+  const history = new ChannelHistory(400_000);
   [5, 9, 4, 6, 1, 7, 5].forEach((value, i) => history.add(1000 + i, value));
   assert.deepEqual(samplesOf(history), [
     [1001, 9],
@@ -75,7 +75,7 @@ test("a lost value interrupts the line, unless the same value turns out to be st
   ]);
   history.add(1000, 5);
   assert.deepEqual(samplesOf(history), [[1000, 5]]);
-  history.add(700, 7); // the clock of the device was set back
+  history.add(700, 7);
   assert.deepEqual(samplesOf(history), [[700, 7]]);
 });
 

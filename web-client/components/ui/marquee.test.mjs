@@ -12,7 +12,6 @@ test("hidden text pans left to reveal the end, pauses, and returns to the start"
   const short = overflowAnimation(105, 100);
   assert.ok(short);
   assert.equal(short.shift, 7);
-  // Short overflow respects the minimum travel duration plus both end pauses.
   assert.equal(short.duration, 450 * 2 + 900 * 2);
 
   const long = overflowAnimation(280, 100);

@@ -14,11 +14,8 @@ import type { CanvasView } from "./canvas-view.ts";
 import { screenDistance, type PointerInput } from "./drag.ts";
 import { bodyAt, cursorFor, drawingOrder, segmentTargetAt, type Target } from "./pick.ts";
 
-/** What pressing the mouse button does on each kind of target. */
-
 type TargetOf<K extends Target["kind"]> = Extract<Target, { kind: K }>;
 
-/** Measures how far the pointer moved on the canvas, also when the view is zoomed or moved in the meantime. */
 function offsetFrom(view: CanvasView, start: PointerInput): (pointer: PointerInput) => Point {
   const from = view.toCanvas(start);
   return (pointer) => {
@@ -27,13 +24,11 @@ function offsetFrom(view: CanvasView, start: PointerInput): (pointer: PointerInp
   };
 }
 
-/** How close things must be to line up, in canvas units. Give an axis when both are handled on their own. */
 function snapReach({ guides, viewport }: CanvasView, axis?: Axis): number {
   const isLinedUp = guides.some((guide) => axis === undefined || guide.axis === axis);
   return (isLinedUp ? SCREEN.alignHold : SCREEN.alignSnap) / viewport.scale;
 }
 
-/** Moves the view. Without movement it is a click, which runs `click`. */
 function startPan(view: CanvasView, start: PointerInput, click?: () => void) {
   let last = start;
   view.startDrag(start, {
@@ -49,7 +44,6 @@ function startPan(view: CanvasView, start: PointerInput, click?: () => void) {
   });
 }
 
-/** Handles pressing a mouse button on the canvas. */
 export function press(view: CanvasView, start: PointerInput & { readonly button: number }) {
   view.movePointer(start);
   if (start.button === 1) startPan(view, start);
@@ -87,7 +81,6 @@ function pressTarget(view: CanvasView, start: PointerInput, target: Target) {
   }
 }
 
-/** Selects the widget and starts moving the selection. With Shift, a click adds or removes it instead. */
 function pressWidget(view: CanvasView, start: PointerInput, widget: Widget) {
   const { editor } = view;
   const before = editor.getState().selectedIds;
@@ -104,7 +97,6 @@ function pressWidget(view: CanvasView, start: PointerInput, widget: Widget) {
     editor.select(toggled(before, widget.id), openProperties);
     if (!wasSelected) startMove(view, start);
   } else {
-    // Pressing on a selected widget keeps the others selected in case they are dragged along.
     editor.select(wasSelected ? before : new Set([widget.id]), openProperties);
     startMove(view, start, { click: () => editor.select(new Set([widget.id]), openProperties) });
   }
@@ -134,14 +126,12 @@ function startMove(
         plan = planMove(editor.layout, document.connections, selectedIds, view.visible);
         if (!plan) return;
       }
-      // Shift keeps the movement on one axis: the main direction, fixed once that is clear.
       const moved = offsetTo(pointer);
       const mainAxis: Axis = Math.abs(moved.x) >= Math.abs(moved.y) ? "x" : "y";
       if (!pointer.shiftKey) lockedTo = null;
       else if (screenDistance(start, pointer) >= 6) lockedTo ??= mainAxis;
       const still = pointer.shiftKey ? otherAxis(lockedTo ?? mainAxis) : undefined;
 
-      // Whole units, except where something else has to be met exactly. What is shown now is what the drop keeps.
       by = { x: Math.round(moved.x), y: Math.round(moved.y) };
       if (still) by = { ...by, [still]: 0 };
       const snapped = pointer.altKey ? null : snapPlan(plan, by, { x: snapReach(view, "x"), y: snapReach(view, "y") }, still);
@@ -186,7 +176,6 @@ function startResize(view: CanvasView, start: PointerInput, target: TargetOf<"re
   });
 }
 
-/** Selects everything the box touches, in addition to what was selected. */
 function startMarquee(view: CanvasView, start: PointerInput, { clicked }: TargetOf<"canvas">) {
   const { editor } = view;
   const before = editor.getState().selectedIds;
@@ -213,7 +202,6 @@ function startMarquee(view: CanvasView, start: PointerInput, { clicked }: Target
   });
 }
 
-/** Draws a new connection from `anchor`, or moves one end of an existing connection. */
 function startConnecting(view: CanvasView, start: PointerInput, anchor: ConnectionEnd, edited?: Draft["edited"]) {
   const { editor } = view;
   const anchorPoint = endPoint(anchor, editor.layout);
@@ -278,7 +266,6 @@ function startSegmentDrag(view: CanvasView, start: PointerInput, target: TargetO
   view.draggedSegment = segment.index;
 }
 
-/** Straightens a path that was shaped by hand, or starts editing what is under the pointer. */
 export function doubleClick(view: CanvasView, pointer: PointerInput & { readonly button: number }) {
   const { editor } = view;
   const { isEditing } = editor.getState();
@@ -292,7 +279,6 @@ export function doubleClick(view: CanvasView, pointer: PointerInput & { readonly
   editor.select(new Set([body.kind === "widget" ? body.widget.id : body.connection.id]), { openProperties: true });
 }
 
-/** Selects what a context menu opened here is about. */
 export function selectForMenu(view: CanvasView, point: Point) {
   const { editor } = view;
   const body = bodyAt(editor, point, view.viewport.scale);
@@ -301,7 +287,6 @@ export function selectForMenu(view: CanvasView, point: Point) {
   else if (!editor.getState().selectedIds.has(id)) editor.select(new Set([id]));
 }
 
-/** Also true for a line that only meets the edge, and for a box without any width or height. */
 const touchesRect = (route: readonly Point[], rect: Rect) => lineCrossesRect(route, growRect(rect, 1e-6));
 
 const visibleRoutes = (view: CanvasView, exceptId?: string): (readonly Point[])[] =>

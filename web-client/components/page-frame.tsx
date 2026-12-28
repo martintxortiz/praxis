@@ -2,7 +2,6 @@ import type { JSX } from "@solidjs/web";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverflowMenuHorizontalIcon } from "@/components/ui/icons";
 
-/** Everything to the right of the sidebar. Each page fills in its own content, side panel and rail buttons. */
 export const PageFrame = (props: { children?: JSX.Element; sidePanel?: JSX.Element; railButtons?: JSX.Element }) => (
   <>
     <div class="relative flex min-h-0 min-w-0 flex-1">

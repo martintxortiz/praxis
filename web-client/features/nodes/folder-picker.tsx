@@ -9,26 +9,22 @@ import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import { toggled } from "@/lib/values";
 
-/** The top folder. Unlike the others it is not a row in the sidebar. */
 export interface RootFolder {
   readonly id: string;
   readonly name: string;
   readonly children: readonly TreeNode[];
 }
 
-/** The folder with this id, unless it is one of `excludedIds` or inside one. */
 export function hasFolder(folder: RootFolder, id: string, excludedIds?: readonly string[]): boolean {
   return folder.id === id || foldersIn(folder, excludedIds).some((child) => hasFolder(child, id, excludedIds));
 }
 
-/** A folder cannot be moved into itself, so the ones being edited are left out. */
 const foldersIn = (folder: RootFolder, excludedIds: readonly string[] = []) =>
   folder.children.filter((node) => node.isGroup && !excludedIds.includes(node.id));
 
 const onlyFolders = (folder: RootFolder, excludedIds?: readonly string[]): TreeNode[] =>
   foldersIn(folder, excludedIds).map((child) => ({ ...child, children: onlyFolders(child, excludedIds) }));
 
-/** Searchable tree of folders. Like in a list of radio buttons, the arrow keys move the choice. */
 export function FolderPicker(props: { root: RootFolder; value: string; excludedIds?: readonly string[]; onChange: (id: string) => void }) {
   const [query, setQuery] = createSignal("");
   const [closedIds, setClosedIds] = createSignal<ReadonlySet<string>>(new Set());
@@ -93,7 +89,6 @@ export function FolderPicker(props: { root: RootFolder; value: string; excludedI
         >
           <span class="flex shrink-0 items-center gap-0.5">
             <Show when={hasChildren()} fallback={<span aria-hidden="true" class="w-4" />}>
-              {/* For the mouse only, because the arrow keys do the same. The clickable area is 24px wide. */}
               <span
                 aria-hidden="true"
                 onClick={(e) => {
@@ -133,7 +128,7 @@ export function FolderPicker(props: { root: RootFolder; value: string; excludedI
           onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key !== "Escape" || !query()) return;
-            e.stopPropagation(); // Otherwise the dialog closes.
+            e.stopPropagation();
             setQuery("");
           }}
           placeholder="Search"

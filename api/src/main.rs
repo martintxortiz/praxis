@@ -1,8 +1,3 @@
-//! The Praxis API: receives telemetry of devices, stores it, and passes it on to browsers.
-//!
-//! Each connection has its own task, and so has everything in the background: `recorder`, `journal`, `storage`, `watch` and `auth`. They
-//! share `App`. Its locks are only held for a moment and never while waiting for the network or the database.
-
 mod archive;
 mod auth;
 mod catalog;
@@ -57,17 +52,12 @@ use crate::{
 };
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:8000";
-/// The web client accepts schematics of up to 8 MB.
 const MAX_BODY_BYTES: usize = 10_000_000;
-/// How many history requests run at once.
 const HISTORY_TURNS: usize = 8;
-/// Both sides of a WebSocket send something every second. After a longer silence the connection is dead, even if it still looks open.
 const SILENCE: Duration = Duration::from_secs(5);
-/// Docker stops the API by force after 10 seconds.
 const FINISH_REQUESTS: Duration = Duration::from_secs(4);
 const FINISH_JOURNAL: Duration = Duration::from_secs(5);
 
-/// Everything the tasks share. Take only one lock at a time, so that two tasks never wait for each other.
 pub struct App {
     pools: Pools,
     auth: AuthStore,
@@ -83,17 +73,14 @@ pub struct App {
 
 pub type Shared = Arc<App>;
 
-/// A task that stopped while it had the lock must not stop all others.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Serialize)]
 struct Health {
-    /// The API still answers with 200 when degraded, because live values and commands go on without the database.
     status: &'static str,
     timestamp: DateTime<Utc>,
-    /// False while the database refuses telemetry, or does not answer.
     is_storing: bool,
     queued_samples: usize,
 }
@@ -104,14 +91,11 @@ async fn health(State(app): State<Shared>) -> Json<Health> {
     Json(Health { status, timestamp: Utc::now(), is_storing, queued_samples: app.recorder.queued_samples() })
 }
 
-/// Every address of the API.
 fn router(app: Shared) -> Router {
-    // For everyone. A device shows a key instead of logging in.
     let open = Router::new()
         .route("/health", get(health))
         .route("/login", post(auth::login).layer(DefaultBodyLimit::max(8 * 1024)))
         .route("/ws/ingest/{device}", get(ingest::ingest));
-    // Only for the user who manages the others, and who may delete for good.
     let admin = Router::new()
         .route("/users", get(auth::list_users))
         .route("/users/{name}", post(auth::create_user).put(auth::change_password).delete(auth::remove_user))
@@ -122,7 +106,6 @@ fn router(app: Shared) -> Router {
         .route("/archive/recorded", post(archive::count_recorded))
         .route("/archive/delete", post(archive::delete))
         .route_layer(middleware::from_fn(auth::require_admin));
-    // Add new routes here, so that they need a login.
     let private = Router::new()
         .route("/logout", post(auth::logout))
         .route("/session", get(auth::session))
@@ -150,7 +133,6 @@ fn address() -> Result<SocketAddr, Box<dyn Error>> {
     Ok(address.parse().map_err(|error| format!("PRAXIS_API_ADDRESS is {address:?}: {error}"))?)
 }
 
-/// Starts everything, and returns once the API has stopped.
 async fn run() -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(address()?).await?;
     let pools = db::connect().await?;
@@ -163,7 +145,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let catalog = CatalogStore::load(pools.background.clone()).await?;
     let events = EventLog::load(journal.clone(), &pools.background, &catalog.get()).await?;
     let mut hub = Hub::default();
-    // Devices that send no session only have a clock. Those with an alert are checked again, or it would never end.
     let known: Vec<String> = sqlx::query_scalar(
         "SELECT device FROM device_session UNION SELECT device FROM clock_offset
          UNION SELECT split_part(key, ':', 2) FROM event WHERE key LIKE 'connection:%' AND ended_at IS NULL",
@@ -195,7 +176,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     tracing::info!("Listening on http://{}", listener.local_addr()?);
     let (stop, mut stopping) = signals::channel(false);
-    // Small messages are sent immediately, and not collected first.
     let listener = listener.tap_io(|connection| {
         if let Err(error) = connection.set_nodelay(true) {
             tracing::warn!("A connection may be slow: {error}");
@@ -210,20 +190,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
         () = stop_signal() => {
             tracing::info!("Stopping");
             stop.send_replace(true);
-            // Frames that are still queued were not confirmed, so their devices send them again.
             if time::timeout(FINISH_REQUESTS, server).await.is_err() {
                 tracing::warn!("Some requests did not finish");
             }
             Ok(())
         }
-        // None of them ever ends by itself. Without one, telemetry could be lost unseen, so Docker has to start the API again.
         ended = background.join_next() => Err(format!("A background task stopped: {ended:?}").into()),
     };
     app.journal.finish(FINISH_JOURNAL).await;
     ended
 }
 
-/// Ctrl+C, or `docker stop`.
 async fn stop_signal() {
     #[cfg(unix)]
     let terminated = async {
@@ -245,7 +222,6 @@ async fn stop_signal() {
     }
 }
 
-/// For the health check of Docker, because the image has no other programs.
 fn is_healthy() -> Result<bool, Box<dyn Error>> {
     let limit = Duration::from_secs(3);
     let mut connection = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, address()?.port()).into(), limit)?;
@@ -258,12 +234,12 @@ fn is_healthy() -> Result<bool, Box<dyn Error>> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let _ = dotenvy::dotenv(); // the file is optional
+    let _ = dotenvy::dotenv();
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments == ["health"] {
         return if is_healthy().unwrap_or(false) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    tracing_subscriber::fmt().with_ansi(std::io::stdout().is_terminal()).init(); // no color codes in the log of Docker
+    tracing_subscriber::fmt().with_ansi(std::io::stdout().is_terminal()).init();
     let ended = if arguments.is_empty() { run().await } else { auth::manage(&arguments).await };
     match ended {
         Ok(()) => ExitCode::SUCCESS,

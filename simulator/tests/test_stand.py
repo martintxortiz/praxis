@@ -1,5 +1,3 @@
-"""Tests for the static fire stand: the readings have to agree with the valves."""
-
 import unittest
 
 from showcase.stand import CUTOFF_S, CYCLE_S, IGNITION_S, StaticFireStand
@@ -22,7 +20,6 @@ class TestStand(unittest.TestCase):
         self.assertAlmostEqual(firing["stand_chamber_pressure"], 20.0, delta=2.0)
         self.assertAlmostEqual(firing["stand_thrust"], 1.9, delta=0.25)
         for fluid in ("lox", "fuel"):
-            # Pressure has to fall all the way to the chamber.
             self.assertGreater(firing[f"stand_{fluid}_pressure"], firing[f"stand_{fluid}_injector_pressure"])
             self.assertGreater(firing[f"stand_{fluid}_injector_pressure"], firing["stand_chamber_pressure"])
             self.assertLess(firing[f"stand_{fluid}_level"], ready[f"stand_{fluid}_level"])

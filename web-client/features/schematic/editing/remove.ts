@@ -4,11 +4,6 @@ import { endPoint, type Layout } from "../model/ports.ts";
 import { closestT } from "../routing/junctions.ts";
 import { resolveRoutes } from "../routing/routes.ts";
 
-/**
- * Deletes widgets and connections without cutting off the lines that branch from them:
- * - When two or more branches remain, they are joined into one connection.
- * - A connection chosen by itself is kept if a single branch still needs it. Its id is returned in `blockedIds`.
- */
 export function removeItems(
   document: SchematicDocument,
   ids: ReadonlySet<string>,
@@ -45,7 +40,6 @@ export function removeItems(
       continue;
     }
 
-    // Move the remaining branches from the old lines to the joined one, as close as possible to where they were.
     const withJoined = others.includes(joined) ? others : [...others, joined];
     const line = resolveRoutes(withJoined, placed).get(joined.id) ?? [];
     const moveBranch = (end: ConnectionEnd): ConnectionEnd => {
@@ -68,11 +62,9 @@ export function removeItems(
 
 interface RemainingEnd {
   readonly end: ConnectionEnd;
-  /** The branch this end belongs to, or null for the deleted connection itself. */
   readonly branch: Connection | null;
 }
 
-/** One connection between two ends: an existing one if there is, otherwise a branch extended to reach both. */
 function joinEnds(a: RemainingEnd, b: RemainingEnd, others: readonly Connection[]): Connection | null {
   const ends = { from: a.end, to: b.end };
   const existing = others.find((c) => sameEnds(c, ends));

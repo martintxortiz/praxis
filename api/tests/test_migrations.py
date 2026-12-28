@@ -1,20 +1,19 @@
 import time
 import unittest
 
-from server import FOLDER, ApiTestCase, setUpModule  # noqa: F401, unittest calls setUpModule
+from server import FOLDER, ApiTestCase, setUpModule  # noqa: F401
 
 
 class MigrationTests(ApiTestCase):
     @classmethod
     def prepare_database(cls) -> None:
-        """Makes a database like the one of an older API, which had an event."""
         for number in range(1, 5):
             (path,) = (FOLDER / "migrations").glob(f"{number:04}_*.sql")
             cls.sql(path.read_text(encoding="utf8"))
         cls.sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL, CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))")
         cls.sql("INSERT INTO alembic_version VALUES ('0004')")
         cls.sql("INSERT INTO event VALUES (gen_random_uuid(), 'praxis', 'info', '', 'Old', now(), now())")
-        for minutes in (2, 1):  # the end of the first was lost, and the device is not in the tree
+        for minutes in (2, 1):
             cls.sql(f"INSERT INTO event VALUES (gen_random_uuid(), 'praxis', 'critical', 'connection:2000000001', 'Lost', now() - interval '{minutes} min')")
 
     def test_an_older_database_is_brought_up_to_date(self) -> None:

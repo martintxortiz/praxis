@@ -11,7 +11,6 @@ type Direction = (typeof LABEL_DIRECTIONS)[number];
 const POINT_DEPTH = 0.4;
 const MAX_POINT_DEPTH = 0.35;
 
-/** Free text on a card, optionally shaped as an arrow pointing left or right. */
 export const labelWidget = defineWidget({
   kind: "label",
   name: "Label",
@@ -37,7 +36,6 @@ export const labelWidget = defineWidget({
       const outline = arrowOutline(rect, w.direction);
       painter.polygon(outline, cardFill(w.fillColor));
       if (w.strokeWidth > 0) {
-        // Clip to the shape and double the width, so the border stays inside the edge.
         painter.ctx.save();
         painter.tracePolygon(outline);
         painter.ctx.clip();
@@ -60,7 +58,6 @@ export const labelWidget = defineWidget({
 
 const pointDepth = (r: Rect) => Math.min(r.height * POINT_DEPTH, r.width * MAX_POINT_DEPTH);
 
-/** Text padding. Arrow shapes need more room on the notched side than on the pointed one. */
 function padding(direction: Direction, depth: number, padX: number) {
   if (direction === "center") return { left: padX, right: padX };
   const pad = Math.max(4, Math.round(padX * 0.75));

@@ -1,4 +1,3 @@
--- The last frame that was stored of each run of a device, to compare with it after a restart of the API.
 CREATE TABLE device_session (
     device VARCHAR NOT NULL,
     session VARCHAR NOT NULL,
@@ -7,14 +6,13 @@ CREATE TABLE device_session (
     PRIMARY KEY (device, session)
 );
 
--- Frames that a device sent or measured, and that are not in the database.
 CREATE TABLE telemetry_gap (
     device VARCHAR NOT NULL,
     session VARCHAR NOT NULL,
-    first_seq BIGINT NOT NULL, -- the first frame that is missing
-    frames BIGINT NOT NULL, -- how many are missing
-    after TIMESTAMPTZ, -- the last frame before the gap. Empty when the first frames of the run are missing.
-    before TIMESTAMPTZ NOT NULL, -- the first frame after the gap
+    first_seq BIGINT NOT NULL,
+    frames BIGINT NOT NULL,
+    after TIMESTAMPTZ,
+    before TIMESTAMPTZ NOT NULL,
     found_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (device, session, first_seq)
 );

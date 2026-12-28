@@ -5,7 +5,6 @@ import { channelKey, isLeaf, type Node } from "@/features/nodes/node";
 import { NODE_TYPES } from "@/features/nodes/node-trees";
 import { commonValue } from "./fields";
 
-/** Row of the properties panel that chooses one of the channels. */
 export function ChannelSelect(props: {
   label: string;
   channels: readonly Node<"Channels">[];
@@ -23,7 +22,6 @@ export function ChannelSelect(props: {
         icon: NODE_TYPES[channel.type].icon,
       })),
     ];
-    // The channel may have been archived since.
     const chosen = value();
     if (chosen && !listed.some((option) => option.value === chosen)) listed.push({ value: chosen, label: chosen });
     return listed;

@@ -4,7 +4,6 @@ import { Icon } from "./icon";
 import { SearchIcon } from "./icons";
 import { INPUT_BOX } from "./styles";
 
-/** Search box at the top of a panel, with buttons that appear while the pointer is over the panel (`group/panel`). */
 export const SearchHeader = (props: { label: string; query: string; onQueryChange: (query: string) => void; children?: JSX.Element }) => (
   <div class="flex shrink-0 items-center justify-between gap-0.5 px-1 pt-1 pb-px text-[13px] text-neutral-400">
     <label

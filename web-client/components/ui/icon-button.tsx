@@ -7,13 +7,11 @@ import { FOCUS_RING } from "./styles";
 type IconButtonProps = Omit<ComponentProps<"button">, "class"> & {
   icon: IconShape;
   label: string;
-  /** Set on buttons that switch something on and off. */
   active?: boolean;
   activeClass?: string;
   class?: string;
 };
 
-/** Standard 28px icon button, as high as the controls in headers, toolbars, the rail and dialogs. */
 export function IconButton(props: IconButtonProps) {
   const others = omit(props, "icon", "label", "active", "activeClass", "class");
   return (

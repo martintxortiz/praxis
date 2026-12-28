@@ -5,16 +5,12 @@ import { CheckboxControl, FieldRow, SegmentedControl, type Option } from "@/comp
 import { BARE_INPUT, INPUT, INPUT_BOX, PANEL_FIELD } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 
-/** Rows of the properties panel. Each edits one property of everything that is selected. */
-
 interface FieldProps<T> {
   readonly label: string;
-  /** The value of every selected item that has the property. */
   readonly values: readonly T[];
   readonly onChange: (value: T) => void;
 }
 
-/** The value they all have, or undefined when they differ. */
 export const commonValue = <T,>(values: readonly T[]): T | undefined => (values.every((value) => value === values[0]) ? values[0] : undefined);
 
 export function TextRow(props: FieldProps<string> & { placeholder?: string }) {
@@ -51,7 +47,6 @@ export function CheckboxRow(props: FieldProps<boolean>) {
 
 export const ChoiceRow = <T extends string>(
   props: Omit<FieldProps<T>, "values"> & {
-    /** Null for items that match none of the options. */
     values: readonly (T | null)[];
     options: readonly Option<T>[];
   },
@@ -79,10 +74,8 @@ export function ColorRow(
   );
 }
 
-/** Arrow keys change the number by `step`, or by `fastStep` with Shift. Out-of-range numbers are corrected by the property itself. */
 export function NumberRow(props: FieldProps<number> & { unit?: string; step?: number; fastStep?: number; children?: JSX.Element }) {
   const id = createUniqueId();
-  /** What is being typed, which is not always a valid number. */
   const [draft, setDraft] = createSignal<string | null>(null);
   const value = createMemo(() => commonValue(props.values));
   const unit = () => props.unit ?? "px";

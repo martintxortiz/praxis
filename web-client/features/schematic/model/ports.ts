@@ -16,8 +16,6 @@ import {
   type Side,
 } from "./geometry.ts";
 
-/** Ports are the places on a widget's outline where connections attach. */
-
 export interface PlacedWidget {
   readonly widget: Widget;
   readonly rect: Rect;
@@ -25,7 +23,6 @@ export interface PlacedWidget {
 export type Placement = ReadonlyMap<string, PlacedWidget>;
 export type Routes = ReadonlyMap<string, readonly Point[]>;
 
-/** Where everything is on the canvas right now. */
 export interface Layout {
   readonly placed: Placement;
   readonly routes: Routes;
@@ -34,7 +31,6 @@ export interface Layout {
 export const placeWidgets = (widgets: readonly Widget[]): Placement =>
   new Map(widgets.map((widget) => [widget.id, { widget, rect: rectOf(widget) }]));
 
-/** The axis that positions along a side are measured on. */
 export const axisAlong = (side: Side): Axis => otherAxis(axisOfDirection(OUTWARD[side]));
 
 export const defaultPortT = (widget: Widget, side: Side) => definitionOf(widget.kind).portPosition?.(widget, side) ?? 0.5;
@@ -42,7 +38,6 @@ export const defaultPortT = (widget: Widget, side: Side) => definitionOf(widget.
 export const portRadius = (widget: Widget): number =>
   definitionOf(widget.kind).portRadius?.(widget) ?? ("borderRadius" in widget ? widget.borderRadius : 0);
 
-/** An end at `t` along a side, leaving `t` out when it is the default port. */
 export function widgetEnd(widget: Widget, side: Side, t: number | undefined): WidgetEnd {
   if (t === undefined) return { widgetId: widget.id, side };
   const rounded = clamp(roundTo(t, 4), 0.01, 0.99);
@@ -50,7 +45,6 @@ export function widgetEnd(widget: Widget, side: Side, t: number | undefined): Wi
   return isDefault ? { widgetId: widget.id, side } : { widgetId: widget.id, side, t: rounded };
 }
 
-/** The point at `t` along a side, following rounded corners. */
 export function pointOnSide(rect: Rect, side: Side, t: number, cornerRadius = 0): Point {
   const axis = axisAlong(side),
     cross = otherAxis(axis);
@@ -66,19 +60,15 @@ export function pointOnSide(rect: Rect, side: Side, t: number, cornerRadius = 0)
 const portPoint = ({ widget, rect }: PlacedWidget, { side, t = defaultPortT(widget, side) }: WidgetEnd) =>
   pointOnSide(rect, side, t, portRadius(widget));
 
-/** One end of a route: the shape it leaves, and in which direction. */
 export interface RouteEnd {
   readonly point: Point;
   readonly out: Point;
-  /** Where it leaves the bounding box of its widget, which is not `point` when the corners are rounded. */
   readonly edge: Point;
-  /** Empty for junctions and loose ends. */
   readonly rect: Rect;
 }
 
 export const freeEnd = (point: Point, side: Side): RouteEnd => ({ point, out: OUTWARD[side], edge: point, rect: { ...point, width: 0, height: 0 } });
 
-/** Where a connection end is. A junction leaves its line on the side that faces where the route goes next. */
 export interface AttachedEnd {
   readonly point: Point;
   readonly facing: (next: Point) => RouteEnd;
@@ -104,10 +94,8 @@ export const endPoint = (end: ConnectionEnd, layout: Layout): Point | null => at
 
 export const endsOf = (connections: readonly Connection[]): ConnectionEnd[] => connections.flatMap(({ from, to }) => [from, to]);
 
-/** The four default ports of a widget plus any other place where a connection is already attached. */
 export function widgetPorts(placed: PlacedWidget, connections: readonly Connection[]): { end: WidgetEnd; point: Point }[] {
   const ends: WidgetEnd[] = SIDES.map((side) => ({ widgetId: placed.widget.id, side }));
-  // Without a list of all ends, because this runs for every selected widget in every frame.
   for (const connection of connections) {
     for (const end of [connection.from, connection.to]) {
       if (isTap(end) || end.widgetId !== placed.widget.id || end.t === undefined) continue;
@@ -118,7 +106,6 @@ export function widgetPorts(placed: PlacedWidget, connections: readonly Connecti
   return ends.map((end) => ({ end, point: portPoint(placed, end) }));
 }
 
-/** Every place where connections join, listing junctions that overlap only once. */
 export function junctions(connections: readonly Connection[], layout: Layout): { end: TapEnd; point: Point }[] {
   const found: { end: TapEnd; point: Point }[] = [];
   for (const end of endsOf(connections).filter(isTap)) {

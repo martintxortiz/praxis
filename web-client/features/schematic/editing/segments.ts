@@ -17,22 +17,16 @@ import { SCREEN } from "../model/style.ts";
 import { STUB, TOUCH, simplify } from "../routing/router.ts";
 import { mergeGuides, routeStops, type Guide, type Stop } from "./snapping.ts";
 
-/** Reshaping a selected connection by dragging one of its straight segments sideways. */
-
 export interface Segment {
   readonly index: number;
-  /** The direction it runs in. It can be dragged along the other axis. */
   readonly axis: Axis;
-  /** Where the handle is shown. */
   readonly middle: Point;
 }
 
 const MIN_LENGTH = 18;
 const HANDLE_MARGIN = 5;
-/** Distance kept from widgets when a segment is pushed past them. */
 const CLEARANCE = 6;
 
-/** The segments that are long enough on screen to grab. */
 export function draggableSegments(route: readonly Point[], scale: number): Segment[] {
   return route.slice(1).flatMap((b, index) => {
     const a = route[index];
@@ -41,7 +35,6 @@ export function draggableSegments(route: readonly Point[], scale: number): Segme
   });
 }
 
-/** The segment under the pointer. Handles win over the line itself; the area around the line's ends is left free. */
 export function segmentAt(route: readonly Point[], point: Point, scale: number, strokeWidth: number): Segment | null {
   const segments = draggableSegments(route, scale);
   const reachAlong = (SCREEN.segmentHandleLength / 2 + HANDLE_MARGIN) / scale;
@@ -59,7 +52,6 @@ export function segmentAt(route: readonly Point[], point: Point, scale: number, 
   return lowestBy(segments, distanceTo, SCREEN.hitTolerance / scale + strokeWidth / 2) ?? null;
 }
 
-/** The corners of the route after moving one segment to `position`. Segments at the ends stay attached by a short stub. */
 function moveSegment(route: readonly Point[], index: number, axis: Axis, position: number): Point[] {
   const a = route[index],
     b = route[index + 1];
@@ -72,7 +64,6 @@ function moveSegment(route: readonly Point[], index: number, axis: Axis, positio
   const moved = (p: Point): Point => ({ ...p, [axis]: position });
   const stubLength = Math.min(STUB, length * (isFirst && isLast ? 1 / 4 : 1 / 3));
   const direction = otherAxis(axis);
-  /** Rounded along the line only, because the line would be slanted otherwise. */
   const stub = (from: Point, to: Point): Point => ({
     ...from,
     [direction]: Math.round(from[direction] + Math.sign(to[direction] - from[direction]) * stubLength),
@@ -82,14 +73,12 @@ function moveSegment(route: readonly Point[], index: number, axis: Axis, positio
   return simplify([...before, ...after]).slice(1, -1);
 }
 
-/** What a dragged segment lines up with and has to avoid. */
 interface SegmentSurroundings {
   readonly widgetRects: readonly Rect[];
   readonly visibleRects: readonly Rect[];
   readonly otherRoutes: readonly (readonly Point[])[];
 }
 
-/** Drags one segment of `route` sideways to `target`. `reach` is how close it must be to line up with something. */
 export function dragSegment(
   route: readonly Point[],
   index: number,
@@ -118,7 +107,6 @@ export function dragSegment(
 
   const closestStop = (among: readonly Stop[], to: number) =>
     reach > 0 ? lowestBy(among, ({ position }) => Math.abs(position - to), reach)?.position : undefined;
-  // Where the segment forms one straight line with what comes before or after it. These go first, to not leave a tiny bend.
   const isEnd = index === 0 || index === route.length - 2;
   const straight = [route[index - 1], route[index + 2], ...(isEnd ? [route[index]] : [])]
     .filter((p) => p !== undefined)
@@ -132,7 +120,6 @@ export function dragSegment(
     return { waypoints, guides: isLinedUp(position) ? alignmentGuide([start, ...waypoints, end], axis, position, stops) : [] };
   }
 
-  // Blocked: use the closest position that clears the widgets, preferably with some space.
   const edges = (gap: number) => widgetRects.flatMap((r) => [Math.round(r[axis] - gap), Math.round(r[axis] + r[LENGTH[axis]] + gap)]);
   for (const candidates of [[route[index][axis], ...edges(CLEARANCE)], edges(1)]) {
     for (const candidate of candidates.map(straighten).sort((a, b) => Math.abs(a - target) - Math.abs(b - target))) {
@@ -152,11 +139,9 @@ function alignmentGuide(route: readonly Point[], axis: Axis, position: number, s
   return mergeGuides([{ axis, position, anchors: [...own, ...matching] }]).filter((guide) => guide.anchors.length >= 2);
 }
 
-/** Whether the new route runs through a widget. Leaving a widget that covers one of the ends is fine. */
 function crossesWidgets(route: readonly Point[], original: readonly Point[], widgetRects: readonly Rect[]): boolean {
   const last = route.length - 1,
     originalLast = original.length - 1;
-  /** The line still leaves this end in the same direction as before. */
   const isSameExit = (end: Point, next: Point, originalNext: Point) => {
     const axis: Axis = Math.abs(originalNext.y - end.y) <= 0.75 ? "x" : "y";
     const isSideways = Math.abs(next.y - end.y) <= 0.75;

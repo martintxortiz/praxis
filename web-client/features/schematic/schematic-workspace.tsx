@@ -8,10 +8,6 @@ import { EditorFrame } from "./editor-frame";
 import { saveWorkspace } from "./save";
 import { sendFromSchematic } from "./send-command";
 
-/**
- * Schematics opened since the page was loaded, so that recent changes, the undo history and the zoom are still there
- * when the user returns to one.
- */
 const opened = new Map<string, CanvasView>();
 
 function openSchematic(node: StoredNode): CanvasView {
@@ -22,7 +18,6 @@ function openSchematic(node: StoredNode): CanvasView {
   return view;
 }
 
-/** Shows one schematic. Newer versions of the node come in through `props.node`. */
 export function SchematicWorkspace(props: { node: StoredNode }) {
   const view = untrack(() => openSchematic(props.node));
   return (

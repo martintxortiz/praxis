@@ -21,19 +21,16 @@ const GUIDE_DISPLAY_MS = 900;
 const ZOOM_STEP = 1.25;
 const ADD_STEP = 20;
 
-/** Shows a schematic on a canvas element: the visible part, what the pointer is over, and the drag in progress. */
 export class CanvasView implements EditorView {
   readonly editor: SchematicEditor;
   viewport: Viewport = { x: 0, y: 0, scale: 1 };
   size: Size = { width: 0, height: 0 };
 
-  // What is drawn on top of the schematic.
   hover: Hover | null = null;
   guides: readonly Guide[] = [];
   marquee: Rect | null = null;
   draft: Draft | null = null;
   draggedSegment: number | null = null;
-  /** Where the control that has the keyboard focus is. */
   focused: (() => Rect | null) | null = null;
 
   private canvas: HTMLCanvasElement | null = null;
@@ -53,7 +50,6 @@ export class CanvasView implements EditorView {
     this.send = send;
   }
 
-  /** Starts drawing and listening. Returns the function that stops it. */
   mount(canvas: HTMLCanvasElement, confirmPaste: ConfirmPaste): () => void {
     this.canvas = canvas;
     const listening = new AbortController();
@@ -69,7 +65,6 @@ export class CanvasView implements EditorView {
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
     const stopWatchingTheme = subscribeTheme(() => this.redraw());
     this.handleEditorChange();
-    // Text was measured with a fallback font if the real one was not loaded yet.
     void loadFont().then(() => {
       if (!signal.aborted) this.refresh();
     });
@@ -90,7 +85,6 @@ export class CanvasView implements EditorView {
     };
   }
 
-  /** Measures and draws everything again, after something outside the document changed. */
   refresh() {
     this.editor.forgetLayout();
     this.redraw();
@@ -114,7 +108,6 @@ export class CanvasView implements EditorView {
     if (this.canvas && this.size.width > 0) drawCanvas(this.canvas, this);
   };
 
-  /** Keeps the schematic in the same place on screen when panels beside the canvas open or close. */
   private resize(canvas: HTMLCanvasElement) {
     const { left, top, width, height } = canvas.getBoundingClientRect();
     if (width <= 0 || height <= 0) return;
@@ -125,10 +118,8 @@ export class CanvasView implements EditorView {
     this.screenPosition = { x: left, y: top };
     this.size = { width, height };
     if (this.frame !== null) cancelAnimationFrame(this.frame);
-    this.draw(); // Straight away, because resizing a canvas clears it.
+    this.draw();
   }
-
-  // Coordinates and zoom
 
   private toScreen({ clientX, clientY }: Pick<PointerInput, "clientX" | "clientY">): Point {
     const { left, top } = this.canvas?.getBoundingClientRect() ?? { left: 0, top: 0 };
@@ -152,7 +143,7 @@ export class CanvasView implements EditorView {
     e.preventDefault();
     this.guides = [];
     this.setViewport(applyWheel(this.viewport, e, this.toScreen(e)));
-    if (this.pointer) this.drag?.move(this.pointer); // What is dragged stays under the pointer.
+    if (this.pointer) this.drag?.move(this.pointer);
   }
 
   zoom(direction: "in" | "out") {
@@ -169,7 +160,6 @@ export class CanvasView implements EditorView {
     if (bounds) this.setViewport(fitTo(bounds, this.size, scope === "all" ? { padding: 48, maxScale: 1.5 } : { padding: 64, maxScale: 2 }));
   }
 
-  /** Outlines what has the keyboard focus, and brings it into view. */
   showFocus(rectOf: (() => Rect | null) | null) {
     this.focused = rectOf;
     const rect = rectOf?.();
@@ -181,7 +171,6 @@ export class CanvasView implements EditorView {
     this.canvas?.focus();
   }
 
-  /** Adds an asset in the middle of the screen, or a little further when there already is one. */
   addAsset(asset: DraggedAsset) {
     const { widgets } = this.editor.getState().document;
     const widget = createAsset(asset, centerOf(this.visible));
@@ -191,7 +180,6 @@ export class CanvasView implements EditorView {
     this.editor.add({ widgets: [{ ...widget, x, y }], connections: [] });
   }
 
-  /** Moves the selection and briefly shows what it lines up with. */
   nudge(by: Point) {
     const { document, selectedIds } = this.editor.getState();
     const plan = planMove(this.editor.layout, document.connections, selectedIds, this.visible);
@@ -205,30 +193,24 @@ export class CanvasView implements EditorView {
     }, GUIDE_DISPLAY_MS);
   }
 
-  // Pointer
-
   get isDragging() {
     return this.drag !== null;
   }
 
-  /** While space is held, dragging moves the view instead of the schematic. */
   get isPanning() {
     return this.isSpaceHeld || !this.editor.getState().isEditing;
   }
 
-  /** Where the user points to read a value, such as on a chart. */
   get readingPoint(): Point | null {
     return this.pointer && !this.drag && !this.editor.getState().isEditing ? this.toCanvas(this.pointer) : null;
   }
 
-  /** What a click does while the schematic is not being edited, such as opening a valve. */
   clickActionAt(pointer: PointerInput): (() => void) | null {
     const isViewing = !this.editor.getState().isEditing && !this.isSpaceHeld;
     const found = isViewing && controlAt(this.editor, this.toCanvas(pointer), this.viewport.scale);
     return found ? () => this.pressControl(found.widgetId, found.control) : null;
   }
 
-  /** Commands leave the schematic as it is, so what it shows only changes when the device reports it. */
   pressControl(widgetId: string, control: Control) {
     if ("send" in control) this.send(control.send);
     else this.editor.edit(control.change, new Set([widgetId]));
@@ -267,7 +249,6 @@ export class CanvasView implements EditorView {
       this.pointer = pointer;
       hasMoved ||= screenDistance(start, pointer) > CLICK_TOLERANCE;
       if (!hasMoved) return;
-      // Not before the first move, so that ports do not flicker on a click.
       if (this.drag) this.drag.hidesPorts = drag.hidesPorts ?? false;
       drag.move(pointer);
       this.redraw();
@@ -289,7 +270,6 @@ export class CanvasView implements EditorView {
     this.redraw();
   }
 
-  /** Stops following the pointer and removes everything that was only shown during the drag. */
   private endDrag() {
     if (!this.drag) return;
     this.drag.stop();
@@ -299,9 +279,6 @@ export class CanvasView implements EditorView {
     this.marquee = this.draft = this.draggedSegment = null;
   }
 
-  // Keyboard
-
-  /** Space is held to pan. */
   setSpaceHeld(isHeld: boolean) {
     if (isHeld === this.isSpaceHeld) return;
     this.isSpaceHeld = isHeld;
@@ -314,7 +291,6 @@ export class CanvasView implements EditorView {
     void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? null, centerOf(this.visible), { confirmPaste });
   }
 
-  /** Pastes from the menu. Without access to the clipboard, only what was copied in this window can be pasted. */
   async pasteAt(point: Point) {
     await this.editor.pasteText(await readClipboard(), point, { at: point });
   }

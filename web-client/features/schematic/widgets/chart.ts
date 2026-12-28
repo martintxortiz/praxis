@@ -13,21 +13,12 @@ import { CURVES, drawPlot, sampleAt, type PlacedPlot, type PlotCurve } from "./p
 import { fixedRange } from "./plot-scale.ts";
 import { isStale, sourceFields, staleMs } from "./source.ts";
 
-/**
- * Colours of new curves, in this order, which keeps neighbours apart for people who are colour blind too.
- * There is no amber or red, which mean caution and warning on a flight display and in the event bar.
- * The first is brighter than the accent colour, which is too dark for a thin line on a card.
- */
 const CURVE_COLORS = ["#6b9bff", "#58a92c", "#d060b8", "#7d8f1c", "#8a5fe2", "#00a59b", "#4b7fd0"] as const;
-/** With more, there would be no colours left that are easy to tell apart. */
 export const MAX_CURVES = CURVE_COLORS.length;
-/** The legend keeps room for this many characters of each value, so that it keeps its width while the values change. */
 const VALUE_LENGTH = 7;
-/** A longer unit goes in the legend, because on the axis it would take too much room from the plot. */
 const MAX_AXIS_UNIT = 5;
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
-/** How far back a chart can go, in milliseconds. */
 export const TIME_RANGES = {
   "10s": 10 * SECOND,
   "30s": 30 * SECOND,
@@ -42,24 +33,20 @@ export const SCALES = ["auto", "fixed"] as const;
 
 const curveFields = {
   ...sourceFields,
-  /** Shown instead of the key of the channel. */
   name: text(),
   lineColor: color(CURVE_COLORS[0]),
   lineWidth: number(1.5, LIMITS.lineWidth, 2),
   curve: choice(CURVES, "linear"),
-  /** A hidden curve stays in the legend and keeps its samples, so that it is complete when it is shown again. */
   isVisible: flag(true),
 };
 export type ChartCurve = ValuesOf<typeof curveFields>;
 
-/** Adds a curve without a channel, in the first colour that is not used yet. */
 export function withNewCurve(curves: readonly ChartCurve[]): readonly ChartCurve[] {
   if (curves.length >= MAX_CURVES) return curves;
   const lineColor = CURVE_COLORS.find((candidate) => curves.every((curve) => curve.lineColor !== candidate));
   return [...curves, readFields(curveFields, { lineColor })];
 }
 
-/** Adds a curve for each channel that has none yet, for as long as there is room. Curves without a channel are used first. */
 export function withChannels(
   curves: readonly ChartCurve[],
   channels: readonly { readonly key: string; readonly name: string }[],
@@ -76,22 +63,18 @@ export function withChannels(
 
 export const curveName = ({ name, channel }: ChartCurve) => name || channel || "No channel";
 
-/** What a chart without a label is called. */
 export const defaultTitle = ([first, ...others]: readonly ChartCurve[]) => (others.length === 0 && first.channel ? curveName(first) : "Chart");
 
-/** Lines of the recent values of telemetry channels, which move along with the time. */
 export const chartWidget = defineWidget({
   kind: "chart",
   name: "Chart",
   folder: "Telemetry",
   fields: {
     ...titledCardFields,
-    /** Without it, the legend only appears while the user points at the chart. */
     showLegend: flag(true),
     width: number(360, LIMITS.widgetSize),
     height: number(200, LIMITS.widgetSize),
     timeRange: choice(Object.keys(TIME_RANGES) as TimeRange[], "1m"),
-    /** A fixed scale goes from `minValue` to `maxValue`. */
     valueScale: choice(SCALES, "auto"),
     minValue: number(0, LIMITS.channelValue, 6),
     maxValue: number(100, LIMITS.channelValue, 6),
@@ -125,7 +108,6 @@ export const chartWidget = defineWidget({
     const plotted = visible.flatMap((curve): PlottedCurve[] => {
       const history = curve.channel ? channelHistory.get(curve.channel, TIME_RANGES[w.timeRange]) : undefined;
       if (!history?.values.some((value) => value !== null)) return [];
-      // Samples of a long time range are further apart than they were measured, by almost two steps at most.
       const maxGap = Math.max(staleMs(curve), history.step * 2);
       return [{ history, lineColor: curve.lineColor, lineWidth: curve.lineWidth, curve: curve.curve, maxGap, source: curve }];
     });
@@ -140,7 +122,6 @@ export const chartWidget = defineWidget({
     if (w.showLegend || reading) drawLegend(painter, w, rect, reading);
   },
 
-  /** Pressing a curve in the legend shows or hides it. */
   controls: (w, rect) =>
     (w.showLegend ? legendRows(w, rect) : []).slice(0, namedCount(w, rect)).map((row, index) => ({
       label: curveName(w.curves[index]),
@@ -158,36 +139,30 @@ interface ChartLook {
 
 type PlottedCurve = PlotCurve & { readonly source: ChartCurve };
 
-/** The value of each curve at the time that the user points to. */
 type Reading = ReadonlyMap<ChartCurve, string>;
 
 const axisFontSize = (size: SizePreset) => scaled(10, size);
 
-/** The plot with its axes. */
 function plotArea({ size, showLabel }: ChartLook, rect: Rect): Rect {
   const { padY, titleHeight } = cardMetrics(size);
   const top = showLabel ? padY + titleHeight : 0;
   return { x: rect.x, y: rect.y + top, width: rect.width, height: Math.max(0, rect.height - top) };
 }
 
-/** "%" directly follows its number, other units after a space. */
 const unitSuffix = (unit: string) => (unit && unit !== "%" ? ` ${unit}` : unit);
 
-/** What to write behind the values of the axis: the unit, when all curves have the same one. Otherwise the legend shows the units. */
 function axisUnit(curves: readonly ChartCurve[]): string {
   const units = new Set(curves.flatMap(({ channel }) => (channel ? [channelUnits.get(channel)] : [])));
   const [unit = ""] = units;
   return units.size === 1 && unit.length <= MAX_AXIS_UNIT ? unitSuffix(unit) : "";
 }
 
-/** Where each curve is in the legend, in the top left corner of the plot. The last row says how many did not fit. */
 function legendRows(w: ChartLook, rect: Rect): readonly Rect[] {
   const { size, curves } = w;
   const fontSize = axisFontSize(size);
   const { padX } = cardMetrics(size);
   const area = plotArea(w, rect);
   const height = scaled(17, size);
-  // The plot has room for half a label above it, and for the times below it.
   const count = clamp(Math.floor((area.height - fontSize * 3) / height), 1, curves.length);
   const names = Math.max(...curves.map((curve) => curveName(curve).length));
   const units = axisUnit(curves) ? 0 : Math.max(...curves.map(({ channel }) => unitSuffix(channelUnits.get(channel)).length));
@@ -195,13 +170,11 @@ function legendRows(w: ChartLook, rect: Rect): readonly Rect[] {
   return Array.from({ length: count }, (_, index) => ({ x: rect.x + padX, y: area.y + fontSize + index * height, width, height }));
 }
 
-/** How many curves have a row of their own. */
 function namedCount(w: ChartLook, rect: Rect): number {
   const rows = legendRows(w, rect).length;
   return rows < w.curves.length ? rows - 1 : rows;
 }
 
-/** Name and value of every curve, on one panel in the plot. Values are the live ones, unless there is a reading. */
 function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading | null) {
   const colors = canvasColors();
   const { curves, size } = w;
@@ -235,7 +208,6 @@ function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading
   });
 }
 
-/** Marks the time that the user points to, and returns the values at that time. */
 function drawPointer(painter: Painter, curves: readonly PlottedCurve[], plot: PlacedPlot, size: SizePreset): Reading | null {
   const colors = canvasColors();
   const { ctx, pointer, scale } = painter;
@@ -257,7 +229,6 @@ function drawPointer(painter: Painter, curves: readonly PlottedCurve[], plot: Pl
   }
   ctx.restore();
 
-  // The time takes the place of the labels of the axis behind it.
   const fontSize = axisFontSize(size);
   const text = new Date(time).toISOString().slice(11, 23);
   const width = textWidth(text, fontSize) + fontSize;

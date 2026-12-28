@@ -12,20 +12,15 @@ import { labelFields, outsideLabel } from "./outside-label.ts";
 const VALVE_COLORS = { open: "#4caf50", closed: "#f84d4d" };
 const MIN_SIDE = LIMITS.widgetSize[0];
 
-/** Length on the canvas of a symbol whose natural size is 40, for each size preset. */
 const PRESET_LENGTH: Record<SizePreset, number> = { xs: 24, sm: 32, md: 40, lg: 56, xl: 72 };
 
-/** Whole degrees from 0 to 359. */
 const rotationField: Field<number> = {
   fallback: 0,
   read: (raw) => (isFiniteNumber(raw) ? ((Math.round(raw) % 360) + 360) % 360 : undefined),
 };
-/** Null means "as thick as the drawing's own lines at this size". */
 const optionalStrokeWidth: Field<number | null> = { fallback: null, read: number(0, LIMITS.strokeWidth, 2).read };
-/** User-made symbols are stored inside the widget, so a schematic also works in browsers that do not have them. */
 const embeddedSymbol: Field<SchematicSymbol | null> = { fallback: null, read: (raw) => readSymbol(raw) ?? undefined };
 
-/** A drawing from the symbol library, such as a valve or an engine. */
 export const symbolWidget = defineWidget({
   kind: "symbol",
   name: "Symbol",
@@ -39,7 +34,6 @@ export const symbolWidget = defineWidget({
     height: number(40, LIMITS.widgetSize),
     rotation: rotationField,
     mirror: flag(false),
-    /** Only used by valves, where TRUE means open. */
     ...commandFields,
     fillColor: color(null),
     strokeColor: color(COLORS.line),
@@ -51,7 +45,6 @@ export const symbolWidget = defineWidget({
   contentSize: ({ width, height }) => ({ width, height }),
   minSize: () => ({ width: MIN_SIDE, height: MIN_SIDE }),
 
-  /** Keeps the centre in place when a new size preset or rotation changes the outline. */
   afterEdit(before, after, patch) {
     const symbol = symbolOf(after);
     if (!symbol) return {};
@@ -69,13 +62,11 @@ export const symbolWidget = defineWidget({
     return { strokeWidth, width, height, x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2) };
   },
 
-  /** Endless radius means a circle: it is limited to half the widget's size. */
   portRadius: (w) => (symbolOf(w)?.circularPorts ? Infinity : 0),
 
   portPosition(w, side) {
     const symbol = symbolOf(w);
     if (!symbol || w.rotation % 90 !== 0) return 0.5;
-    // Turn the flow point along with the symbol, one quarter at a time.
     let { x, y } = symbol.flow;
     if (w.mirror) x = 1 - x;
     for (let angle = 0; angle < w.rotation; angle += 90) [x, y] = [1 - y, x];
@@ -89,7 +80,6 @@ export const symbolWidget = defineWidget({
   draw(painter, w, rect) {
     const symbol = symbolOf(w);
     if (!symbol) return;
-    // A valve has no colour while its state is unknown.
     const isOpen = isValve(w) ? reportedState(w) : undefined;
     drawSymbol(painter.ctx, symbol, rect, {
       rotation: w.rotation + (isOpen === false ? 90 : 0),
@@ -115,7 +105,6 @@ interface SymbolShape extends SymbolSource, Size {
 export const symbolOf = (w: SymbolSource) => w.embedded ?? symbolLibrary.get(w.symbolId);
 export const isValve = (w: SymbolSource) => symbolOf(w)?.interactiveState === "valve";
 
-/** The size preset matching the widget's current size, or null after resizing by hand. */
 export function symbolPreset(w: SymbolShape): SizePreset | null {
   const symbol = symbolOf(w);
   if (!symbol) return null;
@@ -144,7 +133,6 @@ function defaultStrokeWidth({ width, height, rotation }: Size & { readonly rotat
   return roundTo((symbol.defaultStrokeWidth * Math.max(width, height)) / Math.max(natural.width, natural.height), 2);
 }
 
-/** Size of the box around a rotated rectangle. Quarter turns are handled apart to keep them exact. */
 function rotatedSize({ width, height }: Size, rotation: number): Size {
   if (rotation % 180 === 0) return { width, height };
   if (rotation % 90 === 0) return { width: height, height: width };
@@ -152,8 +140,6 @@ function rotatedSize({ width, height }: Size, rotation: number): Size {
     sin = Math.abs(Math.sin((rotation * Math.PI) / 180));
   return { width: width * cos + height * sin, height: width * sin + height * cos };
 }
-
-// Drawing
 
 const pathCache = new WeakMap<SvgShape, Path2D>();
 const outlineCache = new WeakMap<SvgDrawing, Path2D>();
@@ -166,7 +152,6 @@ function pathOf(shape: SvgShape): Path2D {
 
 const isOutline = (shape: SvgShape) => shape.isClosed && shape.fill === "none";
 
-/** All closed outlines combined: the area that shows whether a valve is open or closed. */
 function outlinePathOf(drawing: SvgDrawing): Path2D {
   let path = outlineCache.get(drawing);
   if (!path) {
@@ -196,7 +181,6 @@ function drawSymbol(
   const { scale, pivot, offset } = fitSymbol(symbol, rect, style.rotation, strokeWidth);
   if (scale <= 0) return;
 
-  /** Draws in the shape's own coordinates. Line widths are divided by its scale to stay constant on the canvas. */
   const inShape = (shape: SvgShape, draw: (path: Path2D, shapeScale: number) => void) => {
     ctx.save();
     ctx.transform(...shape.matrix);
@@ -221,7 +205,6 @@ function drawSymbol(
   }
 
   if (style.stateColor && outlines.length > 0) {
-    // Dark edges inside the coloured area keep the symbol's own lines readable on it.
     const area = outlinePathOf(symbol.drawing);
     const edge = Math.max(0.5, strokeWidth * 0.35) * 2;
     ctx.save();
@@ -266,7 +249,6 @@ function drawSymbol(
   ctx.restore();
 }
 
-/** Largest scale at which the drawing and its line width fit in `rect`, keeping the flow point on the connection ports. */
 function fitSymbol(symbol: SchematicSymbol, rect: Rect, rotation: number, strokeWidth: number) {
   const { bounds } = symbol.drawing;
   if (rotation % 90 !== 0) {
@@ -278,7 +260,6 @@ function fitSymbol(symbol: SchematicSymbol, rect: Rect, rotation: number, stroke
   const { width, height } = rotatedSize(rect, rotation);
   const { flow } = symbol;
   const pivot = symbol.flowOrigin ?? centerOf(bounds);
-  /** Scale that fits `length` of drawing into `room` on one side of the flow point. */
   const fit = (room: number, length: number) => (length > 1e-6 ? Math.max(0, room - strokeWidth / 2) / length : Infinity);
   return {
     scale: Math.min(

@@ -16,7 +16,6 @@ const CONTENT = {
     { id: "branch", from: tap("main", 0.5), to: at("c", "top") },
   ],
 };
-/** Texts of the messages shown to the user since the last `takeToasts`. */
 let toasts = [];
 const takeToasts = () => toasts.splice(0).map((toast) => toast.text);
 const open = (content = CONTENT, save = async () => ({ ok: true, value: "2" })) =>
@@ -121,7 +120,7 @@ test("view mode ignores ordinary text and cancelling a paste leaves the schemati
   assert.equal(requests.length, 0);
   await target.pasteText(text, center, { confirmPaste });
   assert.equal(requests.length, 1);
-  requests.pop(); // Cancel discards the pending action.
+  requests.pop();
   assert.equal(target.getState().isEditing, false);
   assert.deepEqual(idsIn(target), []);
   assert.deepEqual(takeToasts(), []);
@@ -281,7 +280,6 @@ test("adding a tile and giving it a place is one step, and both are saved", asyn
   const editor = openGrid({ components: [chart("a")], layout: LAYOUT }, async (content) => (saved.push(content), { ok: true, value: "2" }));
   editor.setEditing(true);
   const placed = { ...LAYOUT, width: 900 };
-  // Like `GridView`, which gives a new tile its place while the editor tells it about the change.
   const stop = editor.subscribe(() => {
     const { document } = editor.getState();
     if (document.widgets.length === 2 && document.layout !== placed) editor.amend({ ...document, layout: placed });

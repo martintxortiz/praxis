@@ -14,10 +14,6 @@ const MIXED_SWATCH = "linear-gradient(135deg, #525252 50%, #262626 50%)";
 const NONE_SWATCH = "linear-gradient(135deg, transparent 44%, #525252 44%, #525252 56%, transparent 56%)";
 const THUMB = "pointer-events-none absolute rounded-[1px] border border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]";
 
-/**
- * Greys, then one hue per column: red, orange, amber, yellow, green, teal, cyan, blue, violet, magenta.
- * Each column fades in even OKLab steps, from the pure color to its palest tint.
- */
 const PRESETS = [
   ["#ffffff", "#dbdbdb", "#b8b8b8", "#9c9c9c", "#808080", "#636363", "#464646", "#222222", "#141414", "#000000"],
   ["#ff0000", "#ff6a00", "#ffbf00", "#ffff00", "#00ff00", "#00ffb3", "#00ffff", "#0080ff", "#8000ff", "#ff00ff"],
@@ -31,7 +27,6 @@ const unit = (n: number) => clamp(n, 0, 1);
 
 type ElementEvent<E extends Event> = E & { readonly currentTarget: HTMLElement };
 
-/** Follows the pointer while it is pressed. Reports its position as fractions of the element's size. */
 function dragHandlers(onMove: (x: number, y: number) => void) {
   const report = (e: ElementEvent<PointerEvent>) => {
     const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
@@ -50,7 +45,6 @@ function dragHandlers(onMove: (x: number, y: number) => void) {
   };
 }
 
-/** Which way an arrow key points, as [right, up]. */
 function arrowDirection(e: KeyboardEvent): [number, number] | null {
   const direction = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as const)[e.key];
   if (!direction) return null;
@@ -60,9 +54,7 @@ function arrowDirection(e: KeyboardEvent): [number, number] | null {
 
 function Slider(props: {
   label: string;
-  /** From 0 to 1. */
   value: number;
-  /** What a value of 1 is called, such as 360 degrees. The steps use the same unit. */
   max: number;
   unit: string;
   step: number;
@@ -102,12 +94,10 @@ function Slider(props: {
   );
 }
 
-/** A hex code cannot tell the hue of a grey, so that comes from the previous color. */
 const withKnownHue = (color: Hsva, previous: Hsva | undefined): Hsva => (color.s === 0 && previous ? { ...color, h: previous.h } : color);
 
 function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: string) => void }) {
   const presets = createUniqueId();
-  /** What was picked is kept for as long as it matches `value`, because hex codes are less precise. */
   const [color, setColor] = createSignal<Hsva>((previous) =>
     previous && hsvaToHex(previous) === normalizeHexColor(props.value) ? previous : withKnownHue(hexToHsva(props.value), previous),
   );
@@ -161,7 +151,6 @@ function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: str
         fastStep={15}
         thumbColor={hueColor()}
         style={{ background: RAINBOW }}
-        // Past either end it continues at the other one. Dragging can reach 1 itself.
         onChange={(hue) => pick({ h: (hue < 0 || hue > 1 ? (hue + 1) % 1 : hue) * 360 })}
       />
       <Slider
@@ -199,19 +188,14 @@ function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: str
   );
 }
 
-/** Text field for a hex colour, with a swatch that opens the picker. */
 export function ColorField(props: {
   id: string;
   label: string;
-  /** Null means no colour, undefined means that the edited items differ. */
   value: string | null | undefined;
-  /** Where the picker starts when there is no colour yet. */
   fallback: string;
   canClear: boolean;
-  /** Called with an empty string when the colour is cleared. */
   onChange: (value: string) => void;
 }) {
-  /** What is being typed, which is not always a valid color. */
   const [draft, setDraft] = createSignal<string | null>(null);
   const change = (next: string) => {
     setDraft(null);

@@ -11,12 +11,11 @@ axum = { version = "0.8", features = ["macros", "ws"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 dotenvy = "0.15"
 futures-util = { version = "0.3", features = ["sink"] }
-password-auth = "2" # Argon2id with the settings that OWASP recommends
+password-auth = "2"
 rand = "0.10"
 serde = { version = "1", features = ["derive", "rc"] }
-# Without float_roundtrip, a parsed number may differ from the measured one in its last digit.
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
-sha2 = "0.10" # the version that sqlx uses
+sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "json", "macros", "postgres", "runtime-tokio", "tls-rustls-ring", "uuid"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
@@ -26,7 +25,6 @@ uuid = { version = "1", features = ["serde", "v4"] }
 [lints.rust]
 unsafe_code = "forbid"
 
-# Whatever can stop the program has to be handled where it happens. Tests are exempt, see clippy.toml.
 [lints.clippy]
 expect_used = "deny"
 indexing_slicing = "deny"
@@ -36,4 +34,4 @@ unwrap_used = "deny"
 [profile.release]
 codegen-units = 1
 lto = "thin"
-overflow-checks = true # a number that does not fit is an error, and never a wrong value
+overflow-checks = true

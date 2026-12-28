@@ -24,35 +24,23 @@ import { subscribeTheme } from "@/lib/theme";
 import { lowestBy } from "@/lib/values";
 import { TileCanvas } from "./tile-canvas";
 
-/** The name of the one component that Dockview renders in every tile. */
 export const TILE = "tile";
-/** Tiles do not use the position of their widget. Only a schematic does, after a tile was copied to it. */
 const ORIGIN: Point = { x: 0, y: 0 };
 const SAVE_DELAY_MS = 250;
 
-/** Lets the pointer through to the tiles until the drag ends, because only the tiles know what can be dropped where. */
 const releaseGrips = (element: Element) => element.closest("[data-tiles]")?.setAttribute("data-dragging", "");
 
-/** Asks the user to enable edit mode, and then does what they wanted. */
 type Ask = (confirm: () => void, channels?: readonly DraggedChannel[]) => void;
 
-/** What a tile is called for screen readers, and while it is dragged. */
 export const tileTitle = (widget: Widget) => widget.label || (widget.kind === "chart" ? defaultTitle(widget.curves) : titleOf(widget));
 
-/**
- * Shows a grid with Dockview, which divides the page into tiles and lets the user move and resize them.
- * The editor owns the document. Changes of the document go to Dockview in `sync`, and what the user does in Dockview comes back in `store`.
- */
 export class GridView implements EditorView {
   readonly editor: SchematicEditor;
   private api: DockviewApi | null = null;
   private readonly tiles = new Map<string, TileCanvas>();
   private readonly channels = new ChannelWatch(() => this.redraw());
-  /** The layout of the document that Dockview shows. */
   private shown: GridLayout | undefined;
-  /** Whether Dockview shows something else since then, because tiles were added or removed. */
   private isRearranged = false;
-  /** Where the next new tile goes. */
   private place: AddPanelPositionOptions | undefined;
   private frame: number | null = null;
 
@@ -60,14 +48,12 @@ export class GridView implements EditorView {
     this.editor = editor;
   }
 
-  /** Call when Dockview is ready, which happens again when the user returns to the page. */
   attach(api: DockviewApi) {
     this.api = api;
     api.onDidMutateLayout(({ origin }) => {
       if (origin === "user") this.store("own step");
       else this.isRearranged = true;
     });
-    // Touch does not send the `dragenter` that `mount` waits for.
     api.onWillDragPanel(({ nativeEvent: { target, type } }) => {
       if (type !== "dragstart" && target instanceof Element) releaseGrips(target);
     });
@@ -75,7 +61,7 @@ export class GridView implements EditorView {
       const dragged = event.getData()?.panelId;
       const target = event.group?.activePanel?.id;
       if (event.position !== "center" || !dragged || !target) return;
-      event.preventDefault(); // Dockview would stack them as tabs.
+      event.preventDefault();
       this.swap(dragged, target);
     });
     api.onUnhandledDragOver((event) => {
@@ -86,7 +72,6 @@ export class GridView implements EditorView {
     this.sync();
   }
 
-  /** Starts drawing and listening. Returns the function that stops it. */
   mount(element: HTMLElement, ask: Ask): () => void {
     const listening = new AbortController();
     const { signal } = listening;
@@ -95,7 +80,6 @@ export class GridView implements EditorView {
     const restoreGrips = () => element.removeAttribute("data-dragging");
     for (const type of ["drop", "dragend", "pointerup"]) window.addEventListener(type, restoreGrips, { capture: true, signal });
     window.addEventListener("keydown", (e) => this.handleKey(e), { signal });
-    // Dockview would close the tile whose grip has the focus, instead of what is selected.
     const keepFromDockview = (e: KeyboardEvent) => {
       if (!["Delete", "Backspace"].includes(e.key) || !(e.target instanceof Element && e.target.closest(".dv-tab"))) return;
       e.stopPropagation();
@@ -120,9 +104,6 @@ export class GridView implements EditorView {
     };
   }
 
-  // Layout
-
-  /** Lets Dockview show the layout of the document. */
   private load() {
     const { api } = this;
     if (!api) return;
@@ -132,23 +113,20 @@ export class GridView implements EditorView {
       if (layout) api.fromJSON({ grid: layout, panels }, { reuseExistingPanels: true });
       else api.clear();
     } catch {
-      api.clear(); // The layout is damaged. `sync` places every tile again.
+      api.clear();
     }
-    // Dockview leaves out tiles without a widget, but not the space they had.
     for (const group of api.groups) if (group.panels.length === 0) api.removeGroup(group);
-    // Grids that were saved when tiles could still be stacked.
     for (const group of api.groups) for (const panel of group.panels.slice(1)) panel.api.moveTo({ group, position: "right" });
     this.shown = layout;
     this.isRearranged = false;
   }
 
-  /** Shows what changed in the document. */
   private readonly sync = () => {
     const { api } = this;
     if (!api) return;
     const { document, isEditing } = this.editor.getState();
     const { widgets, layout } = document;
-    if (layout !== this.shown) this.load(); // After undo and redo, or when someone else changed the grid.
+    if (layout !== this.shown) this.load();
     const ids = new Set(widgets.map(({ id }) => id));
     for (const panel of api.panels) if (!ids.has(panel.id)) api.removePanel(panel);
     for (const widget of widgets) {
@@ -157,7 +135,7 @@ export class GridView implements EditorView {
     }
     this.channels.update(widgets);
     this.redraw();
-    if (this.isRearranged && isEditing) this.store("same step"); // Never while viewing, because opening a grid must not change it.
+    if (this.isRearranged && isEditing) this.store("same step");
   };
 
   private addTile(api: DockviewApi, id: string) {
@@ -166,7 +144,6 @@ export class GridView implements EditorView {
     return api.addPanel({ id, component: TILE, position: place ?? besideLargest(api) });
   }
 
-  /** Makes what Dockview shows part of the document, as a step that can be undone or as a part of the last one. */
   private store(step: "own step" | "same step") {
     if (!this.api) return;
     const layout = this.api.toJSON().grid;
@@ -177,7 +154,6 @@ export class GridView implements EditorView {
     else this.editor.amend(document);
   }
 
-  /** Lets two tiles trade places, sizes included. */
   private swap(a: string, b: string) {
     if (!this.api || a === b) return;
     const layout = JSON.parse(JSON.stringify(this.api.toJSON().grid), (_, value: unknown) =>
@@ -186,10 +162,9 @@ export class GridView implements EditorView {
     this.editor.commit({ ...this.editor.getState().document, layout }, { saveDelay: SAVE_DELAY_MS });
   }
 
-  /** Stores the sizes once the user lets go of a border. Dockview also reports the sizes that change with the window, which must not be stored. */
   private watchResize({ target }: PointerEvent) {
     if (!(target instanceof Element && target.closest(".dv-sash"))) return;
-    releaseGrips(target); // Otherwise the browser also drags the tile that comes under the pointer.
+    releaseGrips(target);
     const sizes = () => JSON.stringify(this.api?.toJSON().grid.root);
     const before = sizes();
     const finished = new AbortController();
@@ -199,8 +174,6 @@ export class GridView implements EditorView {
     };
     for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, finish, { signal: finished.signal });
   }
-
-  // Adding tiles
 
   private add(widgets: readonly Widget[], place?: AddPanelPositionOptions) {
     this.editor.setEditing(true);
@@ -214,13 +187,11 @@ export class GridView implements EditorView {
     if (widget) this.add([widget], place);
   }
 
-  /** Dropped in the middle of a chart, channels become curves of it. Dropped at an edge, they get a chart of their own there. */
   drop({ nativeEvent, position, group }: DockviewDidDropEvent, ask: Ask) {
     const transfer = nativeEvent instanceof DragEvent ? nativeEvent.dataTransfer : null;
     if (!transfer) return;
     const direction = positionToDirection(position);
     const placeOf = (): AddPanelPositionOptions | undefined => {
-      // The group may be gone, when someone else changed the grid while the dialog was open.
       if (group && this.api?.getGroup(group.id)) return direction === "within" ? beside(group) : { referenceGroup: group.id, direction };
       return direction === "within" ? undefined : { direction };
     };
@@ -254,9 +225,6 @@ export class GridView implements EditorView {
       });
   }
 
-  // Drawing
-
-  /** Draws this tile on a canvas. Returns the function that stops it. */
   mountTile(id: string, canvas: HTMLCanvasElement): () => void {
     const tile = new TileCanvas(canvas, () => this.drawTile(id));
     this.tiles.set(id, tile);
@@ -284,9 +252,6 @@ export class GridView implements EditorView {
     if (widget) this.tiles.get(id)?.draw(widget, this.editor.getState().isEditing);
   }
 
-  // Pointer and keyboard
-
-  /** Where the user points to read a value. */
   movePointer(id: string, pointer: Point | null) {
     const tile = this.tiles.get(id);
     const widget = this.widget(id);
@@ -297,7 +262,6 @@ export class GridView implements EditorView {
     this.redraw();
   }
 
-  /** Presses what is at this point, such as a curve in the legend, unless the grid is being edited. */
   press(id: string, point: Point) {
     const widget = this.widget(id);
     const control = widget && !this.editor.getState().isEditing ? this.tiles.get(id)?.controlAt(widget, point) : undefined;
@@ -310,7 +274,6 @@ export class GridView implements EditorView {
     return this.tiles.get(widget.id)?.controlsOf(widget) ?? [];
   }
 
-  /** Outlines what has the keyboard focus. */
   showFocus(id: string, rect: Rect | null) {
     const tile = this.tiles.get(id);
     if (!tile) return;
@@ -331,19 +294,16 @@ export class GridView implements EditorView {
     void this.editor.pasteText(e.clipboardData?.getData("text/plain") ?? null, ORIGIN, { confirmPaste: (paste) => ask(() => void paste()) });
   }
 
-  /** Pastes from the menu. */
   async paste() {
     await this.editor.pasteText(await readClipboard(), ORIGIN);
   }
 }
 
-/** Splits a tile along its longer side, so that both stay easy to read. */
 const beside = ({ id, width, height }: Pick<DockviewGroupPanel, "id" | "width" | "height">): AddPanelPositionOptions => ({
   referenceGroup: id,
   direction: width >= height ? "right" : "below",
 });
 
-/** Undefined for the first tile. */
 function besideLargest(api: DockviewApi): AddPanelPositionOptions | undefined {
   const largest = lowestBy(api.groups, ({ width, height }) => -width * height);
   return largest && beside(largest);

@@ -1,5 +1,3 @@
-"""High-detail fluid, propulsion, and thermal physics simulator for four engineering test rigs."""
-
 from __future__ import annotations
 
 import json
@@ -19,7 +17,6 @@ def _clamp(value: float, lo: float, hi: float) -> float:
 
 
 def _chatter(t: float, amp: float, seed: float = 0.0) -> float:
-    """Multi-harmonic deterministic ripple resembling real transducer & combustion chatter."""
     return amp * (
         0.50 * math.sin(t * 7.3 + seed)
         + 0.30 * math.cos(t * 13.7 + seed * 1.9)
@@ -28,13 +25,10 @@ def _chatter(t: float, amp: float, seed: float = 0.0) -> float:
 
 
 class Showcase:
-    """Drives four fluid/propulsion/thermal test rigs with realistic transients and command response."""
-
     def __init__(self) -> None:
         self.switches: dict[str, bool] = {name: False for name in SWITCHES}
         self._overrides: dict[str, bool] = {}
 
-        # 1. Bipropellant stand states
         self.bp_fuel_fill: float = 80.0
         self.bp_lox_fill: float = 78.0
         self.bp_n2_pct: float = 86.0
@@ -45,7 +39,6 @@ class Showcase:
         self.bp_injector_t: float = 42.0
         self.bp_chill_t: float = -152.0
 
-        # 2. Micro-turbine states
         self.jet_fuel_fill: float = 82.0
         self.jet_oil_fill: float = 88.0
         self.jet_rpm_k: float = 42.0
@@ -55,7 +48,6 @@ class Showcase:
         self.jet_front_brg_t: float = 64.0
         self.jet_oil_cooler_t: float = 52.0
 
-        # 3. Motorsport dyno states
         self.dyno_fuel_fill: float = 76.0
         self.dyno_cool_out_t: float = 84.0
         self.dyno_cool_in_t: float = 74.0
@@ -64,7 +56,6 @@ class Showcase:
         self.dyno_iat_t: float = 36.0
         self.dyno_exh_t: float = 540.0
 
-        # 4. Cryo cart states
         self.cryo_fuel_fill: float = 46.0
         self.cryo_lox_fill: float = 44.0
         self.cryo_ln2_fill: float = 82.0
@@ -127,7 +118,6 @@ class Showcase:
 
     def _step_biprop(self, t: float, dt: float, out: dict[str, float | bool]) -> None:
         p = t % 52.0
-        # 0..10: chilldown & press, 10..12.5: torch light, 12.5..29: burn (with throttle dip 19..24), 29..39: MECO + purge, 39..52: vent & refill
         press = p < 29.0
         torch_on = 9.5 <= p < 14.5
         burning = 12.5 <= p < 29.0
@@ -153,7 +143,6 @@ class Showcase:
         auto_purge = self._sw("bp_auto_purge", True)
         abort = self._sw("bp_abort", False)
 
-        # Mid-burn throttle modulation (100% -> 74% -> 100%)
         throttle = 0.74 if (19.0 <= p < 24.0) else 1.0
         reg_set = (35.5 if throttle > 0.9 else 28.5) if n2_main else 1.1
         reg_p = reg_set + _chatter(t, 0.35, 0.2)
@@ -179,7 +168,6 @@ class Showcase:
             self.bp_n2_pct = _clamp(self.bp_n2_pct + 1.4 * dt, 42.0, 88.0)
 
         hot = f_main and o_main and igniter and not abort and self.bp_fuel_fill > 16.0 and self.bp_lox_fill > 16.0
-        # Ignition transient overshoot (+5.2 bar for first 1.2s of burn)
         ign_spike = 5.2 * math.exp(-((p - 12.8) ** 2) / 0.25) if (12.3 <= p < 14.2 and hot) else 0.0
         torch_p = (13.8 * (1.0 + 0.18 * math.exp(-((p - 10.0) ** 2) / 0.2)) + _chatter(t, 0.4, 1.1)) if (torch_v and igniter) else 1.0
 
@@ -187,7 +175,6 @@ class Showcase:
         self.bp_chamber_p += (ch_target - self.bp_chamber_p) * min(1.0, dt * 2.4)
         chamber_p = max(1.0, self.bp_chamber_p + (_chatter(t, 0.75, 0.9) if hot else 0.0))
 
-        # MECO waterhammer damped ringing in manifolds right at p = 29..31.2s
         hammer = 7.4 * math.exp(-(p - 29.0) * 1.9) * math.cos((p - 29.0) * 11.0) if (29.0 <= p < 31.5) else 0.0
         f_man_p = (self.bp_fuel_p * (0.87 if throttle > 0.9 else 0.79) if f_main else (11.5 if f_purge else 1.1)) + max(-0.8, hammer) + _chatter(t, 0.28, 0.4)
         o_man_p = (self.bp_lox_p * (0.84 if throttle > 0.9 else 0.76) if o_main else (10.8 if o_purge else 1.1)) + max(-0.8, hammer * 1.15) + _chatter(t, 0.32, 1.7)
@@ -196,11 +183,10 @@ class Showcase:
         o_flow = (1.18 * throttle + _chatter(t, 0.035, 1.3)) if hot else (0.14 if o_bleed else 0.0)
         thrust = max(0.0, (chamber_p - 1.0) * 0.195 + (_chatter(t, 0.09, 2.2) if hot else 0.0)) if hot else 0.0
 
-        # Thermal dynamics: chilldown two-phase boiling + burn heating + post-MECO soakback
         chill_target = -181.5 if (o_bleed or o_main) else -138.0
         self.bp_chill_t += (chill_target - self.bp_chill_t) * min(1.0, dt * 0.35)
         noz_target = 680.0 * throttle if hot else (115.0 if purging else 65.0)
-        inj_target = 265.0 if hot else (305.0 if (29.0 <= p < 34.0) else 48.0)  # post-MECO soakback peak!
+        inj_target = 265.0 if hot else (305.0 if (29.0 <= p < 34.0) else 48.0)
         self.bp_nozzle_t += (noz_target - self.bp_nozzle_t) * min(1.0, dt * (0.28 if hot else 0.11))
         self.bp_injector_t += (inj_target - self.bp_injector_t) * min(1.0, dt * (0.24 if hot else 0.16))
 
@@ -251,7 +237,6 @@ class Showcase:
 
     def _step_turbine(self, t: float, dt: float, out: dict[str, float | bool]) -> None:
         p = t % 48.0
-        # 0..7: start lightoff + EGT hump, 7..14: idle, 14..24: max cont (98k), 24..35: full mil (124k), 35..48: chop to idle
         starting = p < 7.0
         running = p >= 4.0
 
@@ -281,7 +266,6 @@ class Showcase:
         rpm_k = max(0.0, self.jet_rpm_k + _chatter(t, 0.55, 0.5))
         frac = rpm_k / 124.0
 
-        # Start lightoff EGT hump around p = 3..6s + full power EGT
         start_hump = 215.0 * math.exp(-((p - 4.2) ** 2) / 1.8) if (p < 8.5 and not cutoff) else 0.0
         egt_target = (340.0 + 420.0 * (frac**1.35) + start_hump) if (f_main or f_start) else 85.0
         self.jet_egt += (egt_target - self.jet_egt) * min(1.0, dt * 0.55)
@@ -336,7 +320,6 @@ class Showcase:
 
     def _step_dyno(self, t: float, dt: float, out: dict[str, float | bool]) -> None:
         p = t % 44.0
-        # Realistic 4-gear dyno pull: 4 sawtooth acceleration ramps with crisp shift/BOV drops!
         rad_fan = self._sw("dyno_rad_fan", True)
         boost_hi = self._sw("dyno_boost_hi", True)
         kill_fuel = self._sw("dyno_kill_fuel", False)
@@ -345,7 +328,6 @@ class Showcase:
         thermo = self._sw("dyno_thermo", self.dyno_cool_out_t > 80.0)
         bypass = self._sw("dyno_bypass", not thermo)
 
-        # Gear schedule: 1st (0..7), shift (7..8.5), 2nd (8.5..17), shift (17..18.5), 3rd (18.5..29), shift (29..30.5), 4th (30.5..41), decel (41..44)
         if kill_fuel:
             on_throttle, gear_frac = False, 0.0
         elif p < 7.0:
@@ -373,7 +355,6 @@ class Showcase:
         torque = (180.0 + 245.0 * math.sin(gear_frac * math.pi * 0.82 + 0.25) * (1.0 if boost_hi else 0.78) + _chatter(t, 4.5, 0.8)) if (running and throttle) else (22.0 if running else 0.0)
         power_kw = torque * rpm / 9549.0
 
-        # 1:1 rising-rate Fuel Pressure Regulator: 4.5 bar base + boost pressure
         fuel_rail_p = (4.5 + boost_p + _chatter(t, 0.04, 0.2)) if f_lift else 0.2
         oil_p = (1.8 + (rpm / 8100.0) * 4.1 + _chatter(t, 0.06, 1.5)) if running else 0.0
         cool_p = (1.15 + (rpm / 8100.0) * 0.75 + _chatter(t, 0.03)) if running else 0.1
@@ -427,7 +408,6 @@ class Showcase:
 
     def _step_cryo(self, t: float, dt: float, out: dict[str, float | bool]) -> None:
         p = t % 50.0
-        # 0..8: LN2 subcooler chill-in, 8..26: fast subcooled fill, 26..33: topping & hold, 33..50: drain to recovery
         ln2_active = p < 34.0
         fast_fill = 8.0 <= p < 26.0
         topping = 26.0 <= p < 31.0
@@ -471,7 +451,6 @@ class Showcase:
         self.cryo_fuel_p += (fp_t - self.cryo_fuel_p) * min(1.0, dt * 0.5)
         self.cryo_lox_p += (op_t - self.cryo_lox_p) * min(1.0, dt * 0.5)
 
-        # Pump startup surge around p = 8..9.5s
         surge = 2.8 * math.exp(-((p - 8.5) ** 2) / 0.35) if supply else 0.0
         pump_p = (13.8 * (0.78 if topping else 1.0) + surge + _chatter(t, 0.25, 0.7)) if supply else 2.1
         ln2_p = (3.4 if ln2_feed else 2.6) + _chatter(t, 0.08, 1.8)

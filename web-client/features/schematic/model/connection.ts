@@ -2,18 +2,14 @@ import { choice, color, flag, number, text, type ValuesOf } from "./fields.ts";
 import type { Point, Side } from "./geometry.ts";
 import { COLORS, LIMITS } from "./style.ts";
 
-/** An end attached to the side of a widget. */
 export interface WidgetEnd {
   readonly widgetId: string;
   readonly side: Side;
-  /** Position along the side, 0 to 1. Omitted means the side's default port. */
   readonly t?: number;
 }
 
-/** An end attached to another connection, forming a junction. */
 export interface TapEnd {
   readonly connectionId: string;
-  /** Position along the other connection, 0 to 1. */
   readonly t: number;
 }
 
@@ -37,7 +33,6 @@ export interface Connection extends ValuesOf<typeof connectionFields> {
   readonly id: string;
   readonly from: ConnectionEnd;
   readonly to: ConnectionEnd;
-  /** Corners placed by hand. Without them the route is worked out automatically. */
   readonly waypoints?: readonly Point[];
 }
 
@@ -54,7 +49,6 @@ export function sameEnd(a: ConnectionEnd, b: ConnectionEnd): boolean {
 export const sameEnds = (a: Pick<Connection, "from" | "to">, b: Pick<Connection, "from" | "to">) =>
   (sameEnd(a.from, b.from) && sameEnd(a.to, b.to)) || (sameEnd(a.from, b.to) && sameEnd(a.to, b.from));
 
-/** The connection with one end attached somewhere else. Corners placed by hand stay when the end only slides along the same side or line. */
 export function reconnected(connection: Connection, end: "from" | "to", to: ConnectionEnd): Connection {
   const before = connection[end];
   const isSliding = isTap(before) || isTap(to) ? onSameConnection(before, to) : before.widgetId === to.widgetId && before.side === to.side;
@@ -63,13 +57,8 @@ export function reconnected(connection: Connection, end: "from" | "to", to: Conn
 
 const onSameConnection = (a: ConnectionEnd, b: ConnectionEnd) => isTap(a) && isTap(b) && a.connectionId === b.connectionId;
 
-/** A connection needs two different ends, and they cannot sit on the same line. */
 export const areJoinable = (a: ConnectionEnd, b: ConnectionEnd) => !sameEnd(a, b) && !onSameConnection(a, b);
 
-/**
- * Builds a yes/no test for connections from a test for widgets. An end on another connection counts as
- * whatever that connection answers. Loops and missing connections answer no.
- */
 export function connectionTest(
   connections: readonly Connection[],
   testWidget: (widgetId: string) => boolean,
@@ -84,7 +73,7 @@ export function connectionTest(
     if (known !== undefined) return known;
     const connection = byId.get(id);
     if (!connection) return false;
-    answers.set(id, false); // Stops loops.
+    answers.set(id, false);
     const answer = [connection.from, connection.to][combine](test);
     answers.set(id, answer);
     return answer;
@@ -92,17 +81,14 @@ export function connectionTest(
   return test;
 }
 
-/** Keeps the connections whose ends still exist, directly or through other connections. */
 export function dropBrokenConnections(connections: readonly Connection[], widgetIds: ReadonlySet<string>): readonly Connection[] {
   const isAttached = connectionTest(connections, (id) => widgetIds.has(id), "every");
   const kept = connections.filter((c) => isAttached(c.from) && isAttached(c.to));
   return kept.length === connections.length ? connections : kept;
 }
 
-/** True when `connectionId` is, or hangs off, `ancestorId`. Tapping it from the ancestor would make a loop. */
 export function hangsFrom(connectionId: string, ancestorId: string | undefined, connections: readonly Connection[]): boolean {
   if (!ancestorId) return false;
-  /** Each connection is looked at once, also when several others lead to it. */
   const seen = new Set<string>();
   const isAncestor = (id: string): boolean => {
     if (id === ancestorId) return true;
@@ -114,7 +100,6 @@ export function hangsFrom(connectionId: string, ancestorId: string | undefined, 
   return isAncestor(connectionId);
 }
 
-/** Whether a connection between these ends is allowed. `editedId` is the connection being changed, if any. */
 export const canConnect = (from: ConnectionEnd, to: ConnectionEnd, connections: readonly Connection[], editedId?: string) =>
   areJoinable(from, to) &&
   !(isTap(to) && hangsFrom(to.connectionId, editedId, connections)) &&

@@ -7,13 +7,9 @@ import { CloseIcon } from "./icons";
 import { MessageIcon, MessageText, plainText, type Message } from "./message";
 import { BUTTON, FADE, FOCUS_RING } from "./styles";
 
-/** One of type "loading" stays until it is replaced or closed. */
 export interface ToastOptions extends Message {
-  /** Button next to the text. The toast closes when it is pressed. */
   readonly action?: { readonly label: string; readonly run: () => void };
-  /** Stays until the user closes it, instead of disappearing by itself. */
   readonly stays?: boolean;
-  /** Replaces the toast that already has this id. The text unless given, so the same message is never shown twice. */
   readonly id?: string;
 }
 type Toast = ToastOptions & { readonly id: string };
@@ -21,10 +17,8 @@ type Toast = ToastOptions & { readonly id: string };
 const DISPLAY_MS = 5000;
 const MAX_VISIBLE = 3;
 
-/** The oldest first. Those that do not fit appear when a newer one is closed. */
 const [toasts, setToasts] = createSignal<readonly Toast[]>([]);
 
-/** Shows a short message at the bottom right. Can be called from anywhere. */
 export function showToast(options: ToastOptions) {
   const toast: Toast = { ...options, id: options.id ?? plainText(options) };
   setToasts((current) =>
@@ -32,15 +26,11 @@ export function showToast(options: ToastOptions) {
   );
 }
 
-/** Closes a toast that stays, once what it says is no longer true. Without an id it closes all of them. */
 export const closeToast = (id?: string) => void setToasts((current) => (id === undefined ? [] : current.filter((toast) => toast.id !== id)));
 
-/** The bottom right area where toasts appear. Needed once. F6 moves the focus there. */
 export function Toaster() {
   let region: HTMLElement | undefined;
-  /** Not part of the toast, which may disappear while the user is still reading. */
   const [details, showDetails] = createDialog<Message>();
-  /** Nothing disappears while someone reads it, or looks at another window. */
   const isRead = () => Boolean(region?.matches(":hover, :focus-within")) || !document.hasFocus();
   onSettled(() => {
     const focus = (e: KeyboardEvent) => {
@@ -55,7 +45,6 @@ export function Toaster() {
       <Portal>
         <section
           ref={(element) => (region = element)}
-          // Keeps toasts usable while a dialog is open. Kobalte blocks everything else outside of a dialog.
           data-kb-top-layer=""
           aria-label="Notifications"
           tabindex={-1}
@@ -94,7 +83,7 @@ function ToastItem(props: { toast: Toast; isRead: () => boolean; onShowDetails: 
       tabindex={0}
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
-        e.stopPropagation(); // Otherwise a dialog closes too.
+        e.stopPropagation();
         closeToast(props.toast.id);
       }}
       class={cn(

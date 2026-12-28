@@ -1,5 +1,3 @@
-"""Fluid definitions and physical constants for the Praxis simulator."""
-
 from __future__ import annotations
 
 import math
@@ -17,8 +15,6 @@ AIR_MOLAR_MASS_KG_MOL = 0.0289647
 
 @dataclass(frozen=True)
 class Fluid:
-    """Thermophysical properties of a working fluid in SI units."""
-
     name: str
     density_kg_m3: float
     bulk_modulus_pa: float
@@ -47,11 +43,9 @@ class Fluid:
 
     @property
     def is_gas(self) -> bool:
-        """Return True when the fluid is modeled as a compressible gas."""
         return self.molar_mass_kg_mol is not None
 
 
-# Liquid water at 20 degrees Celsius and standard atmospheric pressure.
 WATER = Fluid(
     name="water",
     density_kg_m3=998.2,

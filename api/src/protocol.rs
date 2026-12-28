@@ -1,5 +1,3 @@
-//! What devices send, checked completely while it is read. The rest of the API never sees a value that is not valid.
-
 use std::{borrow::Borrow, collections::HashMap, fmt, sync::Arc};
 
 use chrono::{DateTime, Utc};
@@ -11,7 +9,6 @@ use uuid::Uuid;
 
 use crate::rules::{DataType, Level, MAX_EVENT_TEXT_LENGTH, MAX_KEY_LENGTH, MAX_SYSTEM_LENGTH, MAX_TEXT_LENGTH, MAX_UNIT_LENGTH};
 
-/// The name of a channel or a command. Copying it does not copy the text.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct ChannelKey(Arc<str>);
 
@@ -62,7 +59,6 @@ impl<'de> Deserialize<'de> for ChannelKey {
     }
 }
 
-/// The 10 digits that a device connects with. The database stores them as text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct DeviceId(u64);
 
@@ -72,7 +68,6 @@ impl DeviceId {
         if is_valid { text.parse().ok().map(Self) } else { None }
     }
 
-    /// JavaScript can count 10 digits exactly. IDs that start with a 1 are never given out, because the simulators use them.
     pub fn random() -> Self {
         Self(rand::random_range(2_000_000_000..=9_999_999_999))
     }
@@ -91,19 +86,15 @@ impl<'de> Deserialize<'de> for DeviceId {
     }
 }
 
-/// What a channel had at one moment.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
-    /// The device had no valid reading.
     Missing,
     Bool(bool),
-    /// Always finite, because JSON has no other numbers.
     Number(f64),
     Text(Arc<str>),
 }
 
 impl Value {
-    /// For comparing and storing. Bools are 1 and 0.
     pub fn number(&self) -> Option<f64> {
         match self {
             Self::Bool(value) => Some(f64::from(u8::from(*value))),
@@ -112,7 +103,6 @@ impl Value {
         }
     }
 
-    /// The type to assume for a channel that nobody defined.
     pub fn guess_type(&self) -> Option<DataType> {
         match self {
             Self::Missing => None,
@@ -122,7 +112,6 @@ impl Value {
         }
     }
 
-    /// Whether a channel of this type can have this value. Integers are exact below 2^53.
     pub fn fits(&self, data_type: DataType) -> bool {
         match self {
             Self::Missing => true,
@@ -198,24 +187,19 @@ impl<'de> Deserialize<'de> for Value {
     }
 }
 
-/// PostgreSQL cannot store a NUL character.
 pub fn check_text(text: &str, min: usize, max: usize) -> Result<(), String> {
-    // A character has at least one byte, so short texts do not need to be counted.
     let has_length = text.len() >= min && (text.len() <= max || text.chars().count() <= max);
     if has_length && !text.contains('\0') { Ok(()) } else { Err(format!("a text here has {min} to {max} characters, and no NUL")) }
 }
 
-/// For a field with a text that has a limited length.
 pub fn text<'de, const MIN: usize, const MAX: usize, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let text = String::deserialize(deserializer)?;
     check_text(&text, MIN, MAX).map_err(D::Error::custom)?;
     Ok(text)
 }
 
-/// Makes a bool channel an event, which lasts for as long as the channel is true. Stored as `event` in the content of the channel.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EventDefinition {
-    /// Its tab on screen. Several devices can share one.
     #[serde(deserialize_with = "text::<1, MAX_SYSTEM_LENGTH, _>")]
     pub system: String,
     pub level: Level,
@@ -227,25 +211,19 @@ pub struct EventDefinition {
 pub struct ChannelDefinition {
     #[serde(default, deserialize_with = "text::<0, MAX_UNIT_LENGTH, _>")]
     pub unit: String,
-    /// Older devices do not send it.
     #[serde(rename = "type")]
     pub data_type: Option<DataType>,
     pub event: Option<EventDefinition>,
 }
 
-/// What a device measured at one moment.
 #[derive(Debug)]
 pub struct Frame {
-    /// Goes up by one for each frame, and is sent back once the frame is stored.
     pub seq: i64,
-    /// Unix nanoseconds, by the clock of the device.
     pub time: i64,
     pub values: HashMap<ChannelKey, Value>,
-    /// What the device defined since its last frame.
     pub channels: HashMap<ChannelKey, ChannelDefinition>,
 }
 
-/// Every command that a device has, sent when it connects.
 pub type Commands = HashMap<ChannelKey, DataType>;
 
 #[derive(Debug, Deserialize)]
@@ -256,7 +234,6 @@ pub struct CommandResult {
 }
 
 impl CommandResult {
-    /// Nothing for an ID that the API did not give out.
     pub fn command(&self) -> Option<Uuid> {
         Uuid::parse_str(&self.id).ok()
     }
@@ -306,7 +283,6 @@ impl Message {
     }
 }
 
-/// The time of a frame as it is stored, which is in whole microseconds.
 pub fn sample_time(nanoseconds: i64) -> DateTime<Utc> {
     DateTime::from_timestamp_nanos(nanoseconds / 1000 * 1000)
 }
@@ -337,7 +313,6 @@ mod tests {
         for (id, is_valid) in [("1000000001", true), ("0000000001", false), ("123", false), ("+100000001", false)] {
             assert_eq!(DeviceId::parse(id).is_some(), is_valid, "{id:?}");
         }
-        // Counted in characters, and not in bytes.
         assert!(check_text(&"é".repeat(32), 1, 32).is_ok());
         assert!(check_text(&"é".repeat(33), 1, 32).is_err());
     }

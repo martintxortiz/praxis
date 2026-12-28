@@ -29,7 +29,6 @@ type Move = Pick<Drop, "movedIds" | "parentId">;
 
 export const notMovedToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t move ${what}`, text: error });
 
-/** One of the trees in the sidebar, with the dialogs that create, edit, send and archive its items. */
 export function NodeTree(props: { treeName: TreeName }) {
   const treeName = untrack(() => props.treeName);
   const { tab, hasPages, isMono, itemName } = NODE_TREES[treeName];
@@ -41,7 +40,6 @@ export function NodeTree(props: { treeName: TreeName }) {
   createEffect(prefs, (current) => saveTreePrefs(tab, current));
   const [dialog, open] = createDialog<Content>();
 
-  /** Moves that the server has not confirmed. They show at once, and a move that fails goes back by itself. */
   const [moves, setMoves] = createSignal<readonly Move[]>([]);
   const nodes = createMemo((): readonly Node[] | null | undefined => {
     const loaded: readonly Node[] | null | undefined = loadedNodes(treeName);
@@ -53,7 +51,6 @@ export function NodeTree(props: { treeName: TreeName }) {
   });
   const root = createMemo(() => nodes()?.find((node) => node.type === "ROOT"));
 
-  // The tree component knows nothing about nodes, so each one becomes a `TreeItem`.
   const tree = createMemo(() => {
     const rootId = root()?.id;
     const items = (nodes() ?? []).flatMap((node): TreeItem[] => {
@@ -95,7 +92,6 @@ export function NodeTree(props: { treeName: TreeName }) {
     if (!result.ok) showToast(notMovedToast(what, result.error));
   };
 
-  /** Returns what went wrong, or null. Leaves the page when its item was archived. */
   const archive = async (targets: readonly TreeNode[], includesContents: boolean): Promise<string | null> => {
     const ids = targets.map((node) => node.id);
     const { archivedIds } = planArchive(nodes() ?? [], ids, includesContents);
@@ -106,7 +102,6 @@ export function NodeTree(props: { treeName: TreeName }) {
     return null;
   };
 
-  /** Lets channels be dropped on a workspace. Folders cannot be dropped there. */
   const dragOut = (ids: ReadonlySet<string>, transfer: DataTransfer) => {
     const channels = (nodes() ?? []).filter((node) => ids.has(node.id) && isLeaf(node)).map((node) => ({ key: channelKey(node), name: node.name }));
     if (channels.length === 0) return false;
@@ -134,7 +129,6 @@ export function NodeTree(props: { treeName: TreeName }) {
   const showSaved = (parentId: string, createdId?: string, grouped?: readonly TreeNode[]) =>
     setPrefs((previous) => {
       const opened = withOpened(previous, parentId);
-      // The items keep the order they had.
       return grouped && createdId ? { ...opened, order: { ...opened.order, [createdId]: grouped.map((node) => node.id) } } : opened;
     });
 

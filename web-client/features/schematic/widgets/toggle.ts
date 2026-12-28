@@ -6,7 +6,6 @@ import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } fro
 import { commandFields, reportedState } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 
-/** Two-position switch: left sends TRUE and right sends FALSE. Lights the side that is reported, or neither when that is unknown. */
 export const toggleWidget = defineWidget({
   kind: "toggle",
   name: "Toggle",
@@ -75,7 +74,6 @@ interface ToggleShape {
   readonly showLabel: boolean;
 }
 
-/** Every distance and text size, in canvas units. */
 function toggleMetrics(size: SizePreset) {
   const { titleSize, titleHeight } = cardMetrics(size);
   const padX = scaled(7, size, 4);
@@ -101,7 +99,6 @@ function minSizeOf({ size, showLabel }: ToggleShape) {
   return showLabel ? { width: m.minHalfWidth * 2 + m.padX * 2, height: m.titledHeight } : { width: m.minHalfWidth * 2, height: m.trackHeight };
 }
 
-/** Where the track and its two halves are. Without a title, the track fills the widget. */
 function toggleLayout({ size, showLabel }: ToggleShape, rect: Rect) {
   const m = toggleMetrics(size);
   const top = m.padY + m.titleHeight + m.gap;

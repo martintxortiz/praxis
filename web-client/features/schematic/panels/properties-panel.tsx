@@ -37,7 +37,6 @@ import {
   labelSizeFor,
 } from "./options";
 
-/** Edits what is selected on the workspace. */
 export function PropertiesPanel(props: { editor: SchematicEditor }) {
   const editor = untrack(() => props.editor);
   const document = editorState(editor, (state) => state.document);
@@ -61,7 +60,6 @@ export function PropertiesPanel(props: { editor: SchematicEditor }) {
         </Show>
       </div>
       <ScrollArea class="px-3 pb-3">
-        {/* A list of one, because a new key discards half-typed values when something else is selected. */}
         <For each={[items()]} keyed={(selected) => selected.map(({ id }) => id).join()}>
           {(selected) => <Properties editor={editor} items={selected()} />}
         </For>
@@ -80,18 +78,15 @@ function titleOf(items: readonly SchematicItem[]): string {
 
 const mediumLabelSize = (item: SchematicItem) => (item.kind === "connection" ? connectionFields : labelFields).labelSize.fallback;
 
-/** The preset matching the item's label size, or null for a size that was typed before there were presets. */
 const labelPreset = (item: SchematicItem) =>
   SIZES.find(({ value }) => "labelSize" in item && item.labelSize === labelSizeFor(value, mediumLabelSize(item)))?.value ?? null;
 
-/** Most properties are shown when everything that is selected has them. */
 function Properties(props: { editor: SchematicEditor; items: readonly SchematicItem[] }) {
   type Key = keyof ItemPatch;
   type Value<K extends Key> = Exclude<ItemPatch[K], undefined>;
 
   const editor = untrack(() => props.editor);
   const valuesOf = <K extends Key>(key: K) => props.items.flatMap((item) => (key in item ? [(item as ItemPatch)[key] as Value<K>] : []));
-  /** Connects a row to a property. */
   const bind = <K extends Key>(key: K) => ({
     get values() {
       return valuesOf(key);
@@ -99,18 +94,14 @@ function Properties(props: { editor: SchematicEditor; items: readonly SchematicI
     onChange: (value: Value<K>) => editor.edit({ [key]: value }),
   });
 
-  // What these say never changes, because the kind of an item does not, and another selection makes new rows.
   const allHave = (key: Key) => props.items.every((item) => key in item);
   const allAre = (kind: SchematicItem["kind"]) => props.items.every((item) => item.kind === kind);
   const hasCard = (item: SchematicItem) => "size" in item;
   const hasConnections = () => props.items.some((item) => item.kind === "connection");
-  /** Tiles get their size from the layout of the grid. */
   const haveOwnSize = () => editor.type === "schematic" && props.items.every((item) => item.kind === "box" || item.kind === "chart");
 
-  /** Every symbol has the properties for commands and channels, but only valves use them. */
   const usesChannels = createMemo(() => props.items.every((item) => "channel" in item && (item.kind !== "symbol" || isValve(item))));
   const hasChannel = createMemo(() => valuesOf("channel").some(Boolean));
-  /** The corners of tiles and arrow-shaped labels cannot be rounded. */
   const radii = createMemo(() =>
     editor.type === "schematic"
       ? props.items.flatMap((item) => ("borderRadius" in item && !("direction" in item && item.direction !== "center") ? [item.borderRadius] : []))
@@ -127,7 +118,6 @@ function Properties(props: { editor: SchematicEditor; items: readonly SchematicI
     return commonValue(channels.map((channel) => channelUnits.get(channel))) ?? "";
   };
 
-  /** A label that is typed for the first time also becomes visible. */
   const setLabel = (label: string) => {
     const isFirst = label.trim() !== "" && props.items.every((item) => item.kind === "box" && !item.label && !item.showLabel);
     editor.edit(isFirst ? { label, showLabel: true } : { label });
@@ -256,7 +246,6 @@ const RotateButton = (props: { degrees: 90 | -90; editor: SchematicEditor }) => 
   />
 );
 
-/** Chooses the telemetry channel that value widgets and boxes show. */
 function ChannelRow(props: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { channel: string }>[] }) {
   const choose = (channel: string) => {
     const [widget, ...others] = props.widgets;
@@ -267,9 +256,7 @@ function ChannelRow(props: { editor: SchematicEditor; widgets: readonly Extract<
   return <ChannelSelect label="Channel" channels={nodesOf("Channels")} values={props.widgets.map((widget) => widget.channel)} onChange={choose} />;
 }
 
-/** Chooses the command that a control sends, and the channel that reports what came of it. */
 function CommandRows(props: { editor: SchematicEditor; widgets: readonly Extract<SchematicItem, { command: string }>[] }) {
-  /** Another command also changes another state, so the old one must not stay. */
   const choose = (command: string) => props.editor.edit({ command, channel: readbackKey(nodesOf("Channels"), { key: command }) ?? "" });
   return (
     <>

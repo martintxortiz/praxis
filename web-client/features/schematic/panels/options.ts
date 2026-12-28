@@ -6,11 +6,8 @@ import type { ItemPatch } from "../model/document";
 import { SCALES, TIME_RANGES, type ChartCurve, type TimeRange } from "../widgets/chart";
 import { LIMITS, SIZE_SCALE, type SizePreset } from "../model/style";
 
-/** The choices for each property in the properties panel. */
-
 type Options<K extends keyof ItemPatch> = readonly Option<NonNullable<ItemPatch[K]> & string>[];
 
-/** Icon for a shape that Carbon does not have, drawn on a 16 by 16 grid. */
 const icon = (...content: IconPart[]): IconShape => ({ attrs: { viewBox: "0 0 16 16" }, content });
 const LINE = { fill: "none", stroke: "currentColor", "stroke-width": 1.25 };
 const box = (x: number, y: number, width: number, height: number): IconPart => ({
@@ -48,7 +45,6 @@ export const SIZES: readonly Option<SizePreset>[] = [
   { value: "xl", label: "X-Large", shortLabel: "XL" },
 ];
 
-/** Label size in pixels for each preset, where `medium` is the size a new label has. */
 export const labelSizeFor = (preset: SizePreset, medium: number) => Math.max(LIMITS.labelSize[0], Math.round(medium * SIZE_SCALE[preset]));
 
 export const RANGES: readonly Option<TimeRange>[] = (Object.keys(TIME_RANGES) as TimeRange[]).map((value) => ({ value, label: value }));

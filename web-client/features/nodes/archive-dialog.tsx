@@ -6,12 +6,10 @@ import { CheckboxControl } from "@/components/ui/form-controls";
 import { DIALOG_FIELD } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
 
-/** Asks before items are archived. An error that arrives after the dialog was closed is shown as a toast. */
 export function ArchiveDialog(
   props: DialogProps & {
     itemName: string;
     nodes: readonly TreeNode[];
-    /** Returns what went wrong, or null. */
     onConfirm: (nodes: readonly TreeNode[], includesContents: boolean) => Promise<string | null>;
   },
 ) {

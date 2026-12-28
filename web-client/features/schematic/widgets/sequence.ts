@@ -6,14 +6,12 @@ import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } fro
 import { defineWidget } from "./definition.ts";
 import type { Painter } from "./painter.ts";
 
-/** In the order the buttons appear. */
 export const SEQUENCE_STATES = ["paused", "running", "stopped"] as const;
 type SequenceState = (typeof SEQUENCE_STATES)[number];
 
 export const SEQUENCE_COLORS: Record<SequenceState, string> = { paused: "#d97706", running: "#4caf50", stopped: "#f84d4d" };
 const STATE_LABELS: Record<SequenceState, string> = { paused: "Pause", running: "Run", stopped: "Stop" };
 
-/** An automated sequence with pause, run and stop buttons. */
 export const sequenceWidget = defineWidget({
   kind: "sequence",
   name: "Sequence",
@@ -78,7 +76,6 @@ export const sequenceWidget = defineWidget({
     buttonRects(w.size, rect).map(({ state, rect }) => ({ label: STATE_LABELS[state], isOn: state === w.state, rect, change: { state } })),
 });
 
-/** Every distance and text size, in canvas units. */
 function sequenceMetrics(size: SizePreset) {
   const { titleSize, titleHeight } = cardMetrics(size);
   const nameSize = scaled(14, size, 10);
@@ -110,7 +107,6 @@ function minSizeOf({ size, showLabel }: { readonly size: SizePreset; readonly sh
   };
 }
 
-/** Where the buttons are, from left to right. They stay at the right edge, and shrink when the widget is low. */
 function buttonRects(size: SizePreset, rect: Rect) {
   const m = sequenceMetrics(size);
   const side = Math.min(m.buttonSize, Math.max(12, rect.height - m.padY * 2));
@@ -122,7 +118,6 @@ function buttonRects(size: SizePreset, rect: Rect) {
   }));
 }
 
-/** Two bars, a triangle or a square. */
 function drawButtonIcon({ ctx }: Painter, state: SequenceState, button: Rect, color: string) {
   const { x, y } = centerOf(button);
   const size = button.width * 0.36;
@@ -147,7 +142,6 @@ function drawButtonIcon({ ctx }: Painter, state: SequenceState, button: Rect, co
   }
 }
 
-/** Two chain links, tilted 45°. */
 function drawLinkIcon(painter: Painter, center: Point, size: number, color: string) {
   const { ctx } = painter;
   const r = size * 0.19;

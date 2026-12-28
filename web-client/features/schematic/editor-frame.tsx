@@ -11,15 +11,12 @@ import { editorState } from "./editor-state";
 import type { EditorView } from "./editor-view";
 import { SidePanel } from "./panels/side-panel";
 
-/** Every editor since the page was loaded. Never removed, because a failed save also counts after going to another page. */
 const editors = new Set<SchematicEditor>();
 
-/** Makes the browser ask before it closes the page while a change is not saved yet. */
 window.addEventListener("beforeunload", (e) => {
   if ([...editors].some((editor) => editor.hasUnsavedChanges)) e.preventDefault();
 });
 
-/** The page of a workspace that can be edited: the button for edit mode, and the panel beside it while editing. The view never changes. */
 export function EditorFrame(props: { node: StoredNode; view: EditorView; children: JSX.Element }) {
   const view = untrack(() => props.view);
   const { editor } = view;
@@ -49,7 +46,6 @@ export function EditorFrame(props: { node: StoredNode; view: EditorView; childre
           icon={EditIcon}
           label="Edit mode"
           active={isEditing()}
-          // Do not change: active edit button must keep solid blue background and white icon.
           activeClass="bg-accent text-white hover:brightness-110"
           onClick={() => editor.toggleEditing()}
         />

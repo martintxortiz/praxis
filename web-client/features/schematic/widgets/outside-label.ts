@@ -3,8 +3,6 @@ import { SIDES, type Rect, type Side } from "../model/geometry.ts";
 import { LIMITS } from "../model/style.ts";
 import { layoutBadge, type Badge } from "./painter.ts";
 
-/** What boxes and symbols have in common: a shape with its label outside, next to it. */
-
 const DEFAULT_LABEL_SIZE = 14;
 const GAP = 12;
 

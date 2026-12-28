@@ -13,16 +13,13 @@ import { itemPath } from "@/lib/routes";
 import { ApiKeysPage, UsersPage } from "./settings-page";
 
 interface SettingsEntry {
-  /** The end of its address. */
   readonly id: string;
   readonly label: string;
   readonly icon: IconShape;
-  /** What else the search finds it by. */
   readonly words: string;
   readonly page: () => JSX.Element;
 }
 
-/** Every page of the settings. A new one only needs an entry here. */
 export const SETTINGS_PAGES: readonly SettingsEntry[] = [
   { id: "users", label: "Users", icon: UserIcon, words: "auth access account login password", page: () => <UsersPage /> },
   { id: "api-keys", label: "API keys", icon: PasswordIcon, words: "auth access devices secrets tokens", page: () => <ApiKeysPage /> },
@@ -30,7 +27,6 @@ export const SETTINGS_PAGES: readonly SettingsEntry[] = [
   { id: "archive", label: "Archive", icon: BoxIcon, words: "workspaces channels devices restore delete remove", page: () => <ArchivePage /> },
 ];
 
-/** Takes the place of the trees while the settings are open: a search, and the pages it finds. */
 export function SettingsPanel() {
   const [query, setQuery] = createSignal("");
   const found = () => SETTINGS_PAGES.filter(({ label, words }) => `${label} ${words}`.toLowerCase().includes(query().trim().toLowerCase()));

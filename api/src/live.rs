@@ -1,5 +1,3 @@
-//! The connection of a browser, which shows current values.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -35,14 +33,10 @@ use crate::{
     protocol::{ChannelKey, Value},
 };
 
-/// Both sides send something every second. Longer silence means the connection is dead, even if it still looks open.
 const HEARTBEAT: Duration = Duration::from_secs(1);
-/// At most 50 updates per second.
 const INTERVAL: Duration = Duration::from_millis(20);
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
 
-/// Sends current values to a viewer, see `LiveMessage`. The viewer sends `{"channels": [key]}` to choose the channels, which
-/// replaces its previous choice.
 pub async fn live(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
@@ -56,7 +50,6 @@ pub async fn live(
     Ok(upgrade.max_message_size(MAX_PACKET_BYTES).on_upgrade(move |socket| serve(app, socket, login)))
 }
 
-/// Runs the connection of one browser until either side ends it, or the user logs out.
 async fn serve(app: Shared, socket: WebSocket, login: Login) {
     let viewer = Arc::new(Viewer::default());
     let (mut sink, mut stream) = socket.split();
@@ -67,7 +60,6 @@ async fn serve(app: Shared, socket: WebSocket, login: Login) {
     }
 }
 
-/// The channels that a viewer shows. Dropping it ends the subscription.
 struct Choice<'a> {
     app: &'a App,
     viewer: &'a Arc<Viewer>,
@@ -87,7 +79,6 @@ impl Drop for Choice<'_> {
     }
 }
 
-/// Reads which channels the browser shows. Returns when it disconnects or sends something invalid.
 async fn receive_choices(app: &App, viewer: &Arc<Viewer>, stream: &mut SplitStream<WebSocket>) {
     #[derive(Deserialize)]
     struct Subscription {
@@ -98,7 +89,6 @@ async fn receive_choices(app: &App, viewer: &Arc<Viewer>, stream: &mut SplitStre
         match packet {
             Packet::Text(text) => {
                 let Ok(Subscription { channels }) = serde_json::from_str(&text) else { return };
-                // A name that no channel can have never gets a value.
                 choice.replace(channels.iter().filter_map(|key| ChannelKey::parse(key)).collect());
             }
             Packet::Ping(_) | Packet::Pong(_) => {}
@@ -107,36 +97,27 @@ async fn receive_choices(app: &App, viewer: &Arc<Viewer>, stream: &mut SplitStre
     }
 }
 
-/// Only what changed since the previous message. Times are in Unix milliseconds, by the clock of the device.
 #[derive(Default, Serialize)]
 struct LiveMessage<'a> {
     values: HashMap<&'a ChannelKey, &'a Value>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     times: HashMap<&'a ChannelKey, f64>,
-    /// How many milliseconds ago the API received a value that did not just arrive. That happens when a viewer chooses a channel
-    /// that is not being updated.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     ages: HashMap<&'a ChannelKey, u128>,
-    /// The lowest and highest value since the last message, of channels that changed more than once.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     peaks: HashMap<&'a ChannelKey, Vec<(f64, &'a Value)>>,
-    /// A device added channels to the tree, or changed them.
     #[serde(rename = "treeChanged", skip_serializing_if = "std::ops::Not::not")]
     has_changed_tree: bool,
-    /// The newest events and every active one. In the first message, and again after a change.
     #[serde(skip_serializing_if = "Option::is_none")]
     events: Option<&'a RawValue>,
-    /// Every system that has events defined.
     #[serde(skip_serializing_if = "Option::is_none")]
     systems: Option<&'a RawValue>,
 }
 
-/// With microseconds, to keep the order of samples that are close together.
 fn milliseconds(nanoseconds: i64) -> f64 {
     (nanoseconds / 1000) as f64 / 1000.0
 }
 
-/// Sleeps until something changes, so a viewer of quiet channels costs almost nothing. Returns when the connection breaks.
 async fn send_changes(app: &App, viewer: &Viewer, sink: &mut SplitSink<WebSocket, Packet>) {
     let mut tree_changed = app.tree_changed.subscribe();
     let mut events_changed = lock(&app.events).changed.subscribe();
@@ -179,8 +160,6 @@ async fn send_changes(app: &App, viewer: &Viewer, sink: &mut SplitSink<WebSocket
     }
 }
 
-/// Whether something changed since the last call. Only then it is marked as seen: a change that arrives between the two steps would
-/// otherwise never be sent.
 fn take_change(changed: &mut watch::Receiver<()>) -> bool {
     let has_changed = changed.has_changed().unwrap_or(false);
     if has_changed {
@@ -189,7 +168,6 @@ fn take_change(changed: &mut watch::Receiver<()>) -> bool {
     has_changed
 }
 
-/// Waits for a change without marking it as seen, because the next message still has to look at it.
 async fn wait_for(changed: &mut watch::Receiver<()>) -> Result<(), watch::error::RecvError> {
     changed.changed().await?;
     changed.mark_changed();

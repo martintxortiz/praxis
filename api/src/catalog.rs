@@ -1,7 +1,3 @@
-//! Every command, device and event of the trees. Kept in memory, so that commands do not need the database.
-//!
-//! Whoever changes one of these nodes has to call `refresh`. Changes made directly in the database need a restart.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -23,7 +19,6 @@ use crate::{
     rules::{DataType, NodeType, Priority},
 };
 
-/// Requests and telemetry wait for this, so it is short.
 const GIVE_UP: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
@@ -35,7 +30,6 @@ pub struct Device {
 
 #[derive(Clone)]
 pub struct Command {
-    /// None when no device ever registered it.
     pub data_type: Option<DataType>,
     pub priority: Priority,
     pub devices: Vec<Device>,
@@ -43,7 +37,6 @@ pub struct Command {
 
 #[derive(Default)]
 pub struct Catalog {
-    /// Without the archived ones.
     pub commands: HashMap<ChannelKey, Command>,
     pub devices: HashMap<DeviceId, Device>,
     pub events: HashMap<ChannelKey, EventDefinition>,
@@ -63,14 +56,11 @@ struct Row {
 }
 
 impl Catalog {
-    /// A device that connects for the first time is not in the tree yet. This is the name that it will get.
     pub fn device_name(&self, id: DeviceId) -> String {
         self.devices.get(&id).map_or_else(|| format!("Device {id}"), |device| device.name.clone())
     }
 
-    /// Reads the folders, commands, devices and event channels.
     async fn load(pool: &PgPool) -> sqlx::Result<Self> {
-        // Archiving a GROUP archives what is inside. Of the other channels, only the events are read.
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id, name, type, content, parent_id, archived FROM node
              WHERE type IN ('GROUP', 'COMMAND', 'DEVICE') OR (type = 'DATA' AND content->>'event' IS NOT NULL) ORDER BY created_at",
@@ -80,13 +70,10 @@ impl Catalog {
         Ok(Self::read(&rows))
     }
 
-    /// One broken node must not take the others down, so it is skipped.
     fn read(rows: &[Row]) -> Self {
         let by_id: HashMap<Uuid, &Row> = rows.iter().map(|row| (row.id, row)).collect();
-        // Whatever is inside an archived GROUP is archived along with it. The ROOT is not in `rows`, and never archived.
         let is_archived = |row: &Row| {
             let mut next = Some(row);
-            // The limit only matters when someone made a circle of folders in the database.
             for _ in 0..rows.len() {
                 match next {
                     Some(row) if row.archived => return true,
@@ -104,7 +91,7 @@ impl Catalog {
             }
         }
 
-        let mut visible_events = HashSet::new(); // a channel can be in the tree twice, and then one that is not archived is enough
+        let mut visible_events = HashSet::new();
         for row in rows {
             let key = row.content.get("key").and_then(Json::as_str).and_then(ChannelKey::parse);
             match (row.node_type, key) {
@@ -119,7 +106,7 @@ impl Catalog {
                 },
                 (NodeType::Command, Some(key)) if !is_archived(row) => {
                     if catalog.commands.get(&key).is_some_and(|command| !command.devices.is_empty()) {
-                        continue; // the same command is in the tree twice, and the other one works
+                        continue;
                     }
                     match catalog.read_command(&row.content) {
                         Some(command) => {
@@ -135,7 +122,6 @@ impl Catalog {
         catalog
     }
 
-    /// Returns None when the content is not a valid command.
     fn read_command(&self, content: &Content) -> Option<Command> {
         #[derive(Deserialize)]
         struct Fields {
@@ -155,13 +141,10 @@ impl Catalog {
     }
 }
 
-/// The newest catalog. Readers get all of one version, and never wait for the database.
 pub struct CatalogStore {
     pool: PgPool,
     current: RwLock<Arc<Catalog>>,
-    /// Stays true when reading fails, so that the recorder tries it again.
     is_stale: AtomicBool,
-    /// Without this, an older version could replace a newer one.
     turn: tokio::sync::Mutex<()>,
 }
 
@@ -171,17 +154,14 @@ impl CatalogStore {
         Ok(Self { pool, current, is_stale: AtomicBool::new(false), turn: tokio::sync::Mutex::new(()) })
     }
 
-    /// The current version. It does not change while the caller holds it.
     pub fn get(&self) -> Arc<Catalog> {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// True when the last read failed, so the catalog may be out of date.
     pub fn is_stale(&self) -> bool {
         self.is_stale.load(Ordering::Relaxed)
     }
 
-    /// Reads everything again. Commit the changes first.
     pub async fn refresh(&self) {
         let _turn = self.turn.lock().await;
         match db::limit(GIVE_UP, Catalog::load(&self.pool)).await {

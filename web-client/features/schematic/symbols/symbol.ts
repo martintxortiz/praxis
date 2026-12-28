@@ -16,20 +16,15 @@ const symbolFields = {
   folder: text(),
   svg: text(),
   alignment: choice(SYMBOL_ALIGNMENTS, "axis"),
-  /** Where the pipe runs through the drawing, in SVG coordinates. The centre unless given. */
   flowOrigin: optionalPoint,
   circularPorts: flag(false),
-  /** "valve" lets the symbol send a command when clicked, and show whether it is open. */
   interactiveState,
 };
 
-/** A drawing that can be placed on a schematic: what the user defined, plus what we worked out from the SVG. */
 export interface SchematicSymbol extends ValuesOf<typeof symbolFields> {
   readonly id: string;
   readonly drawing: SvgDrawing;
-  /** Size on the canvas at the "md" preset. */
   readonly size: Size;
-  /** Position of `flowOrigin` within the widget, as fractions of its size. */
   readonly flow: Point;
   readonly defaultStrokeWidth: number;
   readonly previewViewBox: string;
@@ -40,7 +35,6 @@ const MIN_SIZE = 16;
 const MAX_SIZE = 64;
 const roundUpToEven = (length: number) => Math.max(MIN_SIZE, Math.ceil((length - 1e-6) / 2) * 2);
 
-/** Reads a symbol from saved or imported data. Null when it has no usable id, name, folder or drawing. */
 export function readSymbol(raw: unknown): SchematicSymbol | null {
   if (!isRecord(raw) || typeof raw.id !== "string" || !isSymbolId(raw.id)) return null;
   const fields = readFields(symbolFields, raw);
@@ -77,7 +71,6 @@ export function readSymbol(raw: unknown): SchematicSymbol | null {
 
 export const saveSymbol = (symbol: SchematicSymbol) => ({ id: symbol.id, ...savedFields(symbolFields, symbol) });
 
-/** Accepts an exported file, a plain list, or a single symbol. Later duplicates of an id are ignored. */
 export function readSymbolFile(raw: unknown): SchematicSymbol[] {
   const items = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.symbols) ? raw.symbols : [raw];
   return uniqueById(items.map(readSymbol));
@@ -86,7 +79,6 @@ export function readSymbolFile(raw: unknown): SchematicSymbol[] {
 export const saveSymbolFile = (symbols: Iterable<SchematicSymbol>) =>
   JSON.stringify({ version: 1, symbols: Array.from(symbols, saveSymbol) }, null, 2);
 
-/** New symbol with an id made from its name, falling back to the title inside the SVG. */
 export function createSymbol(
   { svg, name, ...rest }: { svg: string; name?: string } & Partial<ValuesOf<typeof symbolFields>>,
   takenIds: ReadonlySet<string>,
@@ -95,7 +87,6 @@ export function createSymbol(
   return readSymbol({ ...rest, folder: rest.folder?.trim() || "Custom", svg: svg.trim(), name: symbolName, id: uniqueId(symbolName, takenIds) });
 }
 
-/** "box" is taken because saved schematics store boxes and symbols side by side. */
 const isSymbolId = (id: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) && id !== "box";
 
 function uniqueId(name: string, takenIds: ReadonlySet<string>): string {
@@ -103,7 +94,6 @@ function uniqueId(name: string, takenIds: ReadonlySet<string>): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  // Leaves room for the number, because longer ids are not valid.
   const base = (isSymbolId(slug) ? slug : `symbol-${slug || "custom"}`).slice(0, 60);
   let id = base;
   for (let n = 2; takenIds.has(id); n++) id = `${base}-${n}`;

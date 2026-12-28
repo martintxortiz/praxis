@@ -1,8 +1,3 @@
-//! Who may use the API: users with a password, and programs with a key, which can connect any number of devices.
-//!
-//! A login makes a random token, which the browser keeps in a cookie. The database only has hashes. Everything needed to check a
-//! request is also in memory, because a slow or broken database must not stop a command or keep out a device.
-
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -35,39 +30,26 @@ use crate::{
 
 const COOKIE: &str = "praxis_session";
 const SESSION: TimeDelta = TimeDelta::days(30);
-/// Proves that a browser logged in before. It gives no access, only its own login limits.
 const BROWSER_COOKIE: &str = "praxis_browser";
-/// Browsers do not keep a cookie for longer.
 const BROWSER: TimeDelta = TimeDelta::days(400);
-/// What NIST and OWASP ask for without a second factor.
 const MIN_PASSWORD_LENGTH: usize = 15;
 const MAX_PASSWORD_LENGTH: usize = 1024;
-/// How soon a change in the database takes effect, such as by `manage` or another program.
 const REFRESH: Duration = Duration::from_secs(5);
-/// How soon an open connection ends after that.
 const CHECK: Duration = Duration::from_secs(1);
-/// The user that an empty database gets, and the only one who manages users and keys.
-/// ponytail: found by its name. Give users a role when a second person has to manage them.
 const FIRST_USER: &str = "admin";
 const USAGE: &str = "Use one of: health, add-user NAME, remove-user NAME, add-key NAME, remove-key NAME";
 
-/// Each check takes 19 MB and a CPU core. Refuse extra requests instead of queuing passwords.
-///
-/// Browsers that logged in before have their own turn and their own attempts. Otherwise anyone could keep a user out with wrong passwords.
 static STRANGER_TURN: Semaphore = Semaphore::const_new(1);
 static KNOWN_TURN: Semaphore = Semaphore::const_new(1);
 const LOGIN_WINDOW: Duration = Duration::from_secs(30);
 const LOGIN_ATTEMPTS: u8 = 5;
 
-/// Count unknown names too. Rejected requests never extend the wait.
 #[derive(Default)]
 struct Attempts {
-    /// By name, and whether the browser is known.
     by_login: HashMap<(String, bool), (Instant, u8)>,
 }
 
 impl Attempts {
-    /// Reserve one check or return the number of seconds left in this window.
     fn reserve(&mut self, name: &str, is_known: bool, now: Instant) -> Result<(), u64> {
         self.by_login.retain(|_, (start, _)| now.duration_since(*start) < LOGIN_WINDOW);
         let (start, count) = self.by_login.entry((name.to_owned(), is_known)).or_insert((now, 0));
@@ -79,17 +61,14 @@ impl Attempts {
     }
 }
 
-/// Checked when a user does not exist, so that the time of the answer does not tell.
 static NO_USER: LazyLock<String> = LazyLock::new(|| generate_hash(new_secret()));
 
 pub type Hash = [u8; 32];
 
-/// With 256 random bits, nobody can guess it. That is why a fast hash is enough, unlike for a password.
 fn new_secret() -> String {
     format!("{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>())
 }
 
-/// The prefix lets people and scanners recognise a key that leaked.
 fn new_key() -> String {
     format!("praxis_{}", new_secret())
 }
@@ -98,12 +77,10 @@ fn hash(secret: &str) -> Hash {
     Sha256::digest(secret).into()
 }
 
-/// Nobody else can make it, because the password hash has a random salt. A new password makes it invalid.
 fn browser_token(password_hash: &str) -> String {
     format!("{:x}", Sha256::digest(password_hash))
 }
 
-/// The session of a request.
 #[derive(Clone)]
 pub struct Login {
     pub user: String,
@@ -115,10 +92,8 @@ struct Session {
     expires_at: DateTime<Utc>,
 }
 
-/// Everyone who has access.
 pub struct Access {
     sessions: HashMap<Hash, Session>,
-    /// The hash of the `browser_token` of each user. In memory, so that strangers cannot flood the database with logins.
     browsers: HashMap<String, Hash>,
     keys: HashSet<Hash>,
 }
@@ -154,12 +129,10 @@ impl Access {
     }
 }
 
-/// Keeps `Access` in memory. The last version stays in use while the database does not answer.
 pub struct AuthStore {
     pool: PgPool,
     current: RwLock<Access>,
     attempts: Mutex<Attempts>,
-    /// A refresh that started before logout must never restore the session.
     turn: tokio::sync::Mutex<()>,
 }
 
@@ -189,7 +162,6 @@ impl AuthStore {
         }
     }
 
-    /// After they were deleted from the database. Does not read it again, because that can fail, and they would go on.
     async fn end_sessions(&self, is_ended: impl Fn(&Hash, &Session) -> bool) {
         let _turn = self.turn.lock().await;
         self.write().sessions.retain(|token, session| !is_ended(token, session));
@@ -209,7 +181,6 @@ impl AuthStore {
         }
     }
 
-    /// For an open connection. Returns once whoever opened it has no access anymore.
     pub async fn until_refused(&self, is_allowed: impl Fn(&Access) -> bool) {
         while is_allowed(&self.get()) {
             time::sleep(CHECK).await;
@@ -217,7 +188,6 @@ impl AuthStore {
     }
 }
 
-/// Notices changes that were not made by this process, until the API stops.
 pub async fn run(app: Shared) {
     loop {
         time::sleep(REFRESH).await;
@@ -225,19 +195,16 @@ pub async fn run(app: Shared) {
     }
 }
 
-/// The hash of the token in a cookie.
 fn cookie_token(headers: &HeaderMap, cookie: &str) -> Option<Hash> {
     let cookies = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(';'));
     let mut pairs = cookies.filter_map(|cookie| cookie.trim().split_once('='));
     pairs.find(|(name, _)| *name == cookie).map(|(_, token)| hash(token))
 }
 
-/// The hash of the key that a device sends as `Authorization: Bearer <key>`.
 pub fn api_key(headers: &HeaderMap) -> Option<Hash> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(hash)
 }
 
-/// Refuses requests without a login. The others can read who sent them, as `Extension<Login>`.
 pub async fn require_login(State(app): State<Shared>, mut request: Request, next: Next) -> ApiResult<Response> {
     let login = cookie_token(request.headers(), COOKIE)
         .and_then(|token| app.auth.get().login(token))
@@ -248,9 +215,6 @@ pub async fn require_login(State(app): State<Shared>, mut request: Request, next
     Ok(response)
 }
 
-/// Scripts cannot read the cookies, and other sites cannot send a command with them. Each has a name, a token and an age.
-///
-/// Browsers drop a `Secure` cookie on http, which a computer in the field uses. `Origin` tells which one the page has.
 fn set_cookies<const N: usize>(headers: &HeaderMap, cookies: [(&str, &str, TimeDelta); N]) -> Response {
     let is_http = headers.get(header::ORIGIN).is_some_and(|origin| origin.as_bytes().starts_with(b"http://"));
     let secure = if is_http { "" } else { "; Secure" };
@@ -282,7 +246,6 @@ pub async fn login(State(app): State<Shared>, headers: HeaderMap, Json(input): J
     }
     let stored: Option<String> =
         sqlx::query_scalar("SELECT password_hash FROM app_user WHERE name = $1").bind(&name).fetch_optional(&app.pools.requests).await?;
-    // Slow on purpose, so it must not run where it holds up telemetry.
     let verified = task::spawn_blocking(move || {
         let _turn = turn;
         let is_match = verify_password(password, stored.as_deref().unwrap_or(&NO_USER)).is_ok();
@@ -298,7 +261,6 @@ pub async fn login(State(app): State<Shared>, headers: HeaderMap, Json(input): J
     let expires_at = Utc::now() + SESSION;
     sqlx::query("DELETE FROM user_session WHERE expires_at < now()").execute(&app.pools.requests).await?;
     let _turn = app.auth.turn.lock().await;
-    // Recheck the password version and hold the user row until the insert commits.
     let inserted = sqlx::query(
         "INSERT INTO user_session (token_hash, user_name, expires_at)
          SELECT $1, name, $3 FROM app_user WHERE name = $2 AND password_hash = $4 FOR SHARE",
@@ -318,7 +280,6 @@ pub async fn login(State(app): State<Shared>, headers: HeaderMap, Json(input): J
     Ok(set_cookies(&headers, [(COOKIE, &token, SESSION), (BROWSER_COOKIE, &browser_token(&password_hash), BROWSER)]))
 }
 
-/// Tells a page whether its browser is logged in. Only looks in memory, so it also answers while the database fails.
 pub async fn session() -> StatusCode {
     StatusCode::NO_CONTENT
 }
@@ -330,9 +291,6 @@ pub async fn logout(State(app): State<Shared>, Extension(login): Extension<Login
     Ok(set_cookies(&headers, [(COOKIE, "", TimeDelta::zero())]))
 }
 
-/// Creates `admin` with the password in PRAXIS_ADMIN_PASSWORD when there are no users, so that someone can log in.
-///
-/// Later starts ignore the variable, so it never resets a password that was changed.
 pub async fn create_first_user(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     if sqlx::query_scalar("SELECT EXISTS (SELECT FROM app_user)").fetch_one(pool).await? {
         return Ok(());
@@ -351,7 +309,6 @@ pub async fn create_first_user(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Runs after `require_login`. Refuses everyone who may not give access to others.
 pub async fn require_admin(Extension(login): Extension<Login>, request: Request, next: Next) -> ApiResult<Response> {
     if login.user != FIRST_USER {
         return Err(ApiError::new(StatusCode::FORBIDDEN, format!("Only {FIRST_USER} can do this")));
@@ -359,7 +316,6 @@ pub async fn require_admin(Extension(login): Extension<Login>, request: Request,
     Ok(next.run(request).await)
 }
 
-/// A user or a key.
 #[derive(Serialize, FromRow)]
 pub struct Named {
     name: String,
@@ -375,7 +331,6 @@ pub struct NewPassword {
 }
 
 impl NewPassword {
-    /// Slow on purpose, so it must not run where it holds up telemetry.
     async fn hash(self) -> ApiResult<String> {
         check_password(&self.password).map_err(ApiError::invalid)?;
         let hashed = task::spawn_blocking(move || generate_hash(self.password)).await;
@@ -383,7 +338,6 @@ impl NewPassword {
     }
 }
 
-/// Refuses a name that exists, so that nobody replaces a password by accident.
 pub async fn create_user(State(app): State<Shared>, Path(name): Path<String>, Json(input): Json<NewPassword>) -> ApiResult<StatusCode> {
     check_user_name(&name).map_err(ApiError::invalid)?;
     let created = sqlx::query("INSERT INTO app_user (name, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
@@ -398,7 +352,6 @@ pub async fn create_user(State(app): State<Shared>, Path(name): Path<String>, Js
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Ends the sessions of the user, except the one that asks for it.
 pub async fn change_password(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
@@ -412,7 +365,6 @@ pub async fn change_password(
         .bind(password_hash)
         .execute(&mut *transaction)
         .await?;
-    // A separate statement sees sessions that committed while the update waited for the user row.
     sqlx::query("DELETE FROM user_session WHERE user_name = $1 AND token_hash <> $2")
         .bind(&name)
         .bind(login.token)
@@ -432,7 +384,6 @@ pub async fn remove_user(State(app): State<Shared>, Path(name): Path<String>) ->
     done(&removed, &format!("Removed the user {name}"))
 }
 
-/// Only their names, because the database has no keys, only hashes.
 pub async fn list_keys(State(app): State<Shared>) -> ApiResult<JsonBody<Vec<Named>>> {
     Ok(JsonBody(sqlx::query_as("SELECT name FROM api_key ORDER BY name").fetch_all(&app.pools.requests).await?))
 }
@@ -442,7 +393,6 @@ pub struct NewKey {
     key: String,
 }
 
-/// Refuses a name that exists, because replacing that key would disconnect every device that uses it.
 pub async fn create_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<JsonBody<NewKey>> {
     check_key_name(&name).map_err(ApiError::invalid)?;
     let key = new_key();
@@ -459,14 +409,12 @@ pub async fn create_key(State(app): State<Shared>, Path(name): Path<String>) -> 
     Ok(JsonBody(NewKey { key }))
 }
 
-/// Disconnects every device that uses the key.
 pub async fn remove_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<StatusCode> {
     let removed = sqlx::query("DELETE FROM api_key WHERE name = $1").bind(&name).execute(&app.pools.requests).await?;
     app.auth.refresh_keys().await;
     done(&removed, &format!("Removed the key {name}"))
 }
 
-/// Fails when there was nothing to change, such as after someone else removed it.
 fn done(result: &PgQueryResult, what: &str) -> ApiResult<StatusCode> {
     if result.rows_affected() == 0 {
         return Err(ApiError::not_found("It does not exist anymore"));
@@ -475,7 +423,6 @@ fn done(result: &PgQueryResult, what: &str) -> ApiResult<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The commands for whoever runs the server. They need no login, so they also help when nobody can log in.
 pub async fn manage(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let [action, name] = arguments else { return Err(USAGE.into()) };
     let pool = db::connect().await?.background;
@@ -492,7 +439,6 @@ pub async fn manage(arguments: &[String]) -> Result<(), Box<dyn Error>> {
             .bind(password_hash)
             .execute(&mut *transaction)
             .await?;
-            // A separate statement sees sessions that committed while the update waited for the user row.
             sqlx::query("DELETE FROM user_session WHERE user_name = $1").bind(name).execute(&mut *transaction).await?;
             transaction.commit().await?;
             result
@@ -522,7 +468,6 @@ pub async fn manage(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Starts with a letter, because `created_by` of a node can also be the ID of a device.
 fn check_user_name(name: &str) -> Result<(), &'static str> {
     let is_valid = name.len() <= 64
         && name.starts_with(|first: char| first.is_ascii_alphabetic())
@@ -530,7 +475,6 @@ fn check_user_name(name: &str) -> Result<(), &'static str> {
     if is_valid { Ok(()) } else { Err("A name starts with a letter, and has up to 64 letters, digits and . _ - @") }
 }
 
-/// Such as "Stand PC". It is part of an address, so it cannot start with a dot.
 fn check_key_name(name: &str) -> Result<(), &'static str> {
     let is_valid = name.len() <= 64
         && name.starts_with(|first: char| first.is_ascii_alphanumeric())
@@ -539,7 +483,6 @@ fn check_key_name(name: &str) -> Result<(), &'static str> {
 }
 
 fn check_password(password: &str) -> Result<(), String> {
-    // Only for an API that no other computer can reach.
     let allows_short = env::var("PRAXIS_ALLOW_SHORT_PASSWORDS").is_ok_and(|value| value == "true");
     let min_length = if allows_short { 1 } else { MIN_PASSWORD_LENGTH };
     if password.chars().count() < min_length || password.len() > MAX_PASSWORD_LENGTH {
@@ -548,7 +491,6 @@ fn check_password(password: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// From the terminal or a pipe, and not from the arguments, which other programs can see.
 fn read_password() -> Result<String, Box<dyn Error>> {
     eprint!("Password: ");
     let mut line = String::new();

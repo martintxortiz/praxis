@@ -17,7 +17,6 @@ const STATES: Record<ConnectionState, { readonly label: string; readonly dot: st
   disconnected: { label: "Disconnected", dot: "bg-disconnected", text: "text-disconnected" },
 };
 
-/** Whether the live connection to the API works, and how much goes over it. */
 export function ConnectionStatus() {
   const state = follow(telemetry.onStateChange, telemetry.state);
   const url = follow(telemetry.onStateChange, () => telemetry.url);
@@ -58,7 +57,6 @@ const Row = (props: { label: string; children: JSX.Element }) => (
   </div>
 );
 
-/** Bytes per second in one direction, measured every second. */
 function Traffic(props: { direction: "received" | "sent" }) {
   const [perSecond, setPerSecond] = createSignal<number | null>(null);
   onSettled(() => {

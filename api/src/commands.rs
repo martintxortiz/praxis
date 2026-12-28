@@ -1,5 +1,3 @@
-//! Sends commands to devices, and records how each one ended.
-
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -25,23 +23,16 @@ use crate::{
     rules::{DataType, MAX_TEXT_LENGTH},
 };
 
-/// A command that cannot start this soon is refused, because nobody expects it to still happen after that.
 const START_WITHIN: Duration = Duration::from_secs(3);
-/// Longer, so that a device can still answer that a command came too late.
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// How much of the error of a device is kept, in characters.
 const MAX_ERROR_LENGTH: usize = 1024;
-/// The problem of a device that disconnected before it answered.
 const LOST: &str = "the connection was lost before it answered";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
-    /// The handler returned. What the hardware did is only visible in telemetry.
     Succeeded,
-    /// A handler failed, or a device did not get the command.
     Failed,
-    /// Sent, but there was no answer. It may or may not have been executed, or still be running.
     Unknown,
 }
 
@@ -55,22 +46,19 @@ impl Outcome {
     }
 }
 
-/// Returns how a command ended on a device, and what went wrong.
 fn read_result(result: CommandResult) -> (Outcome, Option<String>) {
     if result.ok {
         return (Outcome::Succeeded, None);
     }
-    // PostgreSQL cannot store a NUL character.
     let error = result.error.map(|error| error.chars().filter(|character| *character != '\0').take(MAX_ERROR_LENGTH).collect());
     (Outcome::Failed, error)
 }
 
-/// Whether a command of this type can take the value.
 fn accepts(data_type: DataType, value: &Json) -> bool {
     match data_type {
         DataType::Bool => value.is_boolean(),
         DataType::Int => value.is_i64() || value.is_u64(),
-        DataType::Float => value.is_number(), // an int is fine too
+        DataType::Float => value.is_number(),
         DataType::Str => value.as_str().is_some_and(|text| protocol::check_text(text, 0, MAX_TEXT_LENGTH).is_ok()),
     }
 }
@@ -82,7 +70,6 @@ pub struct CommandRequest {
 
 #[derive(Serialize)]
 struct Problem {
-    /// The name of the device.
     device: String,
     text: String,
 }
@@ -91,20 +78,11 @@ struct Problem {
 pub struct CommandResponse {
     id: Uuid,
     outcome: Outcome,
-    /// How many should have run it.
     devices: usize,
-    /// How many of those answered that they did.
     confirmed: usize,
-    /// What went wrong, for every device that did not confirm.
     problems: Vec<Problem>,
 }
 
-/// Sends a value to every device that registered the command, all at the same time, and waits for their answers.
-///
-/// An error status (4xx) means that nothing was sent. Otherwise `outcome` tells how it went, and only is `succeeded` when every
-/// device confirmed. A device that is not connected does not stop the others. Commands are never sent twice.
-///
-/// Only looks in memory: a slow or broken database must not stop a command.
 pub async fn send_command(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
@@ -141,7 +119,6 @@ pub async fn send_command(
     let results = join_all(targets.into_iter().map(async |(device, link)| match link {
         Err(problem) => (device, Outcome::Failed, Some(problem)),
         Ok(link) => {
-            // `after` lets the device refuse a command that a slow network delivers too late.
             let message = json!({ "command": {
                 "id": id, "name": key, "value": value, "priority": command.priority, "start_within": START_WITHIN.as_secs(),
                 "after": link.last_message()
@@ -164,11 +141,9 @@ pub async fn send_command(
     Ok(JsonBody(CommandResponse { id, outcome, devices, confirmed: devices - problems.len(), problems }))
 }
 
-/// Every device that should run the command, with its connection or why it cannot get it.
 fn find_targets(app: &App, key: &ChannelKey, command: &Command) -> Vec<(Device, Result<Arc<DeviceLink>, String>)> {
     let hub = lock(&app.hub);
     let find = |device: &Device| match hub.commandable(device.id, key) {
-        // An archived device was taken out of service, so nobody misses it. While it is connected it still gets commands.
         None if device.is_archived => None,
         None => Some(Err("not connected".into())),
         Some((link, data_type)) if data_type == command.data_type => Some(Ok(link)),
@@ -177,7 +152,6 @@ fn find_targets(app: &App, key: &ChannelKey, command: &Command) -> Vec<(Device, 
     command.devices.iter().filter_map(|device| Some((device.clone(), find(device)?))).collect()
 }
 
-/// Sends the command to one device. Returns how it ended, and what went wrong.
 async fn execute(app: &App, id: Uuid, link: &DeviceLink, message: String) -> (Outcome, Option<String>) {
     let ((outcome, error), answered_at) = match ask(id, link, message).await {
         Ok(result) => (read_result(result), Some(Utc::now())),
@@ -187,7 +161,6 @@ async fn execute(app: &App, id: Uuid, link: &DeviceLink, message: String) -> (Ou
     (outcome, error)
 }
 
-/// Returns the answer of the device, or why there is none.
 async fn ask(id: Uuid, link: &DeviceLink, json: String) -> Result<CommandResult, &'static str> {
     let mut result = link.expect_result(id).ok_or(LOST)?;
     let answer = time::timeout(TIMEOUT, async {
@@ -197,13 +170,11 @@ async fn ask(id: Uuid, link: &DeviceLink, json: String) -> Result<CommandResult,
     .await;
     link.forget_result(id);
     answer.unwrap_or_else(|_| {
-        // The answer may have arrived at the last moment. After closing, later ones are recorded by `receive_result`.
         result.close();
         result.try_recv().map_err(|_| "did not answer in time")
     })
 }
 
-/// Handles the answer of a device. One that comes too late for whoever sent the command is still recorded.
 pub fn receive_result(app: &App, link: &DeviceLink, result: CommandResult) {
     let Some(id) = result.command() else {
         tracing::warn!("Device {} answered a command that does not exist", link.device);
@@ -224,16 +195,13 @@ pub struct CommandFilter {
     limit: Option<i64>,
 }
 
-/// What one device was told to do, and how that ended.
 #[derive(Serialize, sqlx::FromRow)]
 pub struct CommandRecord {
-    /// The same for every device that should get the command.
     id: Uuid,
     device: String,
     key: String,
     value: Json,
     priority: String,
-    /// The name of the user. Empty for commands from before there was a login.
     sender: Option<String>,
     sent_at: DateTime<Utc>,
     answered_at: Option<DateTime<Utc>>,
@@ -241,7 +209,6 @@ pub struct CommandRecord {
     error: Option<String>,
 }
 
-/// Every command that was sent or could not be sent, newest first. There is one record for each device that should have run it.
 pub async fn list_commands(State(app): State<Shared>, Query(filter): Query<CommandFilter>) -> ApiResult<JsonBody<Vec<CommandRecord>>> {
     let records = sqlx::query_as(
         "SELECT * FROM command_log

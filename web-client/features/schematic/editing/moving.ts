@@ -4,18 +4,14 @@ import { defaultPortT, type Layout, type Routes } from "../model/ports.ts";
 import type { Widget } from "../widgets/registry.ts";
 import { snapMove, type Pipe, type SnapRect } from "./snapping.ts";
 
-/** The parts of the schematic that matter while a selection moves, worked out once at the start. */
 export interface MovePlan {
   readonly moving: SnapRect;
   readonly others: readonly SnapRect[];
-  /** Junctions of connections that stay where they are. */
   readonly points: readonly Point[];
-  /** Connections between something that moves and something that does not. */
   readonly pipes: readonly Pipe[];
 }
 
 const CENTER = { x: 0.5, y: 0.5 };
-/** Symbols line up by their pipes, which do not always run through the middle. */
 const flowOf = (widget: Widget): Point => ({ x: defaultPortT(widget, "top"), y: defaultPortT(widget, "left") });
 
 export const snapRects = ({ placed }: Layout, visible: Rect, exceptIds: ReadonlySet<string>): SnapRect[] =>
@@ -50,7 +46,6 @@ function stillJunctions(connections: readonly Connection[], routes: Routes, movi
   });
 }
 
-/** Where the moving end of each stretched connection has to be for the line to run straight on. */
 function stretchedPipes(connections: readonly Connection[], routes: Routes, movingIds: ReadonlySet<string>): Pipe[] {
   const isMoving = connectionTest(connections, (id) => movingIds.has(id), "every");
   const isAffected = connectionTest(connections, (id) => movingIds.has(id), "some");
@@ -62,7 +57,6 @@ function stretchedPipes(connections: readonly Connection[], routes: Routes, movi
     const direction = axisOf(route[0], route[1]);
     const axis = otherAxis(direction);
     const last = route.length - 1;
-    // Level with the other end, or with the next stretch in the same direction when the line was shaped by hand.
     const endsAlike = axisOf(route[last - 1], route[last]) === direction;
     const targets = [...(endsAlike ? [route[last]] : []), ...(waypoints && last >= 3 ? [route[2]] : [])];
     return targets.map((p) => ({ axis, end: route[0], stop: { position: p[axis], anchors: [p[direction]] } }));

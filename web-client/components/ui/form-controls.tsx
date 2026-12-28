@@ -6,24 +6,15 @@ import { CheckmarkIcon, SubtractIcon } from "./icons";
 import { OverflowText } from "./overflow-text";
 import { PANEL_FIELD } from "./styles";
 
-/**
- * Controls for one value. When several items are edited together and their values differ, `value` is undefined
- * and the control shows "Mixed".
- */
-
 export interface Option<T extends string> {
   readonly value: T;
   readonly label: string;
   readonly icon?: IconShape;
-  /** Replaces the default muted icon color. */
   readonly iconClass?: string;
-  /** Extra styling on the label text, such as bold or a color. */
   readonly labelClass?: string;
-  /** Shown on a segment without an icon, where the label may not fit. */
   readonly shortLabel?: string;
 }
 
-/** A label with its control. `id` is that of the control, so that clicking the label works too. */
 export const FieldRow = (props: { label: string; id?: string; isRequired?: boolean; class?: string; children: JSX.Element }) => (
   <div class={cn("grid grid-cols-[max(6rem,30%)_minmax(0,1fr)] items-start gap-2 pl-2 text-[13px]", props.class)}>
     <label for={props.id} class="flex h-7 min-w-0 items-center justify-between text-neutral-300">
@@ -38,7 +29,6 @@ export const FieldRow = (props: { label: string; id?: string; isRequired?: boole
   </div>
 );
 
-/** Choice between a few options that are all visible. The arrow keys move between them. */
 export function SegmentedControl<T extends string>(props: {
   label: string;
   options: readonly Option<T>[];
@@ -87,7 +77,6 @@ export const CheckboxControl = (props: { id?: string; value: boolean | undefined
     <Show when={props.value !== false}>
       <Icon icon={props.value ? CheckmarkIcon : SubtractIcon} size={12} />
     </Show>
-    {/* Invisible, and 28px in size, as high as the other controls. */}
     <input
       type="checkbox"
       id={props.id}

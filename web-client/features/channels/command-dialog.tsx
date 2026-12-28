@@ -13,20 +13,15 @@ import { MAX_TEXT_LENGTH } from "@/lib/rules";
 import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue, sendCommand } from "./commands";
 import { formatTelemetry, telemetry } from "./telemetry";
 
-/** Sends a value with a command. Shows how the request ended apart from the state that is measured. */
 export function CommandDialog(
   props: DialogProps & {
     commandKey: string;
-    /** What the command takes. */
     dataType: DataType;
-    /** The channel that measures what the command changes, if there is one. */
     stateKey?: string;
-    /** Only replaced on the test page. */
     send?: typeof sendCommand;
   },
 ) {
   const id = createUniqueId();
-  // Nothing is chosen at first, so that nobody sends a value they did not pick.
   const [text, setText] = createSignal("");
   const [message, setMessage] = createSignal<Message | null>(null);
   const [isPending, setPending] = createSignal(false);
@@ -73,7 +68,6 @@ export function CommandDialog(
             )}
           </Show>
         </div>
-        {/* Not "Cancel", because closing the dialog does not stop a command that was sent. */}
         <DialogFooter
           submitLabel="Send"
           closeLabel="Close"
@@ -91,11 +85,10 @@ const SWITCH_OPTIONS = [true, false].map((value) => ({ value: String(value), lab
 
 const TYPED: Record<Exclude<DataType, "bool">, { readonly placeholder: string; readonly inputmode: "decimal" | "text" }> = {
   float: { placeholder: "Number", inputmode: "decimal" },
-  int: { placeholder: "Whole number", inputmode: "text" }, // Number keyboards of phones may have no minus.
+  int: { placeholder: "Whole number", inputmode: "text" },
   str: { placeholder: "Text", inputmode: "text" },
 };
 
-/** Chooses or types a value of any type. `parseCommandValue` turns the text into the value. */
 const ValueControl = (props: { id: string; dataType: DataType; text: string; onChange: (text: string) => void }) => (
   <Show
     when={props.dataType !== "bool" && TYPED[props.dataType]}
@@ -132,7 +125,6 @@ const ValueControl = (props: { id: string; dataType: DataType; text: string; onC
   </Show>
 );
 
-/** Needs a channel that never changes. */
 function LiveValue(props: { channel: string }) {
   const channel = untrack(() => props.channel);
   const text = follow(

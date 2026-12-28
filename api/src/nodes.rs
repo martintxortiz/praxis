@@ -1,5 +1,3 @@
-//! Everything the user organises in a tree is a node: workspaces, channels, devices, and the folders they are in.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::{Extension, Json as JsonBody, extract::State, http::StatusCode};
@@ -19,7 +17,6 @@ use crate::{
 
 pub type Content = serde_json::Map<String, Json>;
 
-/// How many nodes one request can change.
 const MAX_CHANGES: usize = 10_000;
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -35,7 +32,6 @@ pub struct Node {
     pub node_type: NodeType,
     #[sqlx(json)]
     pub content: Content,
-    /// None for a ROOT only.
     pub parent_id: Option<Uuid>,
     pub archived: bool,
 }
@@ -58,17 +54,14 @@ impl Node {
     }
 }
 
-/// As exact as the database stores it, so that a node is the same after it is read back.
 pub fn now() -> DateTime<Utc> {
     Utc::now().trunc_subsecs(6)
 }
 
-/// One column of several nodes. A query has at most 65,535 parameters, so each column is one parameter and not each value.
 fn column<'a, T>(nodes: &'a [Node], read: impl Fn(&'a Node) -> T) -> Vec<T> {
     nodes.iter().map(read).collect()
 }
 
-/// Stores new nodes with one query.
 pub async fn insert(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO node (id, created_at, updated_at, created_by, updated_by, name, type, content, parent_id, archived)
@@ -90,9 +83,7 @@ pub async fn insert(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Resu
     Ok(())
 }
 
-/// Stores nodes that were changed. Lock them when reading, so that nobody else changes them in between.
 pub async fn update(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Result<()> {
-    // Content that is the same is not written again, because a schematic can have several MB.
     sqlx::query(
         "UPDATE node SET updated_at = new.updated_at, updated_by = new.updated_by, name = new.name, parent_id = new.parent_id,
              archived = new.archived, content = CASE WHEN node.content = new.content THEN node.content ELSE new.content END
@@ -112,13 +103,12 @@ pub async fn update(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Resu
     Ok(())
 }
 
-/// Call this after nodes were changed and committed.
 pub async fn announce(app: &Shared, types: &HashSet<NodeType>) {
     if types.iter().any(|node_type| matches!(node_type, NodeType::Group | NodeType::Command | NodeType::Device | NodeType::Data)) {
         app.catalog.refresh().await;
     }
     if types.contains(&NodeType::Device) {
-        app.tree_changed.send_replace(()); // every open browser loads the trees again
+        app.tree_changed.send_replace(());
     }
 }
 
@@ -157,13 +147,8 @@ impl Filter {
     }
 }
 
-/// All nodes as a flat list, optionally filtered:
-/// /nodes?tree=Workspaces             one tree, which is its ROOT and everything under it
-/// /nodes?type=GROUP&type=SCHEMATIC   only these types
-/// /nodes?archived=true               only archived nodes, which are left out otherwise
 pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> ApiResult<JsonBody<Vec<Node>>> {
     let filter = Filter::read(query)?;
-    // Whatever is inside an archived GROUP is hidden along with it.
     let nodes = sqlx::query_as(
         "WITH RECURSIVE subtree AS (
              SELECT id FROM node WHERE type = 'ROOT' AND ($1::text IS NULL OR name = $1)
@@ -181,7 +166,6 @@ pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(Stri
     Ok(JsonBody(nodes))
 }
 
-/// One node, also when it is archived.
 pub async fn get_node(State(app): State<Shared>, Path(id): Path<Uuid>) -> ApiResult<JsonBody<Node>> {
     let node = sqlx::query_as("SELECT * FROM node WHERE id = $1").bind(id).fetch_optional(&app.pools.requests).await?;
     node.map(JsonBody).ok_or_else(|| ApiError::not_found("Node not found"))
@@ -197,7 +181,6 @@ pub struct NodeCreate {
     parent_id: Uuid,
 }
 
-/// Creates a node after checking that its tree allows the type. The API picks the ID of a new device.
 pub async fn create_node(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
@@ -225,7 +208,7 @@ pub async fn create_node(
             return Err(ApiError::invalid(format!("A channel needs a data type: {}", list(DataType::ALL))));
         }
         check_channel(node_type, &content, None)?;
-        content.remove("devices"); // only devices change this list
+        content.remove("devices");
     }
     if node_type == NodeType::Device {
         content.insert("key".into(), DeviceId::random().to_string().into());
@@ -240,12 +223,10 @@ pub async fn create_node(
     Ok((StatusCode::CREATED, JsonBody(node)))
 }
 
-/// Without this, null would mean the same as a field that is not there.
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
-/// Only the fields that are there are changed.
 #[derive(Deserialize)]
 pub struct NodeUpdate {
     #[serde(default, deserialize_with = "present")]
@@ -256,7 +237,6 @@ pub struct NodeUpdate {
     content: Option<Content>,
     #[serde(default, deserialize_with = "present")]
     archived: Option<bool>,
-    /// The `updated_at` of the version that these changes are based on. When it is not the newest anymore, nothing is changed.
     expected_updated_at: Option<DateTime<Utc>>,
 }
 
@@ -267,7 +247,6 @@ pub struct NodeChange {
     update: NodeUpdate,
 }
 
-/// Changes one node, and returns it.
 pub async fn update_node(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
@@ -278,7 +257,6 @@ pub async fn update_node(
     node.map(JsonBody).ok_or_else(|| ApiError::not_found("Node not found"))
 }
 
-/// Changes several nodes in the given order. All of the changes are made, or none.
 pub async fn update_nodes(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
@@ -291,16 +269,13 @@ pub async fn update_nodes(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Returns the nodes as they are now.
 async fn change(app: &Shared, user: &str, changes: Vec<NodeChange>) -> ApiResult<Vec<Node>> {
     let mut transaction = app.pools.requests.begin().await?;
     let mut parents = Parents::default();
     if changes.iter().any(|change| change.update.parent_id.is_some()) {
-        // Moves wait for each other. Otherwise two at the same time could put two folders inside each other.
         sqlx::query("SELECT FROM node WHERE type = 'ROOT' ORDER BY id FOR NO KEY UPDATE").execute(&mut *transaction).await?;
         parents.0 = sqlx::query_as("SELECT id, parent_id FROM node").fetch_all(&mut *transaction).await?.into_iter().collect();
     }
-    // Nobody else can change these nodes until the end. Always locked in the same order, to prevent deadlocks.
     let ids: Vec<Uuid> = changes.iter().map(|change| change.id).collect();
     let nodes: Vec<Node> = sqlx::query_as("SELECT * FROM node WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
         .bind(ids)
@@ -330,18 +305,15 @@ async fn change(app: &Shared, user: &str, changes: Vec<NodeChange>) -> ApiResult
     Ok(changed)
 }
 
-/// The parent of every node. Only filled when something moves.
 #[derive(Default)]
 struct Parents(HashMap<Uuid, Option<Uuid>>);
 
 impl Parents {
-    /// The node, its parent, and so on up to the ROOT.
     fn lineage(&self, id: Uuid) -> impl Iterator<Item = Uuid> {
         std::iter::successors(Some(id), |id| self.0.get(id).copied().flatten()).take(self.0.len())
     }
 }
 
-/// Checks the changes and makes them, without saving. Returns whether anything is different.
 fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResult<bool> {
     if node.node_type == NodeType::Root {
         return Err(ApiError::invalid("Root nodes cannot be modified"));
@@ -361,20 +333,18 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
         if parents.lineage(parent).last() != parents.lineage(node.id).last() {
             return Err(ApiError::invalid("Cannot move a node to a different tree"));
         }
-        parents.0.insert(node.id, Some(parent)); // the next change sees this one
+        parents.0.insert(node.id, Some(parent));
         node.parent_id = Some(parent);
         is_changed = true;
     }
 
     if let Some(mut content) = update.content {
         if node.node_type.is_channel() {
-            // Channels from before data types existed can still get one.
             let has_type = node.content.get("type").is_some_and(|old| !old.is_null());
             if content.get("type") != node.content.get("type") && (has_type || data_type(&content).is_none()) {
                 return Err(ApiError::invalid("The data type of a channel cannot be changed"));
             }
             check_channel(node.node_type, &content, node.content.get("key"))?;
-            // Only devices change this list. Another one may have registered after the user read the content that is sent back here.
             content.remove("devices");
             if let Some(devices) = node.content.get("devices") {
                 content.insert("devices".into(), devices.clone());
@@ -398,17 +368,14 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
     Ok(is_changed)
 }
 
-/// The trees show nothing else of a node, so one without a name could not be found again.
 fn check_name(name: &str) -> ApiResult<()> {
     if name.trim().is_empty() { Err(ApiError::invalid("Name is required")) } else { Ok(()) }
 }
 
-/// The data type of a channel, or None when it has no valid one.
 fn data_type(content: &Content) -> Option<DataType> {
     content.get("type").and_then(Json::as_str).and_then(DataType::parse)
 }
 
-/// Checks the priority and the key. A key that did not change is accepted, because older ones may not follow the rules.
 fn check_channel(node_type: NodeType, content: &Content, old_key: Option<&Json>) -> ApiResult<()> {
     let has_priority = content.get("priority").is_none_or(|priority| priority.as_str().and_then(Priority::parse).is_some());
     if node_type == NodeType::Command && !has_priority {
@@ -427,7 +394,6 @@ pub struct DeviceName {
     name: String,
 }
 
-/// Every device that is not archived. They are created, renamed and archived as nodes of the Devices tree.
 pub async fn list_devices(State(app): State<Shared>) -> JsonBody<Vec<DeviceName>> {
     let catalog = app.catalog.get();
     let visible = catalog.devices.values().filter(|device| !device.is_archived);
@@ -436,7 +402,6 @@ pub async fn list_devices(State(app): State<Shared>) -> JsonBody<Vec<DeviceName>
     JsonBody(devices)
 }
 
-/// Also finds archived devices, because an ID is never used again.
 pub async fn get_device(State(app): State<Shared>, Path(id): Path<DeviceId>) -> ApiResult<JsonBody<DeviceName>> {
     let catalog = app.catalog.get();
     let device = catalog.devices.get(&id).ok_or_else(|| ApiError::not_found("Device not found"))?;

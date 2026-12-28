@@ -34,7 +34,6 @@ import { SymbolDialog, removeSymbol, saveSymbols } from "./symbol-dialog";
 
 const INDENT = treeIndent(0);
 
-/** Lists everything that can be put on the workspace, by dragging or clicking. SVG and JSON files can be dropped here to add symbols to schematics. */
 export function AssetsPanel(props: { view: EditorView }) {
   const view = untrack(() => props.view);
   const { type } = view.editor;
@@ -75,7 +74,7 @@ export function AssetsPanel(props: { view: EditorView }) {
         onChange={async (e) => {
           const input = e.currentTarget;
           if (input.files) await importFiles(input.files);
-          input.value = ""; // So that the same file can be chosen again.
+          input.value = "";
         }}
       />
 
@@ -132,7 +131,6 @@ export function AssetsPanel(props: { view: EditorView }) {
                           style={{ "padding-left": `${treeIndent(1)}px` }}
                           class="flex flex-wrap gap-0.5 py-0.5 pr-1"
                         >
-                          {/* The key changes with the drawing, because a tile shows one that never changes. */}
                           <For each={folder()[1]} keyed={({ kind, symbol }) => symbol ?? kind}>
                             {(asset) => (
                               <AssetTile
@@ -160,7 +158,6 @@ export function AssetsPanel(props: { view: EditorView }) {
   );
 }
 
-/** One asset. Symbols also have a context menu to edit, export and remove them. */
 function AssetTile(props: { asset: Asset; onAdd: () => void; onEdit: (symbol: SchematicSymbol) => void }) {
   const { kind, name, symbol } = untrack(() => props.asset);
   const tile = () => (
@@ -218,7 +215,6 @@ const exportSymbols = (filename: string, symbols: readonly SchematicSymbol[]) =>
 
 interface ImportResult {
   readonly count: number;
-  /** Names of the files without any symbols. */
   readonly unreadable: readonly string[];
 }
 
@@ -229,7 +225,6 @@ export function importToast({ count, unreadable }: ImportResult): ToastOptions {
   return { type: "warning", text: `${text} ${unreadable.length === 1 ? unreadable[0] : `${unreadable.length} files`} had no valid symbols.` };
 }
 
-/** Adds the symbols found in SVG and JSON files to the library. */
 async function importSymbols(files: readonly File[]): Promise<ImportResult> {
   const takenIds = new Set(symbolLibrary.list().map((symbol) => symbol.id));
   const imported: SchematicSymbol[] = [];
@@ -247,7 +242,6 @@ async function importSymbols(files: readonly File[]): Promise<ImportResult> {
   return { count: new Set(imported.map((symbol) => symbol.id)).size, unreadable };
 }
 
-/** "relief-valve.svg" becomes "Relief Valve". */
 const nameFromFile = (filename: string) =>
   filename
     .replace(/\.svg$/i, "")

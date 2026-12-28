@@ -32,7 +32,6 @@ test("sizes are shown in the largest unit that fits", () => {
   assert.deepEqual([0, 999, 1000, 12_345_678, 5e13].map(formatBytes), ["0 B", "999 B", "1.0 KB", "12.3 MB", "50000.0 GB"]);
 });
 
-/** Loads a fresh copy of a module in a fake browser. `failing` holds the storage methods that throw. */
 async function openPage(t, path, failing, saved = {}) {
   const values = new Map(Object.entries(saved));
   const call = (method, run) => {
@@ -58,7 +57,6 @@ async function openPage(t, path, failing, saved = {}) {
       Object.assign(this, { key, storageArea });
     }
   };
-  /** Another tab stores `text`, or clears the storage when `key` is null. */
   const changeInOtherTab = (key, text) => {
     if (key === null) values.clear();
     else values.set(key, text);
@@ -85,7 +83,6 @@ test("a value that does not fit in the storage wins until a newer one is stored"
   assert.equal(writeStored("size", 300), false);
   assert.deepEqual([readStored("size"), values.get("size")], [300, "200"]);
 
-  // Nothing is subscribed here: a closed panel must not come back with the older size either.
   changeInOtherTab("other", "1");
   assert.equal(readStored("size"), 300);
   changeInOtherTab("size", "400");
@@ -119,7 +116,6 @@ test("the symbol library keeps symbols that the browser could not store", async 
   assert.equal(symbolLibrary.save([first]), false);
   assert.equal(symbolLibrary.save([second]), false);
   assert.deepEqual([symbolLibrary.get("first"), symbolLibrary.get("second")], [first, second]);
-  // Each write is shown at once, and once more when the library reads it back.
   assert.equal(changes, 4);
 
   symbolLibrary.remove("first");

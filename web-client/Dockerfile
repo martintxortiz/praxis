@@ -16,7 +16,6 @@ FROM caddy:2-alpine
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dist /srv
 
-# Where the browser's requests for the API are passed on to. Read at every start.
 ENV PRAXIS_API_URL=http://api:8000
 
 USER nobody

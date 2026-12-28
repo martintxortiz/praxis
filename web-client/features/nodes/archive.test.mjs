@@ -6,7 +6,6 @@ const raw = (id, parent_id, tree, type, more = {}) => ({
   ...{ id, parent_id, tree, type, name: id, folders: [], key: null, archived: false, updated_at: "2026-12-28T10:00:00Z", used_by: null },
   ...more,
 });
-// `pumps` is in the folder `rack`, which is not archived.
 const NODES = readArchive([
   raw("pumps", "rack", "Channels", "GROUP", { archived: true, folders: ["rack"] }),
   raw("inner", "pumps", "Channels", "GROUP"),

@@ -19,13 +19,9 @@ import { SCREEN } from "../model/style.ts";
 import { closestT } from "../routing/junctions.ts";
 import { mergeGuides, routeStops, type Guide, type Stop } from "./snapping.ts";
 
-/** Finding what a connection attaches to while the user drags one of its ends. */
-
-/** A connection being drawn, or an existing one whose end is being moved. */
 export interface Draft {
   readonly anchor: ConnectionEnd;
   readonly anchorPoint: Point;
-  /** The existing connection, and which of its ends is moving. */
   readonly edited?: { readonly id: string; readonly end: "from" | "to" };
   readonly pointer: Point;
   readonly target: Target | null;
@@ -38,18 +34,14 @@ export interface Target {
 
 interface Search {
   readonly draft: Draft;
-  /** In drawing order: the last one is in front. */
   readonly widgets: readonly PlacedWidget[];
   readonly connections: readonly Connection[];
   readonly layout: Layout;
-  /** Visible lines to align with. */
   readonly otherRoutes: readonly (readonly Point[])[];
   readonly scale: number;
-  /** False while the user holds Alt to place the end freely. */
   readonly snaps: boolean;
 }
 
-/** The closest port, existing junction, or line that the dragged end can attach to. */
 export function findTarget(search: Search): Target | null {
   const { pointer } = search.draft;
   const port = findPort(search);
@@ -60,11 +52,9 @@ export function findTarget(search: Search): Target | null {
 
 const isAllowed = ({ draft, connections }: Search, end: ConnectionEnd) => canConnect(draft.anchor, end, connections, draft.edited?.id);
 
-/** A side of a widget, and the free position on it closest to the pointer. */
 interface NearbySide {
   readonly placed: PlacedWidget;
   readonly side: Side;
-  /** Ends keep this far from the corners. */
   readonly minT: number;
   readonly freeT: number;
   readonly free: Point;
@@ -105,7 +95,6 @@ function findPort(search: Search): Target | null {
   return null;
 }
 
-/** Where on the side to attach: straight across from the other end, a port in use, another line, the default port, or freely. */
 function preferredT({ draft, connections, otherRoutes, scale, snaps }: Search, { placed, side, minT, freeT, free }: NearbySide): number {
   if (!snaps) return freeT;
   const { widget, rect } = placed;
@@ -146,7 +135,6 @@ function findLine({ draft, connections, layout, scale, snaps }: Search): Target 
   const line = lowestBy(lines, ({ closest }) => closest.distance, SCREEN.tapSnap / scale);
   if (!line) return null;
 
-  // Meet the line straight across from the other end when that is close.
   const { a, b, point } = line.closest;
   const axis = axisOf(a, b);
   const across = anchorPoint[axis];
@@ -157,7 +145,6 @@ function findLine({ draft, connections, layout, scale, snaps }: Search): Target 
   return place && { end: { connectionId: line.id, t }, point: place.point };
 }
 
-/** Lines up a loose end with the end it started from, and shows what the end is aligned with. */
 export function alignDraft(
   { anchorPoint, pointer, target }: Draft,
   otherRoutes: readonly (readonly Point[])[],

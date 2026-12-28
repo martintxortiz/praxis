@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLiveSource } from "./live.ts";
 
-/** Replaces the browser's WebSocket and lets the test act as the API. */
 function fakeSockets(t) {
   const sockets = [];
   globalThis.WebSocket = class {
@@ -25,7 +24,6 @@ function fakeSockets(t) {
   return sockets;
 }
 
-/** Returns a function that moves the timers and the clock that measures the age of values. */
 function fakeClock(t) {
   let now = 0;
   t.mock.method(performance, "now", () => now);
@@ -81,7 +79,7 @@ test("a silent connection is replaced, and its last values stay", (t) => {
   assert.ok(sockets[0].isClosed);
   assert.deepEqual(seen, [1]);
 
-  sockets[0].receive({ values: { a: 2 } }); // too late
+  sockets[0].receive({ values: { a: 2 } });
   sockets[0].onclose();
   assert.equal(source.latest("a"), 1);
   t.mock.timers.tick(1000);
@@ -98,12 +96,12 @@ test("a value that is not updated becomes stale, with or without a connection, a
   const seen = [];
   source.subscribe("a", () => seen.push([source.latest("a"), source.isStale("a")]));
   source.subscribe("b", () => {});
-  assert.equal(source.isStale("a"), false); // empty, not stale
+  assert.equal(source.isStale("a"), false);
   sockets[0].onopen();
   sockets[0].receive({ values: { a: 1, b: 1 } });
   for (let second = 0; second < 6; second++) {
     wait(1000);
-    sockets[0].receive({ values: { b: 1 } }); // the same value again is an update too
+    sockets[0].receive({ values: { b: 1 } });
   }
   assert.equal(source.state(), "connected");
   assert.deepEqual([source.isStale("a"), source.isStale("b")], [true, false]);
@@ -111,11 +109,10 @@ test("a value that is not updated becomes stale, with or without a connection, a
   assert.deepEqual(seen, [[1, false], [1, true], [2, false]]);
 
   sockets[0].onclose();
-  assert.equal(source.isStale("a"), false); // only its age counts
+  assert.equal(source.isStale("a"), false);
   wait(5000);
   assert.deepEqual(seen.slice(3), [[2, true]]);
 
-  // A new connection starts with the last values that the API has, which can be old.
   sockets.at(-1).onopen();
   sockets.at(-1).receive({ values: { a: 2, b: 3 }, ages: { a: 60_000, b: 4000 } });
   assert.deepEqual([source.isStale("a"), source.isStale("b")], [true, false]);
@@ -152,7 +149,7 @@ test("tells when a device added channels to the tree", (t) => {
 
   sockets[0].onclose();
   t.mock.timers.tick(1000);
-  sockets[1].onopen(); // it could have missed one
+  sockets[1].onopen();
   assert.equal(changes, 2);
 });
 
@@ -186,11 +183,9 @@ test("switches cleanly to another URL", async (t) => {
   await null;
   assert.deepEqual(sockets[0].sent.at(-1), { channels: ["a"] });
 
-  // Setting the same URL is a no-op.
   source.setUrl("wss://api.test/api/v1/ws/live");
   assert.equal(sockets.length, 1);
 
-  // Switching to a different URL closes the previous socket and connects to the new one.
   source.setUrl("wss://api2.test/api/v1/ws/live");
   assert.ok(sockets[0].isClosed);
   assert.equal(sockets.length, 2);

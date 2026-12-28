@@ -7,7 +7,6 @@ import { saveWorkspace } from "@/features/schematic/save";
 import { GridTiles } from "./grid-tiles";
 import { GridView } from "./grid-view";
 
-/** Grids opened since the page was loaded, for the same reason as in `schematic-workspace.tsx`. */
 const opened = new Map<string, GridView>();
 
 function openGrid(node: StoredNode): GridView {
@@ -17,7 +16,6 @@ function openGrid(node: StoredNode): GridView {
   return view;
 }
 
-/** Workspace that is divided into tiles, mainly for charts. */
 export function GridWorkspace(props: { node: StoredNode }) {
   const view = untrack(() => openGrid(props.node));
   return (

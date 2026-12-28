@@ -6,7 +6,6 @@ import { HOME } from "@/lib/routes";
 
 const FIELD = cn(DIALOG_FIELD, INPUT, "h-7");
 
-/** Returns what went wrong, or null. */
 async function logIn(form: FormData): Promise<string | null> {
   try {
     const response = await fetch("/api/v1/login", {
@@ -31,7 +30,7 @@ export function LoginForm() {
     setBusy(true);
     setError("");
     const problem = await logIn(new FormData(e.currentTarget));
-    if (problem === null) return location.assign(HOME); // Loads everything again, so that nothing of an earlier user is left.
+    if (problem === null) return location.assign(HOME);
     setError(problem);
     setBusy(false);
   };
@@ -50,7 +49,6 @@ export function LoginForm() {
       >
         Log in
       </button>
-      {/* Always has its height, so that nothing moves. */}
       <p role="alert" class="h-5 text-center text-[13px] text-danger">
         {error()}
       </p>

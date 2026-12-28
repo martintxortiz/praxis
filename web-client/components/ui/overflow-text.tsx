@@ -3,10 +3,8 @@ import { cn } from "@/lib/cn";
 import { OVERFLOW_DELAY_MS, overflowAnimation } from "./marquee";
 
 const BOX = "[data-overflow]";
-/** Rows and controls around the text. The text slides while the pointer is anywhere on them. */
 const TRIGGERS = "button, a, [role='option'], [role='treeitem'], [role='menuitem']";
 
-/** Single-line text that ends with an ellipsis when it is cut, and slides back and forth under the pointer so that all of it can be read. */
 export const OverflowText = (props: { children: JSX.Element; class?: string }) => (
   <span
     data-overflow=""
@@ -16,13 +14,11 @@ export const OverflowText = (props: { children: JSX.Element; class?: string }) =
   </span>
 );
 
-/** Returns the function that stops it. */
 function slide(box: HTMLElement): () => void {
   const track = box.firstElementChild;
   if (!(track instanceof HTMLElement) || !overflowAnimation(box.scrollWidth, box.clientWidth)) return () => {};
   let animation: Animation | undefined;
   let shift: number | undefined;
-  // Also runs once at the start.
   const observer = new ResizeObserver(() => {
     const next = overflowAnimation(track.offsetWidth, box.clientWidth);
     if (next?.shift === shift) return;
@@ -40,7 +36,6 @@ function slide(box: HTMLElement): () => void {
   };
 }
 
-// One listener for the whole page, because a long tree has a lot of these.
 let hovered: Element | null = null;
 let stops: (() => void)[] = [];
 
@@ -64,7 +59,7 @@ document.addEventListener("pointerover", (e) => {
   stops = [() => clearTimeout(timer)];
 });
 document.addEventListener("pointerout", (e) => {
-  if (!e.relatedTarget) leave(); // The pointer left the window.
+  if (!e.relatedTarget) leave();
 });
 document.addEventListener("pointercancel", leave);
 document.addEventListener("dragstart", leave);

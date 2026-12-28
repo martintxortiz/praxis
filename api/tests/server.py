@@ -1,5 +1,3 @@
-"""Runs the real API against a temporary database on the server of DATABASE_URL, which needs TimescaleDB."""
-
 import hashlib
 import json
 import os
@@ -31,8 +29,6 @@ def setUpModule() -> None:
 
 
 class ApiTestCase(unittest.TestCase):
-    """All tests of a class share one API, and are logged in as "tester"."""
-
     admin_url: str
     database_url: str
     settings: dict[str, str]
@@ -58,7 +54,7 @@ class ApiTestCase(unittest.TestCase):
             "DATABASE_URL": cls.database_url,
             "PRAXIS_API_ADDRESS": cls.address,
             "PRAXIS_ADMIN_PASSWORD": ADMIN_PASSWORD,
-            "PRAXIS_ALLOW_SHORT_PASSWORDS": "",  # `.env` may turn it on
+            "PRAXIS_ALLOW_SHORT_PASSWORDS": "",
             "RUST_LOG": "off",
         }
         api = subprocess.Popen([PROGRAM], env=cls.settings, stdout=subprocess.DEVNULL)
@@ -80,13 +76,11 @@ class ApiTestCase(unittest.TestCase):
 
     @classmethod
     def manage(cls, action: str, name: str, password: str = "") -> str:
-        """Runs a command of the program, and returns what it prints."""
         command = (PROGRAM, action, name)
         return subprocess.run(command, env=cls.settings, input=password, text=True, capture_output=True, check=True).stdout.strip()
 
     @classmethod
     def log_in(cls, client: httpx.Client, name: str = "tester", password: str = PASSWORD) -> httpx.Response:
-        # Like a browser on a page without https. Otherwise the client does not send the cookie back.
         answer = client.post("/login", json={"name": name, "password": password}, headers={"Origin": f"http://{cls.address}"})
         return answer.raise_for_status()
 
@@ -99,7 +93,7 @@ class ApiTestCase(unittest.TestCase):
 
     @classmethod
     def prepare_database(cls) -> None:
-        """For what has to be in the database before the API starts."""
+        pass
 
     @classmethod
     def drop_database(cls, name: str) -> None:
@@ -122,8 +116,6 @@ class ApiTestCase(unittest.TestCase):
 
 
 class DeviceTestCase(ApiTestCase):
-    """Also has devices. All of them share one key."""
-
     ws: str
     origin: str
 
@@ -143,7 +135,6 @@ class DeviceTestCase(ApiTestCase):
         raise AssertionError("The API did not read the key")
 
     def wait_until(self, is_done) -> None:
-        """For what the API writes in the background."""
         deadline = time.monotonic() + 5
         while not is_done():
             self.assertLess(time.monotonic(), deadline)

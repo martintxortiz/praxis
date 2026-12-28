@@ -18,17 +18,13 @@ const DASH = { length: 6, gap: 4 };
 const ARROW = { length: 8, halfWidth: 3.5 };
 const PORT_RADIUS = { normal: 3.5, highlighted: 4.5 };
 const GUIDE_DOT_RADIUS = 2.25;
-/** While drawing a connection, ports are shown this far around the pointer. */
 const PORT_DISPLAY_REACH = 140;
 const ACCENT_TRANSPARENT = { guide: "rgba(50, 93, 205, 0.9)", segment: "rgba(50, 93, 205, 0.45)", marquee: "rgba(50, 93, 205, 0.12)" };
 const WHITE = "#ffffff";
-/** Outline of what has the keyboard focus. */
 const FOCUS_DISTANCE = 7;
 const FOCUS_WIDTH = 1.5;
-/** Dotted ring around a widget whose channel is stale. The gap keeps it apart from a border of the same colour. */
 const STALE_RING = { gap: 3, width: 2, dotSpacing: 4 };
 
-/** Draws the visible part of the schematic: connections, then widgets, then whatever the user is doing. */
 export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   const colors = canvasColors();
   const { viewport, size, editor } = view;
@@ -79,7 +75,6 @@ export function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number
   ctx.save();
   ctx.strokeStyle = canvasColors().stale;
   ctx.lineWidth = STALE_RING.width / scale;
-  // Dashes without a length and with round ends are dots.
   ctx.lineCap = "round";
   ctx.setLineDash([0, STALE_RING.dotSpacing / scale]);
   ctx.beginPath();
@@ -87,8 +82,6 @@ export function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number
   ctx.stroke();
   ctx.restore();
 }
-
-// Connections
 
 function drawConnections(painter: Painter, view: CanvasView) {
   const { editor, hover } = view;
@@ -121,7 +114,6 @@ function drawConnection(
   const colors = canvasColors();
   if (isSelected) {
     drawLine(painter, route, { color: colors.accent, width: width + 2 / scale });
-    // Keep the outline from showing through gaps and transparent colours.
     if (isDashed || alphaOf(strokeColor) < 1) drawLine(painter, route, { color: colors.surface, width });
   } else if (isHovered) {
     drawLine(painter, route, { color: "rgba(255, 255, 255, 0.25)", width: width + 2 / scale });
@@ -169,7 +161,6 @@ function drawLine(painter: Painter, route: readonly Point[], { color, width, isD
   const arrowLength = Math.max(ARROW.length, width * 3.5),
     halfWidth = Math.max(ARROW.halfWidth, width * 1.65);
 
-  /** Adds an arrow head and ends the line just inside it, so the line does not stick out of the tip. */
   const addArrow = (tipIndex: number, previousIndex: number) => {
     const tip = points[tipIndex],
       previous = points[previousIndex];
@@ -197,8 +188,6 @@ function drawLine(painter: Painter, route: readonly Point[], { color, width, isD
   ctx.stroke();
   for (const head of arrowHeads) painter.polygon(head, color);
 }
-
-// Editing
 
 function drawSelection(painter: Painter, { editor }: CanvasView) {
   const { accent } = canvasColors();
@@ -239,7 +228,6 @@ function drawPort(painter: Painter, point: Point, isHighlighted: boolean) {
   if (isHighlighted) painter.stroke(1 / painter.scale, canvasColors().accent);
 }
 
-/** The connection being drawn, and the places nearby where it can be attached. */
 function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
   if (!draft) return;
   const { accent } = canvasColors();
@@ -253,7 +241,6 @@ function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
   if (start) {
     const widgetRects = Array.from(layout.placed.values(), ({ rect }) => rect);
     const connection = edited && connections.find(({ id }) => id === edited.id);
-    // Routed in the same direction and through the same corners as after the drop, so that the line does not change then.
     const waypoints = connection && target ? reconnected(connection, edited.end, target.end).waypoints : undefined;
     const [from, to] = edited?.end === "from" ? [end, start] : [start, end];
     drawLine(
@@ -282,7 +269,6 @@ function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
   if (target) drawPort(painter, target.point, true);
 }
 
-/** Ports, junctions and segment handles that can be dragged. */
 function drawHandles(painter: Painter, { editor, hover, draggedSegment }: CanvasView) {
   const { scale } = painter;
   const { layout, shownDocument } = editor;

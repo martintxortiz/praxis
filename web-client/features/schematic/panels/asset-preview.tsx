@@ -7,8 +7,6 @@ import type { SchematicSymbol } from "../symbols/symbol";
 import { SEQUENCE_COLORS } from "../widgets/sequence";
 import type { WidgetKind } from "../widgets/registry";
 
-/** Small pictures of the assets. */
-
 const card = (y: number, height: number) => <rect y={y} width="44" height={height} rx={CORNER_RADIUS} fill="var(--color-surface-hover)" />;
 const text = (x: number, y: number, size: number, color: string, content: string) => (
   <text x={x} y={y} text-anchor="middle" fill={color} font-family={FONT_FAMILY} font-size={`${size}`}>
@@ -16,7 +14,6 @@ const text = (x: number, y: number, size: number, color: string, content: string
   </text>
 );
 
-/** One picture for each kind of widget. Symbols have their own drawing. */
 const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, () => JSX.Element> = {
   box: () => <rect x="12.5" y="-1.5" width="19" height="25" rx="1.5" fill="none" stroke={COLORS.line} stroke-width="1.5" />,
   label: () => (
@@ -62,7 +59,6 @@ const PREVIEWS: Record<Exclude<WidgetKind, "symbol">, () => JSX.Element> = {
   ),
 };
 
-/** The picture of an asset in the assets panel. */
 export const AssetPreview = (props: { asset: Asset }) => (
   <Show
     when={props.asset.symbol}
@@ -78,7 +74,6 @@ export const AssetPreview = (props: { asset: Asset }) => (
 
 const paint = (value: string) => (value === "currentColor" ? COLORS.line : value);
 
-/** Draws a symbol as SVG. `currentColor` becomes the color of lines on the canvas. */
 export const SymbolPreview = (props: { symbol: SchematicSymbol; class: string }) => (
   <svg viewBox={props.symbol.previewViewBox} aria-hidden="true" class={props.class}>
     <For each={props.symbol.drawing.shapes}>

@@ -18,25 +18,17 @@ import { createTreeSelection } from "./tree-selection";
 
 export const COPY_BLOCKED: ToastOptions = { type: "error", text: "Couldn’t copy, because the browser blocked access to the clipboard." };
 
-/** Searchable tree with folders, multiple selection, drag and drop, and a context menu. */
 export function TreeView(props: {
   label: string;
   tree: Tree;
   prefs: TreePrefs;
   setPrefs: (change: (current: TreePrefs) => TreePrefs) => void;
-  /** Address of an item. Without it, clicking an item selects it. */
   hrefOf?: (id: string) => string;
-  /** The item whose page is open. */
   activeId?: string;
-  /** Whether an item is being changed on the server. */
   isPending?: (id: string) => boolean;
-  /** Never changes. */
   actions?: TreeActions;
-  /** For controls outside of the tree that do something with the selection. */
   onSelectionChange?: (nodes: readonly TreeNode[]) => void;
-  /** Items were dropped in another folder. The order within folders is already taken care of. Without it, the items stay where they are. */
   onMove?: (drop: Drop) => void;
-  /** Adds data for places outside the tree where the items can be dropped. Returns whether there was any. */
   onDragOut?: (ids: ReadonlySet<string>, transfer: DataTransfer) => boolean;
 }) {
   const [query, setQuery] = createSignal("");
@@ -44,7 +36,6 @@ export function TreeView(props: {
   const [isMenuOpen, setMenuOpen] = createSignal(false);
   const [focusedId, setFocusedId] = createSignal<string | undefined>();
   let container: HTMLElement | undefined;
-  /** What was pressed last, which is what the context menu is for. */
   let pressed: EventTarget | null = null;
   const actions: TreeActions = untrack(() => props.actions) ?? {};
 
@@ -58,16 +49,13 @@ export function TreeView(props: {
   const folders = createMemo(() => flatten(props.tree.roots).filter((node) => node.isGroup));
   const hasOpenFolder = createMemo(() => folders().some((node) => node.children.length > 0 && !props.prefs.collapsed.includes(node.id)));
 
-  /** The tree is one tab stop: the row that had the focus last, otherwise the open item. The arrow keys do the rest. */
   const isVisible = (id?: string) => visible().some((node) => node.id === id);
   const tabStopId = createMemo(() => [focusedId(), props.activeId].find(isVisible) ?? visible()[0]?.id);
 
-  /** Only the rows in view are rendered, and the tab stop, because the browser takes the focus away from a row that is removed. */
   const { scrollRef, first, end } = createRowsInView(() => rows().length);
   const shown = createMemo(() =>
     rows().flatMap((row, index) => ((index >= first() && index < end()) || row.node.id === tabStopId() ? [{ row, index }] : [])),
   );
-  /** Open folders with contents in view. */
   const branches = createMemo(() =>
     rows().flatMap((row, index) => (row.contentCount > 0 && index < end() && index + row.contentCount >= first() ? [{ row, index }] : [])),
   );
@@ -99,12 +87,11 @@ export function TreeView(props: {
     const pathOf = (node: TreeNode) => `/${[props.label, ...ancestorsOf(props.tree, node.id).map((folder) => folder.name), node.name].join("/")}`;
     const lines = nodes.map((node) => (field === "path" ? pathOf(node) : field === "id" && node.showsKey ? (node.key ?? "") : node[field]));
     try {
-      await navigator.clipboard.writeText(lines.join("\n")); // Without HTTPS there is no clipboard, which also ends up below.
+      await navigator.clipboard.writeText(lines.join("\n"));
     } catch {
       showToast(COPY_BLOCKED);
     }
   };
-  /** The selection if the row is part of it, otherwise only the row. */
   const targetsOf = (rowId?: string) => {
     const ids = selection.selectedIds();
     return visible().filter((node) => (rowId === undefined || ids.has(rowId) ? ids.has(node.id) : node.id === rowId));
@@ -115,7 +102,6 @@ export function TreeView(props: {
       props.onSelectionChange?.(nodes);
     },
   );
-  /** A click on a folder only opens it, unless controls outside of the tree need the selection. */
   const selectOnly = (node: TreeNode) => selection.select(props.hrefOf || (node.isGroup && !props.onSelectionChange) ? [] : [node.id], node.id);
   const nodeAt = (target: EventTarget | null) => props.tree.byId.get(rowAt(target)?.dataset.treeRow ?? "");
 
@@ -154,14 +140,14 @@ export function TreeView(props: {
     } else if (key === "escape") {
       return selection.clear();
     } else if ((key === "enter" || key === " ") && row && !hrefOf(row)) {
-      rowAt(document.activeElement)?.click(); // The browser already does this for links.
+      rowAt(document.activeElement)?.click();
     } else if (row?.children.length && !isSearching() && key === (isOpen(row.id) ? "arrowleft" : "arrowright")) {
       toggleFolder(row.id);
     } else {
       const next = rowAfterKey(visible(), row?.id, e.key);
       if (!next) return;
       setFocusedId(next.id);
-      flush(); // Renders the row if it was out of view.
+      flush();
       container?.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(next.id)}"]`)?.focus();
       if (e.shiftKey) selection.selectRange(next.id, false, row?.id);
       else selectOnly(next);
@@ -174,7 +160,7 @@ export function TreeView(props: {
     if (!id || !e.dataTransfer) return;
     const ids = selection.selectedIds().has(id) ? selection.selectedIds() : new Set([id]);
     drag.start(ids);
-    setFocusedId(id); // Keeps the row when the tree scrolls, because the browser only reports the end of the drag to a row that exists.
+    setFocusedId(id);
     e.dataTransfer.setData("text/plain", [...ids].join());
     e.dataTransfer.effectAllowed = props.onDragOut?.(ids, e.dataTransfer) ? "copyMove" : "move";
   };
@@ -196,7 +182,6 @@ export function TreeView(props: {
     const canDrag = () => !isPending() && ((props.onMove && !isSearching()) || (!row.node.isGroup && Boolean(props.onDragOut)));
     const look = () => lookOf(row.node);
     return (
-      // Only a link when it has an address. The tree takes care of the keyboard.
       <a
         href={hrefOf(row.node)}
         data-tree-row={row.node.id}
@@ -246,7 +231,7 @@ export function TreeView(props: {
           onPointerDown={(e) => (pressed = e.target)}
           onContextMenu={(e) => {
             pressed = e.target;
-            if (!nodeAt(e.target) && !actions.onCreate) e.preventDefault(); // Nothing to show.
+            if (!nodeAt(e.target) && !actions.onCreate) e.preventDefault();
           }}
           onClick={handleClick}
           onKeyDown={handleKey}
@@ -280,7 +265,6 @@ export function TreeView(props: {
                 class="relative"
                 style={{ height: rowsHeight(rows().length) }}
               >
-                {/* A line beside the contents of an open folder, which shows how far the folder reaches. */}
                 <For each={branches()} keyed={({ row }) => row.node.id}>
                   {(branch) => (
                     <span
@@ -294,7 +278,6 @@ export function TreeView(props: {
                     />
                   )}
                 </For>
-                {/* By id, because every refresh makes new objects, and a row that is replaced loses the focus. */}
                 <For each={shown()} keyed={({ row }) => row.node.id}>
                   {(item) => <Row {...item().row} index={item().index} />}
                 </For>

@@ -85,7 +85,7 @@ test("a folder cannot be dropped into itself, and drops that change nothing are 
 });
 
 test("the arrow keys, Home and End move through the visible rows", () => {
-  const visible = flatten(tree.roots, (id) => id !== "inner"); // tanks, lox, ch4, inner (closed), loose
+  const visible = flatten(tree.roots, (id) => id !== "inner");
   const after = (id, key) => rowAfterKey(visible, id, key)?.id;
   assert.deepEqual([after("lox", "ArrowDown"), after("lox", "ArrowUp"), after("inner", "ArrowDown")], ["ch4", "tanks", "loose"]);
   assert.deepEqual([after("tanks", "ArrowUp"), after("loose", "ArrowDown")], ["tanks", "loose"], "stops at the ends");

@@ -19,7 +19,6 @@ import { attachEnd, type AttachedEnd, type Placement, type RouteEnd, type Routes
 import { anchoredT, type JunctionAnchors } from "./junctions.ts";
 import { MIN_STUB, TOUCH, along, routeBetween, simplify, type Route } from "./router.ts";
 
-/** When a widget moves past the first corner of its line, the corner is kept this far in front of it. */
 const PUSHED_STUB = 6;
 
 interface KeptRoute extends Route {
@@ -28,13 +27,8 @@ interface KeptRoute extends Route {
   readonly waypoints: readonly Point[] | undefined;
 }
 
-/**
- * The routes that were worked out last, and the widgets they went around. While something is dragged or a value changes its width,
- * most lines are the same in the next frame. They are only kept when everything they depend on is, so it does not matter whose they are.
- */
 let last: { readonly widgetRects: readonly Rect[]; readonly routes: ReadonlyMap<string, KeptRoute> } = { widgetRects: [], routes: new Map() };
 
-/** Where widgets are now and where they were, for each one that changed since the last routes. Null when some were added or removed. */
 function changedRects(widgetRects: readonly Rect[]): readonly Rect[] | null {
   if (widgetRects.length !== last.widgetRects.length) return null;
   return widgetRects.flatMap((rect, i) => {
@@ -52,7 +46,6 @@ const isSameEnd = (a: RouteEnd, b: RouteEnd) =>
   a.rect.width === b.rect.width &&
   a.rect.height === b.rect.height;
 
-/** Works out the line of every connection. `anchors` keeps junctions in place while other things move. */
 export function resolveRoutes(connections: readonly Connection[], placed: Placement, anchors?: JunctionAnchors): Routes {
   const routes = new Map<string, readonly Point[]>();
   const byId = new Map(connections.map((c) => [c.id, c]));
@@ -62,7 +55,7 @@ export function resolveRoutes(connections: readonly Connection[], placed: Placem
 
   const resolve = (connection: Connection): void => {
     if (routes.has(connection.id)) return;
-    routes.set(connection.id, []); // Stops loops, and is the answer when an end is missing.
+    routes.set(connection.id, []);
     for (const end of [connection.from, connection.to]) {
       const parent = isTap(end) && byId.get(end.connectionId);
       if (parent) resolve(parent);
@@ -91,7 +84,6 @@ export function resolveRoutes(connections: readonly Connection[], placed: Placem
   return routes;
 }
 
-/** The line between two ends: through the corners placed by hand if it can, otherwise the automatic route. */
 export function routeConnection(
   start: AttachedEnd,
   end: AttachedEnd,
@@ -108,7 +100,6 @@ const facingEnds = (start: AttachedEnd, end: AttachedEnd, waypoints: readonly Po
 
 function routeEnds(from: RouteEnd, to: RouteEnd, waypoints: readonly Point[] = [], widgetRects: readonly Rect[]): Route {
   if (waypoints.length === 0) return routeBetween(from, to, widgetRects);
-  // The corners stay between these points, except where they are pushed out of a widget.
   const reach = growRect(boundsOf([from.point, from.edge, to.point, to.edge, ...waypoints])!, PUSHED_STUB);
   const line = routeThrough(from, to, waypoints, widgetRects);
   if (line) return { line, reach };
@@ -116,7 +107,6 @@ function routeEnds(from: RouteEnd, to: RouteEnd, waypoints: readonly Point[] = [
   return { line: automatic.line, reach: unionRects([reach, automatic.reach])! };
 }
 
-/** The ends of a connection, with its junctions put back where their anchors say. */
 function anchoredEnds(connection: Connection, routes: Routes, anchors?: JunctionAnchors): Pick<Connection, "from" | "to"> {
   const correct = (side: "from" | "to") => {
     const end = connection[side];
@@ -127,7 +117,6 @@ function anchoredEnds(connection: Connection, routes: Routes, anchors?: Junction
   return { from: correct("from"), to: correct("to") };
 }
 
-/** Saves the corrected junction positions in the connections. */
 export function applyAnchors(connections: readonly Connection[], placed: Placement, anchors: JunctionAnchors): readonly Connection[] {
   if (anchors.size === 0) return connections;
   const routes = resolveRoutes(connections, placed, anchors);
@@ -137,13 +126,11 @@ export function applyAnchors(connections: readonly Connection[], placed: Placeme
   });
 }
 
-/** Follows the hand-placed corners. Null when they no longer lead somewhere sensible. */
 function routeThrough(from: RouteEnd, to: RouteEnd, waypoints: readonly Point[], widgetRects: readonly Rect[]): Point[] | null {
   const startAxis = axisOfDirection(from.out),
     endAxis = axisOfDirection(to.out);
   if (waypoints.length === 1 && startAxis === endAxis) return null;
 
-  // The first and last corner move along, so that they stay in line with the ends.
   const corners = [...waypoints];
   const last = corners.length - 1;
   corners[0] = pointOn(startAxis, (last === 0 ? to.point : corners[0])[startAxis], from.point[otherAxis(startAxis)]);
@@ -155,11 +142,10 @@ function routeThrough(from: RouteEnd, to: RouteEnd, waypoints: readonly Point[],
   const points = [from.point, ...corners, to.point];
   const isDiagonal = someSegment(points, (a, b) => Math.abs(a.x - b.x) > 0.75 && Math.abs(a.y - b.y) > 0.75);
   const route = simplify(points);
-  if (route.length < 2) return null; // Both ends are in the same place.
+  if (route.length < 2) return null;
   return isDiagonal || isBlocked(route, from, to, widgetRects) ? null : route;
 }
 
-/** Moves the corner next to an end, and the one after it, back in front of the end when the end has moved past them. */
 function pushOut(corners: Point[], corner: number, next: number, { edge, out }: RouteEnd) {
   if (along(edge, corners[corner], out) >= MIN_STUB) return;
   const axis = axisOfDirection(out);
@@ -177,7 +163,6 @@ function isBlocked(route: readonly Point[], from: RouteEnd, to: RouteEnd, widget
   });
 }
 
-/** Ports on rounded corners lie inside the widget's box. That is fine as long as the line heads straight out. */
 function leavesCleanly({ edge, out }: RouteEnd, next: Point): boolean {
   const axis = axisOfDirection(out),
     cross = otherAxis(axis);

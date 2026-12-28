@@ -6,16 +6,13 @@ import type { Point } from "./model/geometry.ts";
 import type { SchematicSymbol } from "./symbols/symbol.ts";
 import { TILE_KINDS, WIDGETS, isWidgetKind, type Widget, type WidgetKind } from "./widgets/registry.ts";
 
-/** What can be dragged onto a schematic: every kind of widget, and every symbol in the library. A grid only takes some kinds. */
 export interface Asset {
   readonly kind: WidgetKind;
   readonly name: string;
   readonly folder: string;
-  /** Only for the kind "symbol". */
   readonly symbol?: SchematicSymbol;
 }
 
-/** The assets for this type of workspace that match the search, by folder. */
 export function findAssets(type: EditedType, symbols: readonly SchematicSymbol[], query = ""): ReadonlyMap<string, readonly Asset[]> {
   const kinds: readonly Asset[] = Object.values(WIDGETS).filter(({ kind }) => (type === "grid" ? TILE_KINDS.includes(kind) : kind !== "symbol"));
   const fromLibrary = (type === "grid" ? [] : symbols).map((symbol): Asset => ({ kind: "symbol", name: symbol.name, folder: symbol.folder, symbol }));

@@ -1,9 +1,6 @@
 import { clamp } from "./values.ts";
 
-/** Hex colours: "#rrggbb", or "#rrggbbaa" when they are transparent. */
-
 export interface Hsva {
-  /** Degrees, 0 to 360. */
   readonly h: number;
   readonly s: number;
   readonly v: number;
@@ -12,7 +9,6 @@ export interface Hsva {
 
 const HEX_COLOR = /^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/;
 
-/** Accepts short, long, upper case and "#"-less input. Null when it is not a colour. */
 export function normalizeHexColor(input: string): string | null {
   const digits = HEX_COLOR.exec(input.trim().toLowerCase())?.[1];
   if (!digits) return null;
@@ -20,14 +16,12 @@ export function normalizeHexColor(input: string): string | null {
   return `#${long.length === 8 && long.endsWith("ff") ? long.slice(0, 6) : long}`;
 }
 
-/** Red, green, blue and alpha, each from 0 to 1. */
 function channelsOf(hex: string): [number, number, number, number] {
   const digits = (normalizeHexColor(hex) ?? "#ffffff").slice(1).padEnd(8, "f");
   const channel = (i: number) => Number.parseInt(digits.slice(i * 2, i * 2 + 2), 16) / 255;
   return [channel(0), channel(1), channel(2), channel(3)];
 }
 
-/** 0 is invisible, 1 is opaque. No colour at all counts as invisible. */
 export const alphaOf = (hex: string | null) => (hex ? channelsOf(hex)[3] : 0);
 
 export function hexToHsva(hex: string): Hsva {

@@ -34,8 +34,6 @@ const layoutOf = ({ widgets, connections }) => {
   return { placed, routes: resolveRoutes(connections, placed) };
 };
 
-// Saving and loading
-
 test("a saved schematic loads and saves back to the same content", () => {
   const content = {
     components: [
@@ -116,8 +114,7 @@ test("a box keeps its source, and fills in proportion to the channel's range", (
   const levels = [50, -20, 130].map((value) => levelOf(value, 0, 100));
   assert.deepEqual(levels, [0.5, 0, 1]);
   assert.equal(levelOf(0, -5, 5), 0.5);
-  assert.equal(levelOf(25, 100, 0), 0.75); // A swapped range fills the other way around.
-  // No value is not the same as an empty tank.
+  assert.equal(levelOf(25, 100, 0), 0.75);
   for (const value of [undefined, null, "50", true, NaN]) assert.equal(levelOf(value, 0, 100), null);
   assert.equal(levelOf(5, 5, 5), null);
 });
@@ -172,7 +169,6 @@ test("curves get colors of their own, up to a limit, and what cannot be read of 
   for (let i = 0; i < 20; i++) curves = withNewCurve(curves);
   assert.equal(curves.length, MAX_CURVES);
   assert.equal(new Set(curves.map(({ lineColor }) => lineColor)).size, MAX_CURVES);
-  // The color of a removed curve is free again, and the others keep theirs.
   const removed = curves[1].lineColor;
   assert.equal(withNewCurve(curves.filter((_, i) => i !== 1)).at(-1).lineColor, removed);
 
@@ -228,7 +224,6 @@ test("pressing a curve in the legend hides it, and pressing it again shows it", 
   const hidden = { ...both, ...controls(both)[1].change };
   assert.deepEqual(controls(hidden).map(({ label, isOn }) => [label, isOn]), [["p", true], ["t", false]]);
   assert.deepEqual({ ...hidden, ...controls(hidden)[1].change }, both);
-  // Without a legend there is nothing to press.
   assert.equal(controls(chart([{ channel: "p" }, { channel: "t" }], { showLegend: false })).length, 0);
 });
 
@@ -237,7 +232,6 @@ test("the legend stays inside its chart, however many curves there are", () => {
   for (const [width, height] of [[160, 96], [360, 200], [900, 200]]) {
     const [widget] = read([{ kind: "chart", id: "a", x: 0, y: 0, width, height, curves }]).widgets;
     const cells = controlsOf({ widget, rect: rectOf(widget) }).map(({ rect }) => rect);
-    // In the smallest one, the last row only says how many curves did not fit.
     assert.equal(cells.length, height === 96 ? 1 : MAX_CURVES);
     for (const { x, y, width: cellWidth, height: cellHeight } of cells) {
       assert.ok(x >= 0 && x + cellWidth <= width && y + cellHeight <= height);
@@ -251,7 +245,7 @@ test("pointing at a chart reads the closest sample, but nothing where there is n
   const valueAt = (time) => sampleAt(samples, time, 50)?.value;
   assert.deepEqual([0, 4, 6, 104, 200].map(valueAt), [1, 1, 2, 3, 5]);
   assert.deepEqual([-20, 50, 150, 300].map(valueAt), [undefined, undefined, undefined, undefined]);
-  assert.deepEqual([13, 97, 113, 203].map(valueAt), [2, 3, 4, 5]); // Right next to the end of a line.
+  assert.deepEqual([13, 97, 113, 203].map(valueAt), [2, 3, 4, 5]);
 });
 
 test("a fixed scale takes its limits in any order, unless there is nothing between them", () => {
@@ -270,7 +264,6 @@ test("the scale of a chart has round limits and only changes when it has to", ()
     assert.ok(min < value && value < max);
   }
   assert.deepEqual([5, 0.5, 0.02, 200].map(decimalsOf), [0, 1, 2, 0]);
-  // Such as a time in nanoseconds. Adding a small step to it changes nothing, so the labels would never reach the top.
   const [low, high] = stableRange(null, 1.7e18, 1.7e18 + 512);
   assert.ok(high - low > 1e6);
   assert.deepEqual(stableRange([NaN, NaN], 40.2, 59.9), [38, 62]);
@@ -319,8 +312,6 @@ test("a value that changes length keeps its width for a while, so that the pipes
   t.mock.timers.tick(1000);
   assert.equal(widthOf(9.9), narrow);
 });
-
-// Editing
 
 test("an edit changes only the items that have the property, and nothing when the value is the same", () => {
   const document = read([box("a", 0, 0), { kind: "toggle", id: "b", x: 0, y: 0 }], [line("c", at("a", "left"), at("b", "left"))]);
@@ -374,7 +365,6 @@ test("a control that sends a command only shows the state that is reported, and 
   };
   const command = "lamp_on_cmd";
 
-  // Unknown is neither on nor off, and there is no opposite of it to send.
   assert.deepEqual(press("toggle", {}), { shown: [undefined, undefined], sent: { command, value: true } });
   assert.deepEqual(press("button", {}), { shown: [undefined], sent: { command, value: null } });
   assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [undefined], sent: { command, value: null } });
@@ -389,7 +379,6 @@ test("a control that sends a command only shows the state that is reported, and 
   assert.deepEqual(press("button", { actuation: "on" }), { shown: [true], sent: { command, value: true } });
   assert.deepEqual(press("button", { actuation: "off" }), { shown: [true], sent: { command, value: false } });
 
-  // A stale state is still shown, but what it was is no reason to send the opposite.
   t.mock.method(telemetry, "isStale", () => true);
   assert.deepEqual(press("button", {}), { shown: [true], sent: { command, value: null } });
   assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [true], sent: { command, value: null } });
@@ -430,8 +419,6 @@ test("copies get new ids that still point at each other", () => {
   assert.equal(new Set([...widgets, ...connections, ...document.widgets, ...document.connections].map((item) => item.id)).size, 8);
 });
 
-// Lining up and resizing
-
 const snapRect = (x, y, width, height) => ({ rect: { x, y, width, height }, flow: { x: 0.5, y: 0.5 } });
 
 test("a dragged widget snaps to the closest edge or middle within reach", () => {
@@ -451,8 +438,6 @@ test("resizing keeps the opposite edge, or the centre and proportions when asked
   assert.deepEqual(resize({ x: 1, y: 1 }, { x: 100, y: 0 }, { keepAspect: true }), { x: 100, y: 100, width: 200, height: 100 });
   assert.deepEqual(resize({ x: 1, y: 0 }, { x: 8, y: 0 }, { others: [snapRect(210, 0, 40, 40)] }).width, 110);
 });
-
-// Connections
 
 const isOrthogonal = (route) => route.every((p, i) => i === 0 || p.x === route[i - 1].x || p.y === route[i - 1].y);
 
@@ -529,8 +514,6 @@ test("a dragged connection end finds ports and lines, but not where it would be 
   assert.notDeepEqual(target(at("a", "right"), { x: 398, y: 30 }), at("b", "left"), "the same connection twice");
 });
 
-// Symbols
-
 const svg = (body, viewBox = "0 0 40 40") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${body}</svg>`;
 
 test("lines that are kept from the previous layout are the same as new ones", () => {
@@ -552,7 +535,7 @@ test("lines that are kept from the previous layout are the same as new ones", ()
   ];
   const layouts = places.map((place) => layoutOf(withBlockAt(...place)).routes);
   for (const [i, place] of places.entries()) {
-    layoutOf(read([])); // Forgets the kept lines.
+    layoutOf(read([]));
     assert.deepEqual(layouts[i], layoutOf(withBlockAt(...place)).routes, `block at ${place}`);
   }
   assert.notDeepEqual(layouts[1].get("direct"), layouts[0].get("direct"));

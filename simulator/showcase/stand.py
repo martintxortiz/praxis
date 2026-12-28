@@ -1,10 +1,3 @@
-"""Pressure-fed LOX and ethanol static fire stand, about 2 kN, for the "Static Fire Stand" schematic.
-
-Every reading comes from one model, so levels, pressures, flow and thrust always agree with the valves.
-It is a demo and not an engine prediction. The plumbing follows the published stand of the Portland State Aerospace Society:
-https://github.com/psas/liquid-engine-test-stand
-"""
-
 from __future__ import annotations
 
 import logging
@@ -30,7 +23,6 @@ FILL_FRACTION = 0.85
 FILL_SECONDS = 45.0
 REGULATOR_PA = 35.0 * BAR_TO_PA + AMBIENT_PRESSURE_PA
 RELIEF_PA = 42.0 * BAR_TO_PA + AMBIENT_PRESSURE_PA
-# The regulator passes less gas the closer the tank is to its set pressure, and never more than its orifice allows.
 REGULATOR_MOL_S_PA = 2.8e-6
 REGULATOR_MAX_MOL_S = 1.0
 VENT_MOL_S_PA = 1.2e-6
@@ -53,13 +45,12 @@ VALVES = ("press", "vent", "drain", "main", "purge")
 CYCLE_S = 150.0
 IGNITION_S = 75.0
 CUTOFF_S = 91.0
-# When the sequencer moves a valve. In between, commands from Praxis stay in effect.
 SEQUENCE: tuple[tuple[float, str, str, bool], ...] = (
     (50.0, "both", "vent", False),
     (55.0, "both", "press", True),
     (70.0, "both", "purge", True),
     (74.0, "both", "purge", False),
-    (IGNITION_S, "lox", "main", True),  # LOX leads, so that the engine never starts fuel rich
+    (IGNITION_S, "lox", "main", True),
     (IGNITION_S + 0.3, "fuel", "main", True),
     (CUTOFF_S, "both", "main", False),
     (CUTOFF_S, "both", "purge", True),
@@ -73,8 +64,6 @@ SEQUENCE: tuple[tuple[float, str, str, bool], ...] = (
 
 @dataclass
 class Leg:
-    """One propellant: its tank, its valves and its feed line up to the injector."""
-
     density_kg_m3: float
     ullage_k: float
     feed_area_m2: float
@@ -105,7 +94,6 @@ class Leg:
         return self.gas_mol * self.gas_energy / self.ullage_m3
 
     def step(self, dt: float, chamber_pa: float, bottle_pa: float, is_filling: bool) -> float:
-        """Advances the leg and returns how much nitrogen it took from the bottle, in mol."""
         opening = {}
         for name, valve in self.valves.items():
             valve.step(dt)
@@ -113,7 +101,6 @@ class Leg:
 
         supply_pa = min(REGULATOR_PA, bottle_pa)
         used = 0.0
-        # The check valve lets gas into the tank, never back.
         droop = max(0.0, supply_pa - self.pressure_pa)
         pressurant = opening["press"] * min(REGULATOR_MAX_MOL_S, REGULATOR_MOL_S_PA * droop) * dt
         self.gas_mol += pressurant
@@ -122,13 +109,12 @@ class Leg:
         vent = opening["vent"] + (1.0 if self.pressure_pa > RELIEF_PA else 0.0)
         excess = max(0.0, self.pressure_pa - AMBIENT_PRESSURE_PA)
         self.gas_mol -= min(vent * VENT_MOL_S_PA * excess * dt, excess * self.ullage_m3 / self.gas_energy)
-        if opening["vent"] > 0.0 and self.pressure_pa < AMBIENT_PRESSURE_PA:  # an open vent also breathes in
+        if opening["vent"] > 0.0 and self.pressure_pa < AMBIENT_PRESSURE_PA:
             self.gas_mol = AMBIENT_PRESSURE_PA * self.ullage_m3 / self.gas_energy
 
         if is_filling and self.level < FILL_FRACTION:
             self._move_liquid(FILL_FRACTION * TANK_VOLUME_M3 * self.density_kg_m3 / FILL_SECONDS * dt)
 
-        # Feed line and injector are two orifices in series between the tank and the chamber.
         feed, injector = self.feed_area_m2 * opening["main"], self.injector_area_m2
         self.flow_kg_s = 0.0
         if feed > 0.0 and self.liquid_kg > 0.0:
@@ -147,8 +133,6 @@ class Leg:
 
 
 class StaticFireStand:
-    """Runs fill, pressurization, a 16 second burn, purge and drain, again and again."""
-
     def __init__(self, seed: int | None = None) -> None:
         self.legs = {
             "lox": Leg(density_kg_m3=1141.0, ullage_k=220.0, feed_area_m2=1.38e-5, injector_area_m2=1.63e-5),
@@ -161,7 +145,6 @@ class StaticFireStand:
         self.restart()
 
     def restart(self) -> None:
-        """Puts every valve in its safe position: vents open, everything else closed. Starts over with a full bottle."""
         self.clock = 0.0
         self.bottle_mol = BOTTLE_PA * BOTTLE_VOLUME_M3 / (UNIVERSAL_GAS_CONSTANT * BOTTLE_K)
         for leg in self.legs.values():
@@ -194,12 +177,10 @@ class StaticFireStand:
             self.bottle_mol -= leg.step(dt, self.chamber_pa, self.bottle_pa, is_filling=self.clock < 50.0)
 
         flows = [leg.flow_kg_s for leg in self.legs.values()]
-        # It only burns with both propellants.
         burning_pa = sum(flows) * CHARACTERISTIC_VELOCITY_M_S / THROAT_AREA_M2 if min(flows) > 0.05 else 0.0
         target = max(AMBIENT_PRESSURE_PA, burning_pa)
         self.chamber_pa += (target - self.chamber_pa) * -math.expm1(-dt / CHAMBER_RESPONSE_S)
 
-        # An open vent keeps LOX at its boiling point. In a closed tank it warms up slowly.
         is_boiling = self.legs["lox"].valves["vent"].is_open
         self.lox_c = max(-183.0, self.lox_c - 0.4 * dt) if is_boiling else self.lox_c + 0.02 * dt
         if self.clock >= CYCLE_S:
@@ -210,13 +191,10 @@ class StaticFireStand:
         return round(channel.sample(value, SAMPLE_INTERVAL_S, self._rng), digits)
 
     def read(self) -> dict[str, float | bool]:
-        """What the instruments show. Pressures are gauge pressures."""
-
         def bar(key: str, pressure_pa: float, noise: float) -> float:
             return self._measure(key, max(0.0, pressure_pa - AMBIENT_PRESSURE_PA) * PA_TO_BAR, noise, 2)
 
         used = 1.0 - self.bottle_pa / BOTTLE_PA
-        # Combustion makes the chamber and the injectors noisier than the tanks.
         roughness = 0.12 + 0.03 * max(0.0, self.chamber_pa * PA_TO_BAR - 1.0)
         values: dict[str, float | bool] = {
             "stand_gn2_pressure": bar("stand_gn2_pressure", self.bottle_pa, 0.3),

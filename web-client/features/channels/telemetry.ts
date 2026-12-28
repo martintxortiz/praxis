@@ -2,7 +2,6 @@ import { createLiveSource } from "./live.ts";
 
 export type TelemetryValue = number | string | boolean | null;
 
-/** Live values come from the address of the page, see `proxy` in `vite.config.ts`. The tests have no page, so they never connect. */
 export const telemetry = createLiveSource(typeof location === "undefined" ? "" : `${location.origin.replace(/^http/, "ws")}/api/v1/ws/live`);
 
 export function formatTelemetry(value: TelemetryValue | undefined, precision = 1): string {
@@ -10,5 +9,5 @@ export function formatTelemetry(value: TelemetryValue | undefined, precision = 1
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "string") return value;
   const text = value.toFixed(precision);
-  return Number(text) === 0 ? text.replace("-", "") : text; // Never "-0.0".
+  return Number(text) === 0 ? text.replace("-", "") : text;
 }

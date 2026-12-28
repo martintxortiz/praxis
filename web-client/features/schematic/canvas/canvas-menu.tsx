@@ -28,10 +28,6 @@ const STACKING = [
 
 const keys = (windows: string, mac: string) => (isMac() ? mac : windows);
 
-/**
- * Context menu of schematics and grids. The shortcuts themselves are in `shortcuts.ts`.
- * It is created when it opens, and nothing else can be done while it is open, so it reads the state of the editor only once.
- */
 export const EditMenu = (props: { editor: SchematicEditor; onPaste: () => void; children?: JSX.Element }) => (
   <MenuPopup class="min-w-50">
     <EditItems editor={props.editor} onPaste={props.onPaste}>
@@ -71,7 +67,6 @@ function EditItems(props: { editor: SchematicEditor; onPaste: () => void; childr
   );
 }
 
-/** Context menu of the canvas, which also has what only makes sense on a canvas. */
 export const CanvasMenu = (props: { view: CanvasView; onPaste: () => void }) => (
   <EditMenu editor={props.view.editor} onPaste={props.onPaste}>
     <CanvasItems editor={props.view.editor} />

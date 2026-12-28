@@ -5,11 +5,9 @@ import type { DraggedChannel } from "@/features/channels/drag";
 
 interface Question {
   readonly confirm: () => void;
-  /** Undefined when the user pastes. */
   readonly channels?: readonly DraggedChannel[];
 }
 
-/** The dialog, and the function that opens it. */
 export function createEnableEditDialog() {
   const [dialog, open] = createDialog<Question>();
   const ask = (confirm: () => void, channels?: readonly DraggedChannel[]) => open({ confirm, channels });
@@ -21,7 +19,6 @@ export function createEnableEditDialog() {
   return { ask, dialog: element };
 }
 
-/** Asks before a drop or paste changes a workspace in view mode. Enter confirms, Escape cancels. */
 function EnableEditDialog(props: DialogProps & { question: Question }) {
   const { confirm, channels } = untrack(() => props.question);
   const single = channels?.length === 1 ? channels[0].name : null;
@@ -30,7 +27,7 @@ function EnableEditDialog(props: DialogProps & { question: Question }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!props.isOpen) return; // a second press while the dialog fades out
+          if (!props.isOpen) return;
           confirm();
           props.onClose();
         }}

@@ -1,5 +1,3 @@
-//! What devices change in the trees when they connect or define something. Each function returns whether anything changed.
-
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value as Json, json};
@@ -12,7 +10,6 @@ use crate::{
     rules::{DataType, NodeType, Tree},
 };
 
-/// Adds devices that connected without being created first, so that none can send data unseen.
 pub async fn add_devices(connection: &mut PgConnection, devices: &HashSet<DeviceId>) -> sqlx::Result<bool> {
     if devices.is_empty() {
         return Ok(false);
@@ -37,11 +34,6 @@ pub async fn add_devices(connection: &mut PgConnection, devices: &HashSet<Device
     Ok(true)
 }
 
-/// Makes the Channels tree match what devices sent. `channels` has every channel to look at, and the device that sent it.
-///
-/// `types` also has types that were guessed from a value. Those are only for channels without a type.
-///
-/// New channels go in a folder named after their device. Where a channel is, and whether it is archived, is up to the user.
 pub async fn update_channels(
     connection: &mut PgConnection,
     channels: &HashMap<&ChannelKey, DeviceId>,
@@ -72,7 +64,6 @@ pub async fn update_channels(
         }
         let has_type = node.content.get("type").and_then(Json::as_str).is_some_and(|name| !name.is_empty());
         let is_defined = definition.is_some_and(|definition| definition.data_type.is_some());
-        // A command with the same name keeps the type it is sent with.
         if let Some(data_type) = types.get(key).filter(|_| node.node_type != NodeType::Command && (is_defined || !has_type)) {
             node.content.insert("type".into(), data_type.as_str().into());
         }
@@ -119,10 +110,8 @@ pub async fn update_channels(
     Ok(true)
 }
 
-/// Lists the device on every command that it has, and removes it from the others. `commands` has all commands of the device.
 pub async fn update_commands(connection: &mut PgConnection, device: DeviceId, commands: &Commands) -> sqlx::Result<bool> {
     let id = device.to_string();
-    // Locked, so that nobody changes them between reading and writing.
     let existing: Vec<Node> =
         sqlx::query_as("SELECT * FROM node WHERE type = 'COMMAND' ORDER BY id FOR NO KEY UPDATE").fetch_all(&mut *connection).await?;
     let mut missing: HashMap<&ChannelKey, DataType> = commands.iter().map(|(key, data_type)| (key, *data_type)).collect();
@@ -140,7 +129,7 @@ pub async fn update_commands(connection: &mut PgConnection, device: DeviceId, co
             node.content.insert("type".into(), data_type.as_str().into());
             node.content.insert("devices".into(), devices.into());
         } else if !own.is_empty() {
-            node.content.insert("devices".into(), others.into()); // the code of the device changed
+            node.content.insert("devices".into(), others.into());
         }
         if node.content != before {
             node.updated_at = nodes::now();
@@ -166,7 +155,6 @@ pub async fn update_commands(connection: &mut PgConnection, device: DeviceId, co
     Ok(true)
 }
 
-/// Keeps the event of a channel with its node, so that it is known after a restart.
 fn add_event(content: &mut Content, definition: &ChannelDefinition) {
     if let Some(event) = &definition.event {
         content.insert("event".into(), json!(event));
@@ -180,7 +168,6 @@ fn content(fields: Json) -> Content {
     }
 }
 
-/// The folder for the channels of a device. Found by who created it, so that it can be renamed.
 async fn device_folder(connection: &mut PgConnection, device: DeviceId) -> sqlx::Result<Uuid> {
     let id = device.to_string();
     let root = root(connection, Tree::Channels).await?;
@@ -202,7 +189,6 @@ async fn device_folder(connection: &mut PgConnection, device: DeviceId) -> sqlx:
     Ok(folder.id)
 }
 
-/// The top level of a tree, which `db::migrate` creates.
 async fn root(connection: &mut PgConnection, tree: Tree) -> sqlx::Result<Uuid> {
     sqlx::query_scalar("SELECT id FROM node WHERE type = 'ROOT' AND name = $1").bind(tree.as_str()).fetch_one(connection).await
 }

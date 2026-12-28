@@ -1,5 +1,3 @@
-"""Tests for the four fluid/propulsion/thermal Showcase test rigs."""
-
 from __future__ import annotations
 
 import math

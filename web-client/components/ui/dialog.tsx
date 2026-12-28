@@ -17,28 +17,22 @@ export interface DialogProps {
 
 interface OpenDialog<T> {
   readonly content: T;
-  /** False from the moment it closes, while it is still visible. */
   readonly isOpen: Accessor<boolean>;
   readonly close: () => void;
 }
 
-/**
- * For a component that opens one of several dialogs. Each time it opens there is a new object, so a dialog always starts empty,
- * and keeps its text while it fades out. Show it with `<Show when={dialog()} keyed>`.
- */
 export function createDialog<T>() {
   const [dialog, setDialog] = createSignal<OpenDialog<T> | null>(null);
   let isLeft = false;
   onCleanup(() => void (isLeft = true));
   const open = (content: T) => {
-    dialog()?.close(); // An answer that arrives later must not show up in the new one.
+    dialog()?.close();
     const [isOpen, setOpen] = createSignal(true);
     setDialog({ content, isOpen: () => isOpen() && !isLeft, close: () => setOpen(false) });
   };
   return [dialog, open] as const;
 }
 
-/** The control marked with `data-autofocus` gets the focus first. When the dialog closes, the focus goes back to where it was. */
 export function ModalDialog(props: DialogProps & { title: JSX.Element; size?: "sm" | "md"; children: JSX.Element }) {
   let content: HTMLElement | undefined;
   let previous: Element | null = null;
@@ -81,7 +75,6 @@ export function ModalDialog(props: DialogProps & { title: JSX.Element; size?: "s
   );
 }
 
-/** Everything a toast is about, for when it does not fit in there. */
 export const MessageDialog = (props: DialogProps & { message: Message }) => (
   <ModalDialog isOpen={props.isOpen} onClose={props.onClose} title={props.message.title ?? "Details"} size="sm">
     <div class="flex flex-col gap-3 px-2 pt-2 pb-1 leading-5 break-words select-text">
@@ -103,12 +96,10 @@ const DialogMessage = (props: { message: Message }) => (
   </div>
 );
 
-/** The bottom of every dialog that does something: how it went, and the buttons. */
 export const DialogFooter = (props: {
   submitLabel: string;
   closeLabel?: string;
   onClose: () => void;
-  /** How it went. Text alone is an error. */
   message?: Message | string | null;
   disabled?: boolean;
   pending?: boolean;

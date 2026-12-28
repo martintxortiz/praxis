@@ -7,12 +7,10 @@ import { TREE_ROW, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 import type { DropTarget, TreeNode } from "./tree";
 
-/** Everything that changes how a row of the tree looks. */
 export interface RowLook {
   readonly isSelected: boolean;
   readonly isActive: boolean;
   readonly isMenuOpen: boolean;
-  /** A folder around the active item. */
   readonly leadsToActive: boolean;
   readonly dropAt: DropTarget["position"] | null;
 }
@@ -29,15 +27,7 @@ function rowColors(look: RowLook): string {
 
 export const rowClass = (look: RowLook) => cn(TREE_ROW, look.isMenuOpen && "outline-1 -outline-offset-1 outline-accent/70", rowColors(look));
 
-export function RowContent(props: {
-  node: TreeNode;
-  look: RowLook;
-  depth: number;
-  isOpen: boolean;
-  isPending: boolean;
-  /** Leaves room for an arrow, so that names line up. */
-  hasFolderBeside: boolean;
-}) {
+export function RowContent(props: { node: TreeNode; look: RowLook; depth: number; isOpen: boolean; isPending: boolean; hasFolderBeside: boolean }) {
   const color = (muted: string) => (isHighlighted(props.look) ? "text-white" : muted);
   return (
     <>
@@ -78,7 +68,6 @@ export function RowContent(props: {
         <span class="ml-auto shrink-0 pl-2 font-mono text-neutral-500">{props.node.key}</span>
       </Show>
       <Show when={props.node.note}>
-        {/* Gives way before the name does. */}
         <OverflowText class="ml-auto shrink-[9999] pl-2 text-neutral-500">{props.node.note}</OverflowText>
       </Show>
     </>

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Dumps the whole database to /backups once a day, and keeps the newest BACKUP_KEEP dumps.
-# Checks every 10 minutes, so a failed backup is tried again soon and a restart does not make an extra one.
 set -uo pipefail
 
 keep="${BACKUP_KEEP:-7}"
@@ -10,7 +8,6 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 
 back_up() {
     local size available file
-    # A full disk would stop the database itself. A dump is compressed, so it needs less than the size of the database.
     size="$(psql --no-psqlrc -tAc 'SELECT pg_database_size(current_database())')" || return 1
     available="$(df --output=avail -B1 /backups | tail -n 1)"
     if [ "$available" -lt "$size" ]; then
@@ -18,7 +15,6 @@ back_up() {
         return 1
     fi
     file="/backups/praxis-$(date -u +%Y%m%dT%H%M%SZ).dump"
-    # Only a complete dump gets its final name.
     if ! pg_dump --format=custom --file="$file.partial" || ! mv "$file.partial" "$file"; then
         rm -f "$file.partial"
         return 1

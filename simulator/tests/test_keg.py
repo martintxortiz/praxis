@@ -48,7 +48,7 @@ class KegTests(unittest.TestCase):
         for tank in (keg.etoh, keg.lox):
             tank.set_valve(True)
         keg.advance(10)
-        keg.nitrogen.set_outlet(True)  # liquid only flows out of a tank under pressure
+        keg.nitrogen.set_outlet(True)
         for tank in (keg.etoh, keg.lox):
             tank.set_valve(False)
             tank.set_valve(True, Valve.PRESS)
@@ -89,7 +89,7 @@ class KegTests(unittest.TestCase):
         keg.advance(1)
         self.assertGreater(keg.lox.manifold_pressure_bar, 0)
         self.assertLess(keg.lox.fill_pct, before)
-        keg.nitrogen.set_outlet(True)  # keeps the tank under pressure until it is empty
+        keg.nitrogen.set_outlet(True)
         keg.lox.set_valve(True, Valve.PRESS)
         keg.advance(60)
         self.assertEqual(keg.lox.fill_pct, 0)

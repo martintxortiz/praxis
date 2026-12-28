@@ -20,19 +20,16 @@ import { isRecord, isText } from "@/lib/values";
 const FIELD = cn(DIALOG_FIELD, INPUT, "h-7");
 const UNEXPECTED = failure("Unexpected response from the Praxis API.");
 
-/** The name of each item in a list. Null when anything is not as expected. */
 function readNames(list: unknown): readonly string[] | null {
   if (!Array.isArray(list)) return null;
   const names: unknown[] = list.map((item) => (isRecord(item) ? item.name : null));
   return names.every(isText) ? names : null;
 }
 
-/** One change of a user or a key, and the dialog that asks for it. */
 interface Task {
   readonly title: string;
   readonly submitLabel: string;
   readonly method: "POST" | "PUT" | "DELETE";
-  /** What changes. The user types the name of a new one. */
   readonly name?: string;
   readonly content: () => JSX.Element;
 }
@@ -69,7 +66,6 @@ export const UsersPage = () => (
   />
 );
 
-/** The keys of programs that connect devices. */
 export const ApiKeysPage = () => (
   <AccessPage
     title="API keys"
@@ -85,7 +81,6 @@ export const ApiKeysPage = () => (
   />
 );
 
-/** A list of users or keys. The API only lets `admin` see and change them. */
 function AccessPage(props: { title: string; path: string; add: Task; edit?: (name: string) => Task; remove: (name: string) => Task }) {
   const path = untrack(() => props.path);
   const [list, setList] = createSignal<Result<readonly string[]>>();
@@ -98,12 +93,11 @@ function AccessPage(props: { title: string; path: string; add: Task; edit?: (nam
   };
   void load();
 
-  /** Returns the key when it made one. */
   const run = async ({ method, name }: Task, form: FormData): Promise<Result<string | null>> => {
     const password = form.get("password");
     const itemPath = `${path}/${encodeURIComponent(name ?? String(form.get("name")))}`;
     const result = await request(itemPath, method, password === null ? undefined : { password });
-    await load(); // Also after an error, because someone else may have changed the same.
+    await load();
     if (!result.ok) return result;
     if (result.value === null) return success(null);
     return isRecord(result.value) && isText(result.value.key) ? success(result.value.key) : UNEXPECTED;
@@ -169,7 +163,6 @@ const Row = (props: { children: JSX.Element }) => (
   <li class="flex h-7 items-center pl-2 text-[13px] text-neutral-200 hover:bg-surface-hover">{props.children}</li>
 );
 
-/** It cannot be closed while it waits for the API, because a new key is only shown once. */
 function TaskDialog(props: DialogProps & { task: Task; run: (task: Task, form: FormData) => Promise<Result<string | null>> }) {
   const [error, setError] = createSignal<string | null>(null);
   const [isPending, setPending] = createSignal(false);
@@ -211,7 +204,7 @@ function TaskDialog(props: DialogProps & { task: Task; run: (task: Task, form: F
 function NewKey(props: { value: string }) {
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(props.value); // Without HTTPS there is no clipboard, which also ends up below.
+      await navigator.clipboard.writeText(props.value);
       showToast({ type: "success", text: "Key copied." });
     } catch {
       showToast(COPY_BLOCKED);

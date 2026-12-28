@@ -1,16 +1,9 @@
 import { isFiniteNumber } from "../../../lib/values.ts";
 import type { Rect } from "../model/geometry.ts";
 
-/**
- * Reads the drawable shapes out of an SVG file.
- * Hand-written because schematics are also read on the server, where the browser's DOMParser does not exist.
- */
-
-/** The six numbers of an SVG `matrix(a b c d e f)`. */
 export type Matrix = readonly [number, number, number, number, number, number];
 
 interface Paint {
-  /** "none", a hex colour, or "currentColor" for parts that follow the widget's own colour. */
   readonly fill: string;
   readonly stroke: string;
   readonly strokeWidth?: number;
@@ -21,7 +14,6 @@ interface Paint {
 }
 
 export interface SvgShape extends Paint {
-  /** SVG path data. */
   readonly d: string;
   readonly isClosed: boolean;
 }
@@ -39,13 +31,11 @@ const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const ROOT_PAINT: Paint = { fill: "currentColor", stroke: "none", dash: [], cap: "round", join: "round", matrix: IDENTITY };
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
 const PATH_TOKEN = /[a-zA-Z]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
-// Every character can match in one way only, here and below. Otherwise the time to give up on broken text explodes with its length.
 const TAG = /<(\/?)([a-zA-Z][\w:-]*)(?=[\s/>])([^<>]*)>/g;
 const ATTRIBUTE = /(?<![\w:.-])([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const LINE_CAPS: readonly CanvasLineCap[] = ["butt", "round", "square"];
 const LINE_JOINS: readonly CanvasLineJoin[] = ["bevel", "miter", "round"];
-/** Elements whose contents are never drawn directly. */
 const IGNORED_TAGS = new Set(["defs", "clippath", "mask", "pattern", "lineargradient", "radialgradient", "style", "script", "metadata"]);
 
 export function parseSvg(source: string): SvgDrawing | null {
@@ -88,8 +78,6 @@ export function parseSvg(source: string): SvgDrawing | null {
 
 export const svgMatrix = (m: Matrix) => (m.every((n, i) => n === IDENTITY[i]) ? undefined : `matrix(${m.join(" ")})`);
 
-// Attributes and styles
-
 const readNumbers = (raw: string) => (raw.match(NUMBER) ?? []).map(Number).filter(isFiniteNumber);
 
 function readNumber(attributes: Attributes, name: string, fallback = 0): number {
@@ -97,7 +85,6 @@ function readNumber(attributes: Attributes, name: string, fallback = 0): number 
   return Number.isFinite(value) ? value : fallback;
 }
 
-/** Attributes by lowercase name, including declarations inside `style="…"`. */
 function readAttributes(raw: string): Attributes {
   const attributes: Record<string, string> = {};
   for (const [, name, double, single] of raw.matchAll(ATTRIBUTE)) attributes[name.toLowerCase()] = double ?? single ?? "";
@@ -108,7 +95,6 @@ function readAttributes(raw: string): Attributes {
   return attributes;
 }
 
-/** Black counts as "follow the widget's colour", because that is how most symbol files are drawn. */
 function readColor(raw: string | undefined, inherited: string): string {
   const value = raw?.trim().toLowerCase();
   if (!value) return inherited;
@@ -129,8 +115,6 @@ function readPaint(parent: Paint, attributes: Attributes): Paint {
     matrix: attributes.transform ? multiply(parent.matrix, readTransform(attributes.transform)) : parent.matrix,
   };
 }
-
-// Transforms
 
 const multiply = (a: Matrix, b: Matrix): Matrix => [
   a[0] * b[0] + a[2] * b[1],
@@ -170,9 +154,6 @@ function transformMatrix(name: string, args: readonly number[]): Matrix {
   }
 }
 
-// Shapes
-
-/** Grows to contain every point added, after applying the current matrix. */
 class Bounds {
   matrix: Matrix = IDENTITY;
   private minX = Infinity;
@@ -180,12 +161,11 @@ class Bounds {
   private maxX = -Infinity;
   private maxY = -Infinity;
 
-  /** `spreadX/Y` is how far the shape reaches around the point, already transformed. */
   add(x: number, y: number, spreadX = 0, spreadY = 0) {
     const m = this.matrix;
     const tx = m[0] * x + m[2] * y + m[4];
     const ty = m[1] * x + m[3] * y + m[5];
-    if (!Number.isFinite(tx) || !Number.isFinite(ty)) return; // Path data that ends early.
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) return;
     this.minX = Math.min(this.minX, tx - spreadX);
     this.minY = Math.min(this.minY, ty - spreadY);
     this.maxX = Math.max(this.maxX, tx + spreadX);
@@ -203,7 +183,6 @@ class Bounds {
   }
 }
 
-/** Converts any supported element to path data, adding its extent to `bounds`. */
 function readShape(tag: string, attributes: Attributes, bounds: Bounds): Pick<SvgShape, "d" | "isClosed"> | null {
   const read = (name: string, fallback?: number) => readNumber(attributes, name, fallback);
   switch (tag) {
@@ -249,7 +228,6 @@ function readShape(tag: string, attributes: Attributes, bounds: Bounds): Pick<Sv
   }
 }
 
-/** Straight lines through a flat list of coordinates: x, y, x, y… */
 function readPoints(coordinates: readonly number[], isClosed: boolean, bounds: Bounds) {
   if (coordinates.length < 4) return null;
   const parts: string[] = [];
@@ -260,7 +238,6 @@ function readPoints(coordinates: readonly number[], isClosed: boolean, bounds: B
   return { d: parts.join(" ") + (isClosed ? " Z" : ""), isClosed };
 }
 
-/** Walks path data command by command. Curves are measured by sampling points along them. */
 function addPathBounds(bounds: Bounds, d: string) {
   const tokens = d.match(PATH_TOKEN) ?? [];
   let next = 0;
@@ -279,13 +256,12 @@ function addPathBounds(bounds: Bounds, d: string) {
     const originX = command === type ? 0 : x;
     const originY = command === type ? 0 : y;
     const read = (origin = 0) => Number(tokens[next++]) + origin;
-    /** S and T continue the previous curve by mirroring its control point. */
     const mirrored = (curves: string) => (curves.includes(previous) ? [2 * x - controlX, 2 * y - controlY] : [x, y]);
 
     if (type === "Z") {
       x = startX;
       y = startY;
-      command = ""; // Takes no numbers, so any that follow are skipped below.
+      command = "";
     } else if (type === "M" || type === "L") {
       x = read(originX);
       y = read(originY);
@@ -293,7 +269,7 @@ function addPathBounds(bounds: Bounds, d: string) {
       if (type === "M") {
         startX = x;
         startY = y;
-        command = command === "M" ? "L" : "l"; // Further coordinate pairs after M are lines.
+        command = command === "M" ? "L" : "l";
       }
     } else if (type === "H") {
       x = read(originX);
@@ -346,7 +322,6 @@ const cubic = (a: number, b: number, c: number, d: number, t: number) =>
 
 const quadratic = (a: number, b: number, c: number, t: number) => (1 - t) ** 2 * a + 2 * (1 - t) * t * b + t ** 2 * c;
 
-/** Converts an SVG arc to its centre and angles (SVG 1.1 appendix F.6.5), then samples it. */
 function addArcBounds(
   bounds: Bounds,
   x1: number,
@@ -369,7 +344,6 @@ function addArcBounds(
     sin = Math.sin((rotation * Math.PI) / 180);
   const dx = (cos * (x1 - x2) + sin * (y1 - y2)) / 2;
   const dy = (cos * (y1 - y2) - sin * (x1 - x2)) / 2;
-  // Radii too small to span the two points are scaled up until they just fit.
   const stretch = Math.max(1, Math.hypot(dx / rx, dy / ry));
   rx *= stretch;
   ry *= stretch;

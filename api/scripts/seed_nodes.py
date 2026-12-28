@@ -1,12 +1,3 @@
-"""Seed the Workspaces and Channels trees with demo nodes through the API.
-
-Usage (in api, with the API running):
-    uv run --project tests scripts/seed_nodes.py [base_url]
-
-Asks for the name and password of a user.
-Safe to re-run: nodes that already exist (same name under the same parent) are skipped.
-"""
-
 import sys
 from getpass import getpass
 
@@ -15,7 +6,6 @@ import httpx
 BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
 VIEWS = ["Mission Overview", "Flight Operations", "Telemetry", "Systems Health", "Orbital Tracking"]
 
-# A folder maps each name inside it to a type, or to another folder.
 TREES = {
     "Workspaces": {
         "Schematics": {
@@ -73,7 +63,6 @@ TREES = {
 }
 
 client = httpx.Client(base_url=f"{BASE_URL}/api/v1", timeout=10)
-# Like a browser. Without the header, the client would not send the cookie to an address without https.
 client.post("/login", json={"name": input("Name: "), "password": getpass()}, headers={"Origin": BASE_URL}).raise_for_status()
 nodes = client.get("/nodes").raise_for_status().json()
 existing = {(n["parent_id"], n["name"]): n["id"] for n in nodes}

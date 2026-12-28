@@ -1,4 +1,3 @@
-/** Saves one version at a time. Versions that arrive meanwhile wait, and only the latest of them is saved. */
 export class Saver<T, R> {
   private waiting: { readonly value: T } | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -6,7 +5,6 @@ export class Saver<T, R> {
   private readonly save: (value: T) => Promise<R>;
   private readonly onSaved: (result: R) => void;
 
-  /** `save` must not throw. `onSaved` is not called for versions that already have a successor waiting. */
   constructor(save: (value: T) => Promise<R>, onSaved: (result: R) => void) {
     this.save = save;
     this.onSaved = onSaved;
@@ -22,7 +20,6 @@ export class Saver<T, R> {
     this.timer = setTimeout(() => this.flush(), delayMs);
   }
 
-  /** Saves what is waiting now instead of after its delay. */
   async flush() {
     clearTimeout(this.timer);
     if (this.isSaving) return;
@@ -35,7 +32,7 @@ export class Saver<T, R> {
         if (!this.waiting) this.onSaved(result);
       }
     } finally {
-      this.isSaving = false; // Also after an unexpected error, or nothing would ever be saved again.
+      this.isSaving = false;
     }
   }
 }

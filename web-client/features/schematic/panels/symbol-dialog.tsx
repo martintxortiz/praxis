@@ -27,7 +27,6 @@ export const SYMBOLS_NOT_STORED: ToastOptions = {
   stays: true,
 };
 
-/** Adds symbols to the library, and warns when the browser could not store them. */
 export function saveSymbols(symbols: readonly SchematicSymbol[]) {
   if (!symbolLibrary.save(symbols)) showToast(SYMBOLS_NOT_STORED);
 }
@@ -38,12 +37,10 @@ export const SYMBOL_NOT_REMOVED: ToastOptions = {
   stays: true,
 };
 
-/** Deletes a symbol or restores the built-in one, and warns when the browser could not store that. */
 export function removeSymbol(id: string) {
   if (!symbolLibrary.remove(id)) showToast(SYMBOL_NOT_REMOVED);
 }
 
-/** Adds a symbol to the library, or edits one. */
 export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | undefined }) {
   const edited = untrack(() => props.symbol);
   const id = createUniqueId();
@@ -68,7 +65,6 @@ export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | un
     return {
       ...rest,
       interactiveState: isValve ? ("valve" as const) : null,
-      // Reading the symbol ignores this when either number is not valid.
       flowOrigin: originX.trim() && originY.trim() ? { x: Number(originX), y: Number(originY) } : null,
     };
   };
@@ -76,7 +72,7 @@ export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | un
 
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
-    if (!props.isOpen) return; // a second press while the dialog fades out
+    if (!props.isOpen) return;
     const takenIds = new Set(symbolLibrary.list().map((symbol) => symbol.id));
     const symbol = edited ? readSymbol({ ...values(), id: edited.id }) : createSymbol(values(), takenIds);
     if (!symbol) return void setError("Provide a name, folder, and valid SVG containing drawable shapes.");
@@ -175,7 +171,6 @@ export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | un
   );
 }
 
-/** A control under its label. `id` is that of the control. */
 const Labelled = (props: { label: string; id: string; class?: string; children: JSX.Element }) => (
   <div class={cn("flex flex-col gap-1", props.class)}>
     <label for={props.id} class="text-xs text-neutral-400">

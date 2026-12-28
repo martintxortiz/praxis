@@ -2,26 +2,19 @@ import { LEAF_TYPES } from "../../lib/rules.ts";
 import { formatCount, formatList, isRecord, isText } from "../../lib/values.ts";
 import type { NodeType, TreeName } from "./node.ts";
 
-/** What the trees hide, because the user archived it or a folder that it is in. */
-
 export interface ArchivedNode {
   readonly id: string;
   readonly parentId: string;
   readonly tree: TreeName;
-  /** The names of the folders that it is in. */
   readonly folders: readonly string[];
   readonly type: NodeType;
   readonly name: string;
   readonly key: string;
-  /** False for what is only hidden because of its folder. */
   readonly isArchived: boolean;
-  /** ISO time of the last change, which is the archiving for most of them. */
   readonly updatedAt: string;
-  /** The connected device that uses it. Praxis does not delete it until that one disconnects. */
   readonly usedBy: string | null;
 }
 
-/** Reads the archive as sent by the API. Null when anything about it is not as expected. */
 export function readArchive(raw: unknown): ArchivedNode[] | null {
   if (!Array.isArray(raw)) return null;
   const nodes: ArchivedNode[] = [];
@@ -42,7 +35,6 @@ export function readArchive(raw: unknown): ArchivedNode[] | null {
   return nodes;
 }
 
-/** These nodes with everything inside them. The name of a tree stands for all of it. */
 export function withContents(nodes: readonly ArchivedNode[], ids: readonly string[]): ArchivedNode[] {
   const chosen = new Set(ids);
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -51,7 +43,6 @@ export function withContents(nodes: readonly ArchivedNode[], ids: readonly strin
   return nodes.filter(isChosen);
 }
 
-/** The changes that show these nodes again, with their contents. Those in a folder that stays archived move to the closest one that does not. */
 export function planRestore(nodes: readonly ArchivedNode[], ids: readonly string[]) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const restored = withContents(nodes, ids);
@@ -68,9 +59,7 @@ export function planRestore(nodes: readonly ArchivedNode[], ids: readonly string
 }
 
 interface DeletePlan {
-  /** With everything inside the chosen nodes. */
   readonly deleted: readonly ArchivedNode[];
-  /** Those that a connected device uses. They stay, and so do the folders that they are in. */
   readonly used: readonly ArchivedNode[];
 }
 
@@ -85,13 +74,11 @@ export function planDelete(nodes: readonly ArchivedNode[], ids: readonly string[
   return { deleted: chosen.filter(({ id }) => !staying.has(id)), used };
 }
 
-/** Such as "2 folders and 14 channels". */
 export function describe(nodes: readonly ArchivedNode[]): string {
   const words = nodes.map(({ type, tree }) => (type === "GROUP" ? "folder" : tree.slice(0, -1).toLowerCase()));
   return formatList([...Map.groupBy(words, (word) => word)].map(([word, { length }]) => formatCount(length, word)));
 }
 
-/** Tells the user about those that a connected device uses. */
 export function describeUsed(used: readonly ArchivedNode[]): string {
   const [first, ...others] = used;
   if (others.length === 0)
@@ -100,5 +87,4 @@ export function describeUsed(used: readonly ArchivedNode[]): string {
   return `${describe(used)} will stay, because ${isSameDevice ? `${first.usedBy} still uses` : "connected devices still use"} them.`;
 }
 
-/** Whether something may be recorded about it. */
 export const hasData = ({ type, tree }: ArchivedNode) => type !== "GROUP" && tree !== "Workspaces";

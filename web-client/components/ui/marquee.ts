@@ -1,13 +1,8 @@
-/** Waiting before scrolling avoids moving text while the pointer passes over a list. */
 export const OVERFLOW_DELAY_MS = 200;
 
-/** Reading speed of the sliding text, in pixels per second. */
 const SPEED_PX_PER_SEC = 45;
-/** Shortest one-way travel, so a few hidden pixels do not snap back and forth. */
 const MIN_TRAVEL_MS = 450;
-/** Pause at each end before reversing direction. */
 const END_PAUSE_MS = 900;
-/** Extra travel past the measured overflow, so fractional pixels do not clip the last character. */
 const EDGE_MARGIN_PX = 2;
 
 export interface OverflowAnimation {
@@ -16,10 +11,6 @@ export interface OverflowAnimation {
   readonly keyframes: readonly Keyframe[];
 }
 
-/**
- * Computes the ping-pong scroll keyframes for text that overflows its container.
- * Returns null when the text fits, allowing a one-pixel margin for fractional scaling.
- */
 export function overflowAnimation(scrollWidth: number, clientWidth: number): OverflowAnimation | null {
   const hidden = Math.ceil(scrollWidth - clientWidth);
   if (hidden <= 1) return null;

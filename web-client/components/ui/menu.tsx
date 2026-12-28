@@ -5,8 +5,6 @@ import { cn } from "@/lib/cn";
 import { Icon, type IconShape } from "./icon";
 import { FADE, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 
-/** The parts of a menu, inside Kobalte's `ContextMenu`, or `DropdownMenu` for one that opens from a button. */
-
 export const isMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 
 export const MENU = cn(POPUP, FADE, "z-50 w-max");
@@ -14,17 +12,14 @@ export const MENU = cn(POPUP, FADE, "z-50 w-max");
 const isInMenu = (element: Element | null) => Boolean(element?.closest("[role=menu]"));
 let focusedBeforeMenu: Element | null = null;
 
-/** What should get the focus back after a dialog that opens now. A menu is gone by then, so its own items do not count. */
 export const focusedControl = () => (isInMenu(document.activeElement) ? focusedBeforeMenu : document.activeElement);
 
-/** What is in a context menu. It is created again every time the menu opens. */
 export const MenuPopup = (props: { class?: string; children: JSX.Element }) => (
   <ContextMenu.Portal>
     <ContextMenu.Content
       ref={() => {
         if (!isInMenu(document.activeElement)) focusedBeforeMenu = document.activeElement;
       }}
-      // The menu gives back the focus after it has faded out. By then it may be in a dialog that an item opened.
       onCloseAutoFocus={(e: Event) => {
         if (document.activeElement !== document.body && !isInMenu(document.activeElement)) e.preventDefault();
       }}

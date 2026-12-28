@@ -27,15 +27,9 @@ import { CONNECTION_LOST, failure, success } from "@/lib/result";
 import { follow } from "@/lib/follow";
 import { DATA_TYPES } from "@/lib/rules";
 
-/**
- * Runs the real code of the app with made-up answers, so that what shows here is what the user gets.
- * Nothing is sent to a device, and nothing is saved.
- */
-
 type Buttons = Readonly<Record<string, () => unknown>>;
 
 const COMMAND = "test_cmd";
-/** Long enough to see the waiting state, and to close a dialog before the answer. */
 const ANSWER_MS = 2500;
 const NO_API = "Couldn’t reach the Praxis API.";
 
@@ -43,8 +37,6 @@ const answer = async <T,>(value: T): Promise<T> => {
   await new Promise((resolve) => setTimeout(resolve, ANSWER_MS));
   return value;
 };
-
-// Commands
 
 const outcome = (
   outcome: CommandOutcome["outcome"],
@@ -89,9 +81,6 @@ const SCHEMATIC_COMMANDS: Buttons = {
   "State unknown": () => sendFromSchematic({ command: COMMAND, value: null }),
 };
 
-// Connection
-
-/** Nothing listens here, so connecting fails like it does when the API is down. */
 const DEAD_URL = "ws://127.0.0.1:1";
 let realUrl = "";
 
@@ -103,10 +92,7 @@ function dropConnection() {
 function restoreConnection() {
   if (telemetry.url === DEAD_URL) telemetry.setUrl(realUrl);
 }
-/** The name is not a valid channel, so the API refuses the request. */
 const failHistory = () => channelHistory.subscribe("not a channel", 1000, () => {})();
-
-// Trees
 
 const TREE_TOASTS: Buttons = {
   "Workspace updated": () => showToast(updatedToast("Workspaces", "SCHEMATIC", "Tank Farm")),
@@ -123,8 +109,6 @@ const TREE_TOASTS: Buttons = {
   "Copy blocked": () => showToast(COPY_BLOCKED),
 };
 const ARCHIVED: TreeNode = { id: "test", name: "Pump", parentId: "", isGroup: false, children: [] };
-
-// Schematics, each with an editor of its own that is not shown
 
 const CENTER = { x: 0, y: 0 };
 const box = (id: string, x: number, y = 0) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60 });
@@ -160,7 +144,7 @@ function copyWithoutClipboard() {
   editor.selectAll();
   Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
   editor.copySelected();
-  Reflect.deleteProperty(navigator, "clipboard"); // Brings back the real one, which is inherited.
+  Reflect.deleteProperty(navigator, "clipboard");
 }
 
 const SCHEMATIC_TOASTS: Buttons = {
@@ -199,7 +183,7 @@ export function Gallery() {
   const url = follow(telemetry.onStateChange, () => telemetry.url);
   const [dialog, open] = createDialog<OpenDialog>();
   const [isCrashed, setCrashed] = createSignal(false);
-  onCleanup(restoreConnection); // Also when leaving the page.
+  onCleanup(restoreConnection);
 
   return (
     <div class="flex w-full max-w-4xl flex-col gap-6 p-6 text-[13px] text-neutral-200">

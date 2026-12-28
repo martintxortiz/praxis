@@ -1,5 +1,3 @@
-"""Coupled manifold network connecting a pressure source to tank branches."""
-
 from __future__ import annotations
 
 import math
@@ -13,8 +11,6 @@ from simulator.valve import Valve
 
 @dataclass
 class PressureSource:
-    """Regulated fluid supply maintaining a target upstream pressure."""
-
     name: str
     fluid: Fluid
     pressure_bar: float
@@ -41,8 +37,6 @@ class PressureSource:
 
 @dataclass
 class TankBranch:
-    """Fill branch from the shared manifold to a single tank."""
-
     fill_valve: Valve
     fill_line: Line
     tank: Tank
@@ -53,7 +47,6 @@ class TankBranch:
     drain_flow_kg_s: float = field(default=0.0, init=False)
 
     def fill_flow_kg_s(self, manifold_pressure_pa: float, fluid: Fluid) -> float:
-        """Flow from the manifold into the tank. A check valve blocks flow back into the manifold."""
         flow = _signed_branch_flow(manifold_pressure_pa, self.tank.pressure_pa, self.fill_line, self.fill_valve, fluid)
         return max(0.0, flow) if self.has_check_valve else flow
 
@@ -65,7 +58,6 @@ def _signed_branch_flow(
     valve: Valve,
     fluid: Fluid,
 ) -> float:
-    """Solve steady mass flow through a line and valve in series."""
     valve_r = valve.resistance(fluid)
     if not math.isfinite(valve_r):
         return 0.0
@@ -77,7 +69,6 @@ def _signed_branch_flow(
     sign = 1.0 if net_delta_p > 0.0 else -1.0
     abs_dp = abs(net_delta_p)
 
-    # Fixed-point refinement updates the Reynolds-dependent line friction factor.
     flow = math.sqrt(abs_dp / valve_r)
     for _ in range(3):
         total_r = valve_r + line.resistance(fluid, flow)
@@ -87,14 +78,6 @@ def _signed_branch_flow(
 
 @dataclass
 class ManifoldNetwork:
-    """Shared supply line splitting at a manifold junction into tank branches.
-
-    Solves the mass-conserving manifold junction pressure every substep so
-    opening multiple tank fill valves produces realistic pressure sag and
-    flow sharing, and opening two tank valves with the main valve closed
-    allows cross-flow equalization unless the branches have check valves.
-    """
-
     source: PressureSource
     main_valve: Valve
     main_line: Line
@@ -114,7 +97,6 @@ class ManifoldNetwork:
         return self.manifold_pressure_pa * PA_TO_BAR
 
     def step(self, delta_seconds: float) -> None:
-        """Advance valve travel and fluid states over delta_seconds."""
         if not math.isfinite(delta_seconds) or delta_seconds <= 0.0:
             return
 
@@ -137,7 +119,6 @@ class ManifoldNetwork:
         self.manifold_pressure_pa = p_manifold
         self.main_line.record_state(self.source.pressure_pa, p_manifold, main_flow)
 
-        # Apply liquid transfer with stiffness-aware clamping to prevent numeric overshoot.
         for branch, raw_flow in zip(self.branches, branch_flows, strict=True):
             actual_flow = self._apply_branch_flow(branch, p_manifold, raw_flow, dt)
             branch.fill_line.record_state(p_manifold, branch.tank.pressure_pa, actual_flow)
@@ -152,32 +133,26 @@ class ManifoldNetwork:
             branch.tank.relax_temperature(dt)
 
     def _solve_manifold(self) -> tuple[float, float, list[float]]:
-        """Find junction pressure where inflow from source equals sum of branch outflows."""
         fluid = self.source.fluid
         main_open = self.main_valve.effective_area_m2 > 0.0
         open_branches = [b for b in self.branches if b.fill_valve.effective_area_m2 > 0.0]
 
         if not main_open and not open_branches:
-            # All valves closed: hold current manifold pressure with zero flow.
             return self.manifold_pressure_pa, 0.0, [0.0 for _ in self.branches]
 
         if main_open and not open_branches:
-            # Main valve open into dead-ended manifold: pressurize to source minus elevation head.
             p_deadhead = max(1.0, self.source.pressure_pa - self.main_line.hydrostatic_head_pa(fluid))
             return p_deadhead, 0.0, [0.0 for _ in self.branches]
 
         if not main_open and all(b.has_check_valve for b in open_branches):
-            # Nothing feeds the manifold. Its pressure drops to the lowest tank, and check valves stop any flow back.
             tank_pressures = [b.tank.pressure_pa + b.fill_line.hydrostatic_head_pa(fluid) for b in open_branches]
             return max(1.0, min(self.manifold_pressure_pa, *tank_pressures)), 0.0, [0.0 for _ in self.branches]
 
         if not main_open and len(open_branches) == 1:
-            # Single branch open with main closed: manifold equalizes with that tank.
             only = open_branches[0]
             p_eq = max(1.0, only.tank.pressure_pa + only.fill_line.hydrostatic_head_pa(fluid))
             return p_eq, 0.0, [0.0 for _ in self.branches]
 
-        # Bracket manifold pressure across all connected node pressures.
         pressures = [b.tank.pressure_pa + b.fill_line.hydrostatic_head_pa(fluid) for b in open_branches]
         if main_open:
             pressures.append(self.source.pressure_pa - self.main_line.hydrostatic_head_pa(fluid))
@@ -189,7 +164,6 @@ class ManifoldNetwork:
             m_out = sum(b.fill_flow_kg_s(p_mid, fluid) for b in self.branches)
             return m_in - m_out
 
-        # Residual decreases monotonically with p_mid; bisection converges to under 1 Pa.
         for _ in range(36):
             p_mid = 0.5 * (p_low + p_high)
             if residual(p_mid) > 0.0:

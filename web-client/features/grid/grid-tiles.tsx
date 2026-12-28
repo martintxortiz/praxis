@@ -14,7 +14,6 @@ import { tileTitle, type GridView } from "./grid-view";
 
 const THEME: DockviewTheme = { ...themeDark, name: "praxis", className: "dockview-theme-dark dockview-theme-praxis" };
 
-/** The place that Dockview gives to one tile. */
 interface Slot {
   readonly id: string;
   readonly element: HTMLElement;
@@ -27,26 +26,22 @@ function createElement(className: string, text = ""): HTMLElement {
   return element;
 }
 
-/** The tab of a tile is an invisible grip that covers it, see `globals.css`. Its title only shows on the copy that follows the pointer. */
 const createGrip = () =>
   createElement("hidden w-fit rounded-sm bg-surface-raised px-2 py-1 text-[13px] text-neutral-200 [.dv-tab-ghost-drag_&]:block");
 const createEmpty = () =>
   createElement("flex h-full items-center justify-center text-[13px] text-neutral-400 select-none", "Drop channels here to make a chart");
 
-/** The id of the tile that this is in, or whose grip it is in. */
 function tileIdAt(target: EventTarget | null): string | undefined {
   const element = target instanceof Element ? target.closest<HTMLElement>("[data-tile], [data-tab-panel-id]") : null;
   return element?.dataset.tile ?? element?.dataset.tabPanelId;
 }
 
-/** The area with the tiles. Dockview arranges them; this connects it to the page. */
 export function GridTiles(props: { view: GridView }) {
   const view = untrack(() => props.view);
   const { editor } = view;
   const isEditing = editorState(editor, (state) => state.isEditing);
   let area: HTMLElement | undefined;
   let container: HTMLElement | undefined;
-  /** What may open the menu. On touch screens that is a long press. */
   let pressed: EventTarget | null = null;
   const [slots, setSlots] = createSignal<readonly Slot[]>([]);
   const { ask, dialog } = createEnableEditDialog();
@@ -65,7 +60,7 @@ export function GridTiles(props: { view: GridView }) {
           dispose: () => setSlots((current) => current.filter((other) => other !== slot)),
         };
       },
-      defaultTabComponent: "grip", // Without a name, Dockview uses its own tab, which can close the tile.
+      defaultTabComponent: "grip",
       createTabComponent: () => {
         const element = createGrip();
         return {
@@ -99,7 +94,6 @@ export function GridTiles(props: { view: GridView }) {
     if (!id) editor.select(new Set());
     else editor.select(isAdding ? toggled(editor.getState().selectedIds, id) : new Set([id]), { openProperties: true });
   };
-  /** The menu is for the selection, which it only changes when it opens somewhere else. */
   const selectForMenu = () => {
     const id = tileIdAt(pressed);
     const { isEditing, selectedIds } = editor.getState();
@@ -134,7 +128,6 @@ export function GridTiles(props: { view: GridView }) {
   );
 }
 
-/** One tile. What is on it is drawn by `TileCanvas`. */
 function Tile(props: { id: string; view: GridView }) {
   const id = untrack(() => props.id);
   const view = untrack(() => props.view);
@@ -156,7 +149,7 @@ function Tile(props: { id: string; view: GridView }) {
         onMouseMove={({ offsetX: x, offsetY: y }) => view.movePointer(id, { x, y })}
         onMouseLeave={() => view.movePointer(id, null)}
         onClick={({ target, currentTarget, offsetX: x, offsetY: y }) => {
-          if (target === currentTarget) view.press(id, { x, y }); // Not for the buttons below.
+          if (target === currentTarget) view.press(id, { x, y });
         }}
         class="absolute inset-0 h-full w-full"
       >
@@ -169,13 +162,11 @@ function Tile(props: { id: string; view: GridView }) {
   );
 }
 
-/** What is on the tile, for the keyboard and for screen readers. Browsers do not show what is inside a canvas, but can focus it. */
 function TileContents(props: { view: GridView; widget: Widget; isSelected: boolean }) {
   const view = untrack(() => props.view);
   const isEditing = editorState(view.editor, (state) => state.isEditing);
   return (
     <Show when={isEditing()} fallback={<TileControls view={view} widget={props.widget} />}>
-      {/* The click selects the tile, like one with the mouse. The selection itself shows where the focus is. */}
       <button type="button" aria-pressed={ariaPressed(props.isSelected)} onFocus={() => view.editor.select(new Set([props.widget.id]))}>
         Edit {tileTitle(props.widget)}
       </button>

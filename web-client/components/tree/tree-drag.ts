@@ -4,7 +4,6 @@ import { ROOT, dropPosition, resolveDrop, type Drop, type DropTarget, type Tree,
 const OPEN_FOLDER_DELAY_MS = 500;
 const NOTHING: ReadonlySet<string> = new Set();
 
-/** Dragging rows to another place in the tree. */
 export function createTreeDrag(options: {
   readonly tree: () => Tree;
   readonly isOpen: (id: string) => boolean;
@@ -18,7 +17,6 @@ export function createTreeDrag(options: {
     equals: (a, b) => a?.id === b?.id && a?.position === b?.position,
   });
 
-  // Resting on a closed folder opens it.
   createEffect(
     () => {
       const over = target();
@@ -40,7 +38,6 @@ export function createTreeDrag(options: {
     draggedIds,
     target,
     start: (ids: ReadonlySet<string>) => void setDraggedIds(ids),
-    /** The pointer is over this row, or over the empty space below the tree. */
     over(e: DragEvent, row?: { readonly node: TreeNode; readonly element: Element }) {
       if (!canDrop() || draggedIds().size === 0) return;
       let next: DropTarget = { id: ROOT, position: "inside" };

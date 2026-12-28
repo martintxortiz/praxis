@@ -16,7 +16,6 @@ import { failure, success, type Result } from "@/lib/result";
 import { formatBytes } from "@/lib/values";
 import { describe, OTHER_COLOR, readStoredData, segmentsOf, totalBytes, withColors, type Source, type StoredData } from "./data";
 
-/** While the API measures or deletes, the sizes change. */
 const REFRESH_MS = 1000;
 const NO_COLORS: ReadonlyMap<string, string> = new Map();
 
@@ -27,11 +26,9 @@ async function loadStoredData(): Promise<Result<StoredData>> {
   return data ? success(data) : failure("Unexpected response from the Praxis API.");
 }
 
-/** How much space each device takes, and deleting what it recorded. The API only lets `admin` see it. */
 export function DataPage() {
   const [data, setData] = createSignal<Result<StoredData>>();
   const [colors, setColors] = createSignal(NO_COLORS);
-  /** One source, or null for all of them. */
   const [dialog, open] = createDialog<Source | null>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let isLeft = false;
@@ -39,7 +36,7 @@ export function DataPage() {
     clearTimeout(timer);
     const result = await loadStoredData();
     if (isLeft) return;
-    clearTimeout(timer); // Another one may have started in the meantime.
+    clearTimeout(timer);
     setData(result);
     if (!result.ok) return;
     const { sources, isBusy } = result.value;
@@ -88,7 +85,6 @@ export function DataPage() {
             </div>
             <Show when={sources().length > 0} fallback={<p class="px-2 py-2 text-[13px] text-neutral-400">No recorded data yet</p>}>
               <p class="px-2 pt-3 pb-2 text-[13px] text-neutral-200">{formatBytes(totalBytes(sources()))}</p>
-              {/* The list below says the same. */}
               <div aria-hidden="true" class="mx-2 mb-2 flex h-2 gap-0.5 overflow-hidden rounded-full">
                 <For each={segmentsOf(sources(), colors())}>
                   {({ color, bytes, label }) => (
@@ -147,7 +143,6 @@ export function DataPage() {
 
 const CONFIRMATION = "delete all data";
 
-/** Without a source it is about everything, and then the user has to type something. */
 export function DeleteDataDialog(
   props: DialogProps & { source: Source | null; sources: readonly Source[]; onConfirm: () => Promise<Result<unknown>> },
 ) {

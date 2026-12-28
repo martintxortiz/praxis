@@ -32,7 +32,6 @@
   }
 }
 
-/* Pure-black surface palette with deeper grays, white text, and higher-contrast status accents. */
 html[data-theme="high-contrast"] {
   --color-surface: #000000;
   --color-surface-hover: #101010;
@@ -64,7 +63,6 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Every scrollbar. */
 @layer base {
   * {
     scrollbar-width: thin;
@@ -86,7 +84,6 @@ body {
   --dv-drag-over-background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
-/* Tiles have no tab strip. In edit mode it covers the whole tile without being visible, so that a tile can be dragged from anywhere. */
 .dockview-theme-praxis .dv-tabs-and-actions-container {
   position: absolute;
   inset: 0;

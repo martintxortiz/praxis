@@ -22,14 +22,7 @@ import {
 import { freeEnd, type RouteEnd } from "../model/ports.ts";
 import { CLEARANCE, findGridPath } from "./grid-search.ts";
 
-/**
- * Draws connections as horizontal and vertical lines around the widgets in between.
- * Simple shapes (straight, L, Z, U) are tried first; only when those are blocked is a grid searched.
- */
-
-/** How far a line runs straight out of a port before it may turn. */
 export const STUB = 24;
-/** A line this far inside a widget only touches its edge. */
 export const TOUCH = 0.5;
 const MARGIN = 18;
 export const MIN_STUB = 2;
@@ -39,11 +32,9 @@ const MAX_GRID_OBSTACLES = 32;
 
 export interface Route {
   readonly line: readonly Point[];
-  /** A widget outside this area had no influence on the line, and would not have had any with another size either. */
   readonly reach: Rect;
 }
 
-/** Drops repeated points and points in the middle of a straight line. */
 export function simplify(points: readonly Point[]): Point[] {
   const isInLine = (a: Point, b: Point, c: Point) =>
     (["x", "y"] as const).some((axis) => Math.abs(a[axis] - b[axis]) < SAME_POINT && Math.abs(b[axis] - c[axis]) < SAME_POINT);
@@ -57,12 +48,10 @@ export function simplify(points: readonly Point[]): Point[] {
   return corners;
 }
 
-/** How far `to` is from `from` in this direction. Negative when it is behind. */
 export const along = (from: Point, to: Point, direction: Point) => (to.x - from.x) * direction.x + (to.y - from.y) * direction.y;
 const step = (p: Point, direction: Point, by: number): Point => ({ x: p.x + direction.x * by, y: p.y + direction.y * by });
 const isRectOf = (r: Rect, ...ends: readonly RouteEnd[]) => ends.some((end) => sameRect(r, end.rect));
 
-/** The corner of an L shape: straight out of `from` until level with `target`. */
 const cornerTowards = (from: RouteEnd, target: Point): Point => {
   const axis = axisOfDirection(from.out);
   return pointOn(axis, target[axis], from.point[otherAxis(axis)]);
@@ -80,16 +69,13 @@ function lineWithin(area: Area, from: RouteEnd, to: RouteEnd): readonly Point[] 
   });
   if (!corners) return searchGrid(from, to, area);
   if (corners.length > 0) return simplify([from.point, ...corners, to.point]);
-  // Ports that are a fraction apart still get a level line, not a slanted one.
   const axis = axisOfDirection(from.out);
   return [from.point, pointOn(axis, to.point[axis], from.point[otherAxis(axis)])];
 }
 
-/** The corners of each simple shape that can join these ends, best first. */
 function simpleShapes(from: RouteEnd, to: RouteEnd): Point[][] {
   const axis = axisOfDirection(from.out),
     cross = otherAxis(axis);
-  /** Two corners joined by a line at `position`. */
   const bendAt = (position: number) => [pointOn(axis, position, from.point[cross]), pointOn(axis, position, to.point[cross])];
 
   if (axis !== axisOfDirection(to.out)) {
@@ -109,11 +95,9 @@ function simpleShapes(from: RouteEnd, to: RouteEnd): Point[][] {
 interface Area {
   readonly obstacles: readonly Rect[];
   readonly bounds: Rect;
-  /** The bounds and a little more. No other widget touches it. */
   readonly reach: Rect;
 }
 
-/** The part of the canvas the route could need: both ends, plus every widget that touches the area found so far. */
 function relevantArea(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]): Area {
   const obstacles = [from.rect, to.rect].filter(isNonEmptyRect);
   if (obstacles.length === 2 && sameRect(obstacles[0], obstacles[1])) obstacles.pop();
@@ -131,7 +115,6 @@ function relevantArea(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]
   }
 }
 
-/** Shortens the straight stretch out of a port when another widget is close in front of it. */
 function stubLength(end: RouteEnd, obstacles: readonly Rect[]): number {
   const { edge, out } = end;
   const axis = axisOfDirection(out),
@@ -160,7 +143,6 @@ function searchGrid(from: RouteEnd, to: RouteEnd, { obstacles, bounds }: Area): 
   return simplify([from.point, from.edge, first, ...path, last, to.edge, to.point]);
 }
 
-/** Limits the size of the grid: the ends' own widgets, then the ones closest to the middle of the route. */
 function nearestObstacles(from: RouteEnd, to: RouteEnd, obstacles: readonly Rect[]): readonly Rect[] {
   if (obstacles.length <= MAX_GRID_OBSTACLES) return obstacles;
   const middle = middleOf(from.edge, to.edge);
@@ -168,7 +150,6 @@ function nearestObstacles(from: RouteEnd, to: RouteEnd, obstacles: readonly Rect
   return obstacles.toSorted((a, b) => priority(a) - priority(b)).slice(0, MAX_GRID_OBSTACLES);
 }
 
-/** The space between two rectangles on one axis. Its size is negative when they overlap. */
 function gapBetween(a: Rect, b: Rect, axis: Axis) {
   const [first, second] = a[axis] + a[LENGTH[axis]] <= b[axis] ? [a, b] : [b, a];
   const start = first[axis] + first[LENGTH[axis]],
@@ -176,7 +157,6 @@ function gapBetween(a: Rect, b: Rect, axis: Axis) {
   return { size: end - start, middle: (start + end) / 2 };
 }
 
-/** Useful positions for lines on one axis: the ends, around every obstacle, and through narrow gaps between them. */
 function gridLines(axis: Axis, ends: readonly [number, number], bounds: Rect, obstacles: readonly Rect[], more: readonly number[]): number[] {
   const around = (r: Rect) => [r[axis] - MARGIN, r[axis] + r[LENGTH[axis]] + MARGIN];
   const lines = [...ends, (ends[0] + ends[1]) / 2, ...around(bounds), ...obstacles.flatMap(around), ...more];
@@ -188,7 +168,6 @@ function gridLines(axis: Axis, ends: readonly [number, number], bounds: Rect, ob
     }
   }
 
-  // Lines that almost coincide are merged, preferring the exact positions of the ends.
   const merged: number[] = [];
   for (const line of lines.sort((a, b) => a - b)) {
     if (merged.length === 0 || line - merged[merged.length - 1] > ALIGNED) merged.push(line);
@@ -199,7 +178,6 @@ function gridLines(axis: Axis, ends: readonly [number, number], bounds: Rect, ob
 
 const nearestIndex = (lines: readonly number[], target: number) => lines.indexOf(lowestBy(lines, (line) => Math.abs(line - target))!);
 
-/** Route to a point that is not attached to anything, for a connection that is still being drawn. */
 export function routeToPoint(from: RouteEnd, target: Point, widgetRects: readonly Rect[]): readonly Point[] {
   const { edge } = from;
   if (along(edge, target, from.out) >= 0) {

@@ -1,5 +1,3 @@
-"""Unit tests for the simulator fluid library and two-tank hydrostatic network."""
-
 from __future__ import annotations
 
 import math
@@ -66,29 +64,26 @@ class TestSimulatorLibrary(unittest.TestCase):
         lox.fill_valve.command(True)
 
         max_pressure = 0.0
-        for _ in range(900):  # 45 seconds at 20 Hz
+        for _ in range(900):
             network.step(0.05)
             p = lox.tank.pressure_bar
             self.assertTrue(math.isfinite(p))
             max_pressure = max(max_pressure, p)
 
-        # Tank exceeds proof pressure (15 bar) and settles at supply pressure (20 bar) without overshoot.
         self.assertGreater(lox.tank.pressure_bar, 15.0)
         self.assertLessEqual(max_pressure, 20.05)
         self.assertGreater(lox.tank.fill_pct, 90.0)
-        # Fuel tank remained isolated.
         self.assertAlmostEqual(fuel.tank.fill_pct, 0.0, places=6)
 
     def test_vented_fill_reaches_full_then_hydrostatic_pressurizes_and_vents(self) -> None:
         network, lox, _ = build_two_tank_network()
         assert lox.vent_valve is not None
 
-        # Open vent while filling so trapped air bleeds out and tank fills to 100% water.
         network.main_valve.command(True)
         lox.fill_valve.command(True)
         lox.vent_valve.command(True)
 
-        for _ in range(800):  # 40 seconds
+        for _ in range(800):
             network.step(0.05)
             if lox.tank.fill_pct >= 99.9:
                 break
@@ -96,18 +91,16 @@ class TestSimulatorLibrary(unittest.TestCase):
         self.assertGreaterEqual(lox.tank.fill_pct, 99.9)
         self.assertLess(lox.tank.pressure_bar, 3.0)
 
-        # Close vent with fill still open: solid-water hydrostatic pressure climbs rapidly past proof limit.
         lox.vent_valve.command(False)
-        for _ in range(120):  # 6 seconds
+        for _ in range(120):
             network.step(0.05)
 
         self.assertGreater(lox.tank.pressure_bar, 15.0)
         self.assertLessEqual(lox.tank.pressure_bar, 20.05)
 
-        # Close fill and open vent: pressure drops back near ambient.
         lox.fill_valve.command(False)
         lox.vent_valve.command(True)
-        for _ in range(100):  # 5 seconds
+        for _ in range(100):
             network.step(0.05)
 
         self.assertLess(lox.tank.pressure_bar, 1.2)
@@ -117,13 +110,12 @@ class TestSimulatorLibrary(unittest.TestCase):
         network.main_valve.command(True)
         lox.fill_valve.command(True)
 
-        for _ in range(20):  # 1 second so valves finish stroking
+        for _ in range(20):
             network.step(0.05)
 
         single_manifold_p = network.manifold_pressure_bar
         self.assertAlmostEqual(network.main_line.mass_flow_kg_s, lox.fill_line.mass_flow_kg_s, places=3)
 
-        # Open second tank fill valve: manifold pressure drops as combined flow increases.
         fuel.fill_valve.command(True)
         for _ in range(20):
             network.step(0.05)
@@ -146,10 +138,9 @@ class TestSimulatorLibrary(unittest.TestCase):
         self.assertGreater(lox.tank.pressure_bar, 12.0)
         self.assertLess(fuel.tank.pressure_bar, 1.1)
 
-        # Isolate supply and open both tank valves to allow cross-flow equalization.
         network.main_valve.command(False)
         fuel.fill_valve.command(True)
-        for _ in range(1600):  # 80 seconds for low-delta-P equalization through two 6 mm valves
+        for _ in range(1600):
             network.step(0.05)
 
         self.assertAlmostEqual(lox.tank.pressure_bar, fuel.tank.pressure_bar, delta=0.1)
@@ -162,16 +153,15 @@ class TestSimulatorLibrary(unittest.TestCase):
         lox.tank.add_liquid(0.030 * WATER.density_kg_m3)
         lox.tank.ullage_gas_moles = 0.0
 
-        # Without air coming in, the vacuum above the water holds it up.
         lox.drain_valve.command(True)
-        for _ in range(200):  # 10 seconds
+        for _ in range(200):
             network.step(0.05)
         self.assertGreater(lox.tank.fill_pct, 99.0)
         self.assertLess(lox.tank.pressure_pa, lox.tank.ambient_pressure_pa)
 
         lox.vent_valve.command(True)
         previous = lox.tank.fill_pct
-        for _ in range(6000):  # 5 minutes
+        for _ in range(6000):
             network.step(0.05)
             self.assertLessEqual(lox.tank.fill_pct, previous)
             self.assertGreater(lox.tank.pressure_bar, 0.9)

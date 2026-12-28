@@ -18,12 +18,10 @@ import { WorkspacePage } from "./workspace";
 
 const ToastGallery = import.meta.env.DEV ? lazy(() => import("./toast-gallery").then((m) => ({ default: m.Gallery }))) : PageFrame;
 
-/** The page of every address except the login, or null when there is none. */
 function pageAt(path: string): (() => JSX.Element) | null {
   const item = parseItemPath(path);
   if (item?.tab === "explorer") return () => <WorkspacePage id={item.id} />;
   if (item?.tab === "settings") return SETTINGS_PAGES.find(({ id }) => id === item.id)?.page ?? null;
-  // Empty pages. Channels and devices are shown in the sidebar, and channels on workspaces.
   if (path === HOME || item?.tab === "channels" || item?.tab === "devices") return () => <PageFrame />;
   if (import.meta.env.DEV && path === TOAST_TEST) {
     return () => (
@@ -39,14 +37,12 @@ function pageAt(path: string): (() => JSX.Element) | null {
 
 announceTelemetryProblems();
 
-/** A page with the frame around it: header, sidebar and event bar. The frame stays while the page changes. */
 export function Dashboard() {
   const page = createMemo(() => pageAt(currentPath()));
   return (
     <Contained fallback={(retry) => <FullPage text="Praxis stopped working because of an error" onRetry={retry} />}>
       <Show when={page()} fallback={<FullPage text="Page not found" />}>
         <div class="flex h-screen w-full flex-col overflow-hidden bg-surface text-white">
-          {/* Only visible while it has the keyboard focus. */}
           <a href="#content" class={cn(BUTTON, "fixed top-1 left-10 z-60 not-focus:sr-only")}>
             Skip to content
           </a>
@@ -91,9 +87,7 @@ export const FullPage = (props: { text: string; onRetry?: () => void }) => (
   </main>
 );
 
-/** The fallback takes the place of what crashed. Everything around it keeps working. */
 function Contained(props: { fallback: (retry: () => void) => JSX.Element; children: JSX.Element }) {
-  // Retrying makes everything inside again. The reset of `Errored` would keep the state that led to the crash.
   const [attempt, setAttempt] = createSignal(1);
   return (
     <Show when={attempt()} keyed>

@@ -1,5 +1,3 @@
-"""Publish KEG telemetry and apply Praxis valve commands in simulation time."""
-
 import logging
 import math
 import sys
@@ -20,9 +18,7 @@ from .simulation import KegSimulation, Valve
 
 @contextmanager
 def claim_device(device_id: int) -> Iterator[None]:
-    """Keep local KEG instances from interleaving samples for the same device."""
     path = Path(tempfile.gettempdir()) / f"praxis-keg-{device_id}.lock"
-    # Closing the file releases the lock, even if the simulator exits abruptly.
     with path.open("a+b") as lock:
         try:
             if sys.platform == "win32":
@@ -40,8 +36,6 @@ def claim_device(device_id: int) -> Iterator[None]:
 
 
 class KegRunner:
-    """Connects the simulation to Praxis: reads the sensors, and moves the valves on command."""
-
     def __init__(self, simulation: KegSimulation) -> None:
         self.simulation = simulation
         self.lox = TankSensors(simulation.lox)
@@ -50,7 +44,6 @@ class KegRunner:
         self._previous = time.monotonic()
 
     def _advance(self) -> None:
-        """Bring the simulation and its sensors up to the current time. Hold the lock."""
         now = time.monotonic()
         seconds = now - self._previous
         self.simulation.advance(seconds)
@@ -59,19 +52,16 @@ class KegRunner:
         self._previous = now
 
     def _set_valve(self, apply: Callable[[bool], None], opened: bool) -> None:
-        # Command handlers run on device threads. Count the elapsed time under the old valve state.
         with self._lock:
             self._advance()
             apply(opened)
 
     def close_valves(self) -> None:
-        """The safe state, for when the connection to Praxis is lost."""
         with self._lock:
             self._advance()
             self.simulation.close_valves()
 
     def run(self, device: Device) -> None:
-        """Define the channels and commands, and send a frame at every sample interval."""
         device.create_channel("tank_lox_fill_pct", unit="%", type=float)
         device.create_channel("tank_etoh_fill_pct", unit="%", type=float)
         device.create_channel("tank_lox_pressure", unit="bar(a)", type=float)
@@ -95,7 +85,6 @@ class KegRunner:
         device.create_channel("n2_outlet_valve_state", type=bool)
         nitrogen = self.simulation.nitrogen
         device.register_command("n2_outlet_valve_cmd", type=bool, handler=partial(self._set_valve, nitrogen.set_outlet))
-        # Every tank has all valves, except that only the oxygen tank has a vent.
         valves = {
             f"{fluid}_{valve}_valve": (tank, valve)
             for fluid, tank in (("lox", self.simulation.lox), ("etoh", self.simulation.etoh))

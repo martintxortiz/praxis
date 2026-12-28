@@ -1,5 +1,3 @@
-"""Simulate sensor errors without changing the amount of liquid in a tank."""
-
 import math
 from random import Random
 
@@ -8,8 +6,6 @@ from .simulation import Tank
 
 
 class Gauge:
-    """Keep inactive gauge readings at zero."""
-
     def __init__(self, noise: float) -> None:
         if not math.isfinite(noise) or noise < 0:
             raise ValueError("Gauge noise must be nonnegative and finite.")
@@ -24,8 +20,6 @@ class Gauge:
 
 
 class TankSensors:
-    """Adds an independent error to each reading of a tank. A seed makes the errors repeatable."""
-
     def __init__(self, tank: Tank, *, seed: int | None = None) -> None:
         self.tank = tank
         self._random = Random(seed)
@@ -38,8 +32,6 @@ class TankSensors:
             raise ValueError("Sensor noise limits must be nonnegative and finite.")
 
     def advance(self, seconds: float) -> None:
-        # Keep nearby samples correlated. Scale each new error by elapsed time
-        # so a change in sample rate preserves the size of the fluctuations.
         decay = math.exp(-seconds / config.NOISE_TIME_SECONDS)
         scale = math.sqrt(1.0 - decay * decay)
 
@@ -53,7 +45,6 @@ class TankSensors:
         self._supply_pressure = update(self._supply_pressure)
         self._manifold = update(self._manifold)
 
-    # tanh keeps each error within its configured limit without clipping the peaks.
     @property
     def fill_pct(self) -> float:
         level = self.tank.fill_pct

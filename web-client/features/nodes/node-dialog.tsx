@@ -17,7 +17,6 @@ import { DATA_TYPE_OPTIONS, NODE_TREES, NODE_TYPES, PRIORITY_OPTIONS, typeOption
 const TEXT_FIELD = cn(DIALOG_FIELD, INPUT);
 const HEADING = cn(SECTION_HEADER, "bg-surface-section");
 
-/** Only after an edit: a new item shows up in the tree, but a new description, unit or priority shows nowhere. */
 export function updatedToast(treeName: TreeName, type: NodeType, name: string): ToastOptions {
   const { itemName } = NODE_TREES[treeName];
   const kind = type === "COMMAND" || type === "GROUP" ? NODE_TYPES[type].label : itemName[0].toUpperCase() + itemName.slice(1);
@@ -34,21 +33,17 @@ export const notGroupedToast = (name: string, error: string): ToastOptions => ({
   text: error,
 });
 
-/** What the dialog is for. A new object opens a new dialog. */
 export interface NodeDialogTask {
   readonly edited?: Node;
-  /** Items to put in the new node, which is then always a group. */
   readonly grouped?: readonly TreeNode[];
   readonly parentId?: string;
 }
 
-/** Creates a node, edits an existing one, or puts existing ones in a new group. */
 export function NodeDialog(
   props: DialogProps & {
     treeName: TreeName;
     root: RootFolder;
     task: NodeDialogTask;
-    /** `createdId` is only there for new nodes. */
     onSaved: (parentId: string, createdId?: string) => void;
   },
 ) {
@@ -61,7 +56,6 @@ export function NodeDialog(
   const excludedIds = edited ? [edited.id] : grouped?.map((node) => node.id);
 
   const [type, setType] = createSignal<NodeType>(grouped ? "GROUP" : edited && edited.type !== "ROOT" ? edited.type : options[0].value);
-  // Undefined until the user chooses or types, so that the suggestions follow the type.
   const [chosenDataType, setDataType] = createSignal<DataType | undefined>(edited?.dataType ?? undefined);
   const [typedKey, setTypedKey] = createSignal(edited?.key);
   const [typedName, setTypedName] = createSignal(edited?.name);
@@ -71,11 +65,9 @@ export function NodeDialog(
   const [isPending, setPending] = createSignal(false);
 
   const dataType = () => chosenDataType() ?? (type() === "COMMAND" ? "bool" : "float");
-  /** The key of a channel is also its name. Channels that were made without a key only have a name. */
   const hasKey = () => isChannelType(type()) && edited?.key !== "";
   const key = () => typedKey() ?? toChannelKey(`untitled_${NODE_TYPES[type()].label.toLowerCase()}`);
   const name = () => (hasKey() ? key() : (typedName() ?? `Untitled ${NODE_TYPES[type()].label}`));
-  /** The top folder unless another one was chosen, which may have been removed while the dialog was open. */
   const parentId = () => {
     const chosen = chosenParentId();
     return chosen && hasFolder(props.root, chosen, excludedIds) ? chosen : props.root.id;
@@ -85,7 +77,7 @@ export function NodeDialog(
   const rename = (input: HTMLInputElement) => {
     if (!hasKey()) return setTypedName(input.value);
     const next = toChannelKey(input.value);
-    if (next !== input.value) input.value = next; // Setting the same key again would leave what was typed.
+    if (next !== input.value) input.value = next;
     setTypedKey(next);
   };
 
@@ -109,12 +101,11 @@ export function NodeDialog(
     if (grouped && result.value) {
       const ids = grouped.map((node) => node.id);
       const moved = await moveNodes(ids, result.value).catch(() => CONNECTION_LOST);
-      // The group exists by now, so trying again here would make a second one.
       if (!moved.ok) showToast(notGroupedToast(input.name, moved.error));
     }
     if (edited) showToast(updatedToast(treeName, type(), input.name));
     props.onSaved(input.parentId, result.value);
-    if (!props.isOpen) return; // Whoever closed the dialog in the meantime went on with something else.
+    if (!props.isOpen) return;
     if (result.value && type() !== "GROUP" && hasPages) navigate(itemPath(tab, result.value));
     props.onClose();
   };
@@ -128,7 +119,6 @@ export function NodeDialog(
     setPending(false);
   };
 
-  /** What the dialog is about, unless that is a new node. */
   const subject = edited?.name ?? (grouped?.length === 1 ? grouped[0].name : grouped && `${grouped.length} items`);
 
   return (
@@ -180,7 +170,7 @@ export function NodeDialog(
               value={name()}
               onInput={(e) => rename(e.currentTarget)}
               onFocus={(e) => {
-                if ((hasKey() ? typedKey() : typedName()) === undefined) e.currentTarget.select(); // Typing replaces a suggestion.
+                if ((hasKey() ? typedKey() : typedName()) === undefined) e.currentTarget.select();
               }}
               class={cn(TEXT_FIELD, "h-7", hasKey() && "font-mono")}
             />

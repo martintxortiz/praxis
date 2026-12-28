@@ -18,24 +18,19 @@ import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 import type { TreeNode } from "./tree";
 
-/** What can be done with the items of a tree. Actions that are left out are not shown. */
 export interface TreeActions {
   readonly onCreate?: (parentId?: string) => void;
   readonly onSend?: (node: TreeNode) => void;
   readonly onEdit?: (node: TreeNode) => void;
-  /** Puts the items in a new folder. */
   readonly onGroup?: (nodes: readonly TreeNode[]) => void;
   readonly onArchive?: (nodes: readonly TreeNode[]) => void;
-  /** For items that are archived. */
   readonly onRestore?: (nodes: readonly TreeNode[]) => void;
   readonly onDelete?: (nodes: readonly TreeNode[]) => void;
 }
 
 export type CopiedField = "name" | "path" | "id";
 
-/** The context menu of a tree. */
 export function TreeMenu(props: {
-  /** The rows the menu is for. None when it was opened on the empty space below them. */
   nodes: readonly TreeNode[];
   actions: TreeActions;
   onCopy: (nodes: readonly TreeNode[], field: CopiedField) => void;

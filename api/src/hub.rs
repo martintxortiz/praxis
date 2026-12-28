@@ -1,5 +1,3 @@
-//! The current value of every channel, and who is connected. Kept in memory, so the API has to run as a single process.
-
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     mem,
@@ -17,39 +15,25 @@ use crate::{
     rules::{DataType, NodeType},
 };
 
-/// A message for a device, besides the confirmations.
 pub enum Outgoing {
     Error(String),
-    /// Not sent anymore after `start_by`, because nobody expects the command to still happen then.
-    Command {
-        json: String,
-        start_by: Instant,
-    },
+    Command { json: String, start_by: Instant },
 }
 
-/// Commands that wait for a result, by ID.
 type Pending = HashMap<Uuid, oneshot::Sender<CommandResult>>;
 
-/// The last message of a device. The device knows when it sent that one, so it can tell how old a command is without comparing clocks.
 #[derive(Serialize)]
 pub struct LastMessage {
-    /// How many messages arrived over this connection.
     messages: u64,
-    /// How long ago the last one arrived.
     ms: u64,
 }
 
-/// One connection of a device.
 pub struct DeviceLink {
     pub device: DeviceId,
-    /// One run of the program on the device, in which `seq` counts up. Empty for older devices.
     pub session: String,
     pub outbox: mpsc::Sender<Outgoing>,
-    /// Every frame up to this `seq` is in the database.
     pub stored: watch::Sender<Option<i64>>,
-    /// How many messages arrived, and when the last one did.
     received: Mutex<(u64, Instant)>,
-    /// Belongs to this connection, so a new one never repeats a command. None once the connection is closed.
     pending: Mutex<Option<Pending>>,
 }
 
@@ -65,13 +49,11 @@ impl DeviceLink {
         }
     }
 
-    /// Call this for every text message, also for one that is not valid, because the device counts them too.
     pub fn count_message(&self) {
         let mut received = lock(&self.received);
         *received = (received.0.saturating_add(1), Instant::now());
     }
 
-    /// What a command needs so that the device can tell its age.
     pub fn last_message(&self) -> LastMessage {
         let (messages, at) = *lock(&self.received);
         LastMessage { messages, ms: u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX) }
@@ -81,26 +63,22 @@ impl DeviceLink {
         lock(&self.pending).is_some()
     }
 
-    /// Whoever waits for a result learns that it will never come.
     fn close(&self) {
         lock(&self.pending).take();
     }
 
-    /// Returns what receives the result of a command, or None when the connection is closed.
     pub fn expect_result(&self, command: Uuid) -> Option<oneshot::Receiver<CommandResult>> {
         let (sender, receiver) = oneshot::channel();
         lock(&self.pending).as_mut()?.insert(command, sender);
         Some(receiver)
     }
 
-    /// Call this when nobody waits for the result anymore.
     pub fn forget_result(&self, command: Uuid) {
         if let Some(pending) = lock(&self.pending).as_mut() {
             pending.remove(&command);
         }
     }
 
-    /// Passes a result to whoever waits for it. Returns it when nobody does.
     pub fn finish(&self, command: Uuid, result: CommandResult) -> Result<(), CommandResult> {
         let waiting = lock(&self.pending).as_mut().and_then(|pending| pending.remove(&command));
         match waiting {
@@ -113,16 +91,12 @@ impl DeviceLink {
 #[derive(Clone)]
 pub struct Reading {
     pub value: Value,
-    /// Unix nanoseconds, by the clock of the device.
     pub time: i64,
-    /// By our own clock, because the one of the device can be wrong.
     pub received_at: Instant,
 }
 
-/// What happened to a channel since the last message to a viewer.
 pub struct Change {
     pub newest: Reading,
-    /// The lowest and highest number before the newest one, in the order they were measured.
     pub peaks: Vec<Reading>,
 }
 
@@ -131,7 +105,6 @@ impl Change {
         Self { newest, peaks: Vec::new() }
     }
 
-    /// Never keeps more than two peaks, so a short one is not lost and the memory has a limit.
     fn add(&mut self, reading: Reading) {
         let previous = mem::replace(&mut self.newest, reading);
         if previous.value.number().is_none() {
@@ -153,7 +126,6 @@ impl Change {
     }
 }
 
-/// One browser.
 #[derive(Default)]
 pub struct Viewer {
     changes: Mutex<HashMap<ChannelKey, Change>>,
@@ -171,7 +143,6 @@ impl Viewer {
         self.has_changes.notify_one();
     }
 
-    /// Everything since the last call.
     pub fn take_changes(&self) -> HashMap<ChannelKey, Change> {
         mem::take(&mut lock(&self.changes))
     }
@@ -179,27 +150,22 @@ impl Viewer {
 
 #[derive(Default)]
 struct Channel {
-    /// Also after its device is gone. Viewers see by its age that it is stale.
     latest: Option<(Reading, Arc<DeviceLink>)>,
-    /// What a device defined since the API started.
     data_type: Option<DataType>,
     viewers: Vec<Arc<Viewer>>,
 }
 
 impl Channel {
-    /// The device that has this channel now, when it is not the one of this connection.
     fn other_owner(&self, link: &DeviceLink) -> Option<DeviceId> {
         let (_, owner) = self.latest.as_ref()?;
         (owner.device != link.device && owner.is_open()).then_some(owner.device)
     }
 
-    /// Whether it only existed because someone looked at it.
     fn is_unused(&self) -> bool {
         self.viewers.is_empty() && self.latest.is_none() && self.data_type.is_none()
     }
 }
 
-/// A connected device that takes commands.
 struct Commandable {
     link: Arc<DeviceLink>,
     commands: Commands,
@@ -209,14 +175,10 @@ struct Commandable {
 pub struct Hub {
     channels: HashMap<ChannelKey, Channel>,
     commandable: HashMap<DeviceId, Commandable>,
-    /// How many connections each device has. It stays at 0 when a device is gone, because it is expected to come back.
     connections: HashMap<DeviceId, usize>,
 }
 
 impl Hub {
-    /// Handles the values of a frame: removes those that would make a channel wrong, and shows the others when they are live.
-    ///
-    /// Returns what was removed and why. `reported` has the channels of this connection that were in an earlier answer.
     pub fn accept(
         &mut self,
         link: &Arc<DeviceLink>,
@@ -234,7 +196,6 @@ impl Hub {
 
         frame.channels.retain(|key, definition| {
             if let Some(owner) = self.channels.get(key).and_then(|channel| channel.other_owner(link)) {
-                // Older values are from before the other device had the channel.
                 if is_live {
                     report(key, is_taken(owner));
                 }
@@ -274,7 +235,6 @@ impl Hub {
         (!problems.is_empty()).then(|| problems.join("; "))
     }
 
-    /// Replaces the channels of a viewer, and gives it the current value of all of them. Peaks that were not sent yet are kept.
     pub fn show(&mut self, viewer: &Arc<Viewer>, before: &HashSet<ChannelKey>, after: &HashSet<ChannelKey>) {
         for key in before {
             if let Entry::Occupied(mut entry) = self.channels.entry(key.clone()) {
@@ -299,7 +259,6 @@ impl Hub {
         viewer.has_changes.notify_one();
     }
 
-    /// Forgets the last value of channels whose device is gone. A device that is connected still has its value.
     pub fn forget_values(&mut self, is_deleted: impl Fn(DeviceId, &ChannelKey) -> bool) {
         self.channels.retain(|key, channel| {
             channel.latest.take_if(|(_, link)| !link.is_open() && is_deleted(link.device, key));
@@ -307,7 +266,6 @@ impl Hub {
         });
     }
 
-    /// Call this after these channels were removed from the tree, so that another device can define them differently.
     pub fn forget_channels(&mut self, keys: &[String]) {
         for key in keys {
             if let Some(channel) = self.channels.get_mut(key.as_str()) {
@@ -319,7 +277,6 @@ impl Hub {
         }
     }
 
-    /// The connected device that has this channel, or is this device. It would add the node again at once.
     pub fn user_of(&self, node_type: NodeType, key: &str) -> Option<DeviceId> {
         if node_type == NodeType::Device {
             return DeviceId::parse(key).filter(|device| self.connections.get(device).is_some_and(|count| *count > 0));
@@ -329,22 +286,18 @@ impl Hub {
         sender.or_else(taker).map(|link| link.device)
     }
 
-    /// Every device that was ever connected is expected to be, also after a restart of the API.
     pub fn expect_device(&mut self, device: DeviceId) {
         self.connections.entry(device).or_default();
     }
 
-    /// Whether each expected device is connected.
     pub fn devices(&self) -> Vec<(DeviceId, bool)> {
         self.connections.iter().map(|(device, count)| (*device, *count > 0)).collect()
     }
 
-    /// Starts a connection. A device can have two for a moment, when it is back before the old one is known to be dead.
     pub fn join(&mut self, link: &DeviceLink) {
         *self.connections.entry(link.device).or_default() += 1;
     }
 
-    /// Ends a connection. The commands of the device stay when a newer connection has replaced this one.
     pub fn leave(&mut self, link: &Arc<DeviceLink>) {
         link.close();
         if let Some(count) = self.connections.get_mut(&link.device) {
@@ -355,12 +308,10 @@ impl Hub {
         }
     }
 
-    /// Replaces the commands that a device takes.
     pub fn accept_commands(&mut self, link: &Arc<DeviceLink>, commands: Commands) {
         self.commandable.insert(link.device, Commandable { link: Arc::clone(link), commands });
     }
 
-    /// The connection of a device that takes commands, and the type that it has for this one.
     pub fn commandable(&self, device: DeviceId, command: &ChannelKey) -> Option<(Arc<DeviceLink>, Option<DataType>)> {
         self.commandable.get(&device).map(|commandable| (Arc::clone(&commandable.link), commandable.commands.get(command).copied()))
     }

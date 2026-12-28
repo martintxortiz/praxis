@@ -34,15 +34,11 @@ import { createHistory, record, redo, undo, type History } from "./history.ts";
 import { removeItems } from "./remove.ts";
 import { Saver } from "./saver.ts";
 
-/** The types of workspace that use this editor. */
 export type EditedType = "schematic" | "grid";
 
-/** Everything the panels and the canvas show. Replaced as a whole on every change, never modified. */
 export interface EditorState {
   readonly document: SchematicDocument;
-  /** Ids of the selected widgets and connections. */
   readonly selectedIds: ReadonlySet<string>;
-  /** Selected widgets are shown in front, until the user changes the stacking order. */
   readonly raisesSelection: boolean;
   readonly isEditing: boolean;
   readonly isPropertiesOpen: boolean;
@@ -50,29 +46,22 @@ export interface EditorState {
 }
 
 interface CommitOptions {
-  /** Keeps junctions where these anchors say. */
   readonly anchors?: JunctionAnchors;
-  /** Changes of the same group in quick succession are undone together. */
   readonly group?: string;
   readonly saveDelay?: number;
 }
 
-/** Content as stored on the server, and the ISO time it was stored. */
 interface StoredVersion {
   readonly content: Readonly<Record<string, unknown>>;
   readonly updatedAt: string;
 }
 
-/** Tells the server which version a save is based on, so that it never replaces the work of someone else. */
 export interface SaveVersion {
-  /** Identifies this editor, whose own saves are never a conflict. */
   readonly editor: string;
-  /** The `saveId` in the content that this editor shows. Every save writes another one. */
   readonly openedSaveId: unknown;
 }
 
 const NOTHING: ReadonlySet<string> = new Set();
-/** Waits for a pause in typing or nudging before saving. */
 const SAVE_DELAY_MS = 250;
 const PASTE_STEP = 20;
 
@@ -80,29 +69,23 @@ export const NOTHING_TO_PASTE: ToastOptions = { type: "info", text: "There are n
 
 export type ConfirmPaste = (paste: () => Promise<void>) => void;
 
-/** Shared by all schematics and grids, so that parts can be copied from one to another. `text` is the same on the system clipboard. */
 let clipboard: { readonly copied: SchematicDocument; pasteCount: number; text?: string } | null = null;
 
-/** One open schematic or grid: its content, selection and undo history, and every command that changes them. */
 export class SchematicEditor {
   readonly type: EditedType;
   private current: EditorState;
   private history: History<SchematicDocument>;
   private readonly notify: (toast: ToastOptions) => void;
   private readonly saver: Saver<SchematicDocument, Result<string>>;
-  /** Time of the newest version on the server that this editor knows about. */
   private updatedAt: string;
-  /** The result of a retry replaces the error it followed. */
   private readonly saveToastId = randomId();
   private readonly id = randomId();
   private openedSaveId: unknown;
   private readonly listeners = new Set<() => void>();
-  /** The document as it would be if the user let go now, while something is being dragged. */
   private preview: { readonly document: SchematicDocument; readonly anchors?: JunctionAnchors } | null = null;
   private cachedLayout: { readonly source: object; readonly layout: Layout; readonly autoSized: readonly PlacedWidget[]; revision: number } | null =
     null;
 
-  /** `save` stores the content and returns the time it was stored. `notify` tells the user something. */
   constructor(
     { content, updatedAt }: StoredVersion,
     save: (content: SavedSchematic, version: SaveVersion) => Promise<Result<string>>,
@@ -142,15 +125,13 @@ export class SchematicEditor {
       isPropertiesOpen: false,
       saveError: null,
     };
-    queueMicrotask(() => this.warnAboutSkipped(skipped)); // Later, because editors are made while a page is created.
+    queueMicrotask(() => this.warnAboutSkipped(skipped));
   }
 
   private warnAboutSkipped(skipped: number) {
     if (skipped === 0) return;
     this.notify({ type: "warning", text: `${countItems(skipped)} could not be read and will be removed by the next change.`, stays: true });
   }
-
-  // State. Components follow it through `editor-state.ts`.
 
   readonly getState = () => this.current;
 
@@ -184,14 +165,11 @@ export class SchematicEditor {
     return stackingOptions(this.current.document.widgets, this.current.selectedIds);
   }
 
-  /** Where everything is now, including what is being dragged. */
   get layout(): Layout {
     const source = this.preview ?? this.current.document;
     const cached = this.cachedLayout;
     const revision = telemetry.revision();
     if (cached?.source === source) {
-      // Widgets without a size of their own grow and shrink with the live values they show. Drawing asks for the layout once
-      // per item, so they are only measured again when there are new values.
       const isCurrent = cached.revision === revision || cached.autoSized.every(({ widget, rect }) => rectOf(widget).width === rect.width);
       cached.revision = revision;
       if (isCurrent) return cached.layout;
@@ -209,22 +187,14 @@ export class SchematicEditor {
     return this.preview?.document ?? this.current.document;
   }
 
-  /** Call when fonts or symbols change, because sizes and ports depend on them. */
   forgetLayout() {
     this.cachedLayout = null;
   }
 
-  // Changing the document
-
-  /** Whether closing the page now would lose changes. */
   get hasUnsavedChanges() {
     return this.saver.isBusy || this.current.saveError !== null;
   }
 
-  /**
-   * Takes over a newer version from the server, unless there are changes here that still have to be saved, or something is being dragged:
-   * dropping it would replace the newer version with the older one that the drag started from.
-   */
   receive({ content, updatedAt }: StoredVersion) {
     if (updatedAt <= this.updatedAt || this.hasUnsavedChanges || this.preview) return;
     this.updatedAt = updatedAt;
@@ -232,7 +202,7 @@ export class SchematicEditor {
     const { document, skipped } = readDocument(content);
     this.warnAboutSkipped(skipped);
     const isSame = JSON.stringify(saveDocument(document)) === JSON.stringify(saveDocument(this.current.document));
-    if (isSame) return; // Something else about the node changed, such as its name.
+    if (isSame) return;
     this.history = createHistory(document);
     this.update({ document });
     this.select(NOTHING);
@@ -251,18 +221,16 @@ export class SchematicEditor {
     this.preview = null;
   }
 
-  /** Makes a new version of the document current, adds it to the undo history and saves it. */
   commit(next: SchematicDocument, { anchors, group, saveDelay }: CommitOptions = {}): boolean {
     this.preview = null;
     if (next === this.current.document) return false;
     const document = anchors ? { ...next, connections: applyAnchors(next.connections, placeWidgets(next.widgets), anchors) } : next;
     this.history = record(this.history, document, group);
     this.update({ document });
-    this.saver.schedule(this.current.document, saveDelay); // Not `document`, which a listener may have amended.
+    this.saver.schedule(this.current.document, saveDelay);
     return true;
   }
 
-  /** Completes the newest version without a step of its own in the undo history, such as with the place of a tile that was just added. */
   amend(document: SchematicDocument) {
     this.history = { ...this.history, present: document };
     this.update({ document });
@@ -273,17 +241,14 @@ export class SchematicEditor {
     this.saver.schedule(this.current.document);
   }
 
-  /** Saves changes that are still waiting for a pause. */
   flush() {
     void this.saver.flush();
   }
 
-  /** Remembers where junctions are, so they stay in place when these widgets move. */
   anchorJunctions(movingIds: ReadonlySet<string> = NOTHING): JunctionAnchors {
     return anchorJunctions(this.current.document.connections, this.layout.routes, movingIds);
   }
 
-  /** Changes properties of the selection, or of the given items. */
   edit(patch: PatchSource, ids: ReadonlySet<string> = this.current.selectedIds) {
     const { document } = this.current;
     const example = [...document.widgets, ...document.connections].find(({ id }) => ids.has(id));
@@ -293,7 +258,6 @@ export class SchematicEditor {
     this.commit(patchDocument(document, ids, patch), { anchors: this.anchorJunctions(ids), group, saveDelay: SAVE_DELAY_MS });
   }
 
-  /** Turns each symbol from the angle it has now. */
   rotateSelected(degrees: number) {
     this.edit((item) => (item.kind === "symbol" ? { rotation: item.rotation + degrees } : {}));
   }
@@ -322,7 +286,6 @@ export class SchematicEditor {
     this.select(new Set([connection.id]), { openProperties: true });
   }
 
-  /** Attaches one end of a connection somewhere else. */
   reconnect(id: string, end: "from" | "to", to: ConnectionEnd) {
     const { document } = this.current;
     const anchors = new Map(this.anchorJunctions());
@@ -388,12 +351,9 @@ export class SchematicEditor {
     this.stepHistory(redo(this.history));
   }
 
-  // Copying
-
   copySelected(isCut = false): boolean {
     const copied = copySelection(this.current.document, this.current.selectedIds);
     if (!copied) return false;
-    // What was cut goes back to the same place first. A copy is always shown next to the original.
     const entry: NonNullable<typeof clipboard> = { copied, pasteCount: isCut ? 0 : 1 };
     clipboard = entry;
     const text = encodeBlueprint(saveDocument(copied)).then((encoded) => (entry.text = encoded));
@@ -407,7 +367,6 @@ export class SchematicEditor {
     if (this.copySelected(true)) this.remove(idsOf(this.selectedWidgets));
   }
 
-  /** Pastes centred on `at`, or next to the previous paste. */
   paste(at?: Point) {
     if (!clipboard) return;
     const { copied } = clipboard;
@@ -422,11 +381,6 @@ export class SchematicEditor {
     this.add(cloneDocument(copied, isOnOriginals ? step : offset));
   }
 
-  /**
-   * Pastes what is on the system clipboard, which may come from another window or installation.
-   * Such parts go to `center` when there is no `at`, because their old place may be out of view here.
-   * Text that is not a blueprint is ignored in favour of the last copy made in this window. It is null when the browser refused to give it.
-   */
   async pasteText(clipboardText: string | null, center: Point, { at, confirmPaste }: { at?: Point; confirmPaste?: ConfirmPaste } = {}) {
     const text = clipboardText?.trim() ?? "";
     if (!this.current.isEditing) {
@@ -440,7 +394,7 @@ export class SchematicEditor {
     let skipped = 0;
     if (isBlueprint(text) && text !== clipboard?.text) {
       const read = readDocument((await decodeBlueprint(text)) ?? {});
-      if (!this.current.isEditing) return; // Edit mode was left in the meantime.
+      if (!this.current.isEditing) return;
       const copied = read.document;
       if (copied.widgets.length === 0) {
         this.notify({ type: "error", text: "Couldn’t paste, because the copied parts are damaged or incomplete." });
@@ -464,8 +418,6 @@ export class SchematicEditor {
     const copied = copySelection(this.current.document, this.current.selectedIds);
     if (copied) this.add(cloneDocument(copied, { x: PASTE_STEP, y: PASTE_STEP }));
   }
-
-  // Selection and modes
 
   select(ids: ReadonlySet<string>, { openProperties = false } = {}) {
     const isPropertiesOpen = ids.size > 0 && (openProperties || this.current.isPropertiesOpen);
@@ -493,7 +445,6 @@ export class SchematicEditor {
     this.setEditing(!this.current.isEditing);
   }
 
-  /** The area covered by the whole schematic, or by the selection. */
   boundsOf(scope: "all" | "selection"): Rect | null {
     const { selectedIds } = this.current;
     const isIncluded = ([id]: readonly [string, unknown]) => scope === "all" || selectedIds.has(id);
@@ -505,7 +456,6 @@ export class SchematicEditor {
   }
 }
 
-/** The parts that a grid can show. */
 const tilesOf = ({ widgets }: SchematicDocument): SchematicDocument => ({
   widgets: widgets.filter(({ kind }) => TILE_KINDS.includes(kind)),
   connections: [],

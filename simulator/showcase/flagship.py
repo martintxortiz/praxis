@@ -1,5 +1,3 @@
-"""10 Hz realistic test-stand DAQ simulator for Propulsion Stand and Static Fire Telemetry."""
-
 from __future__ import annotations
 
 import logging
@@ -14,7 +12,7 @@ from device import Device
 
 DEVICE_ID = int(os.getenv("DEVICE_ID", "2295639744"))
 INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://localhost:8000/api/v1/ws/ingest")
-SAMPLE_INTERVAL_S = 0.1  # 10 Hz for realistic high-frequency sensor texture
+SAMPLE_INTERVAL_S = 0.1
 
 UNITS: dict[str, str] = {
     "sf_pt101_n2_a": "bar",
@@ -71,8 +69,6 @@ SWITCHES: list[str] = [
 
 
 class FlagshipDAQ:
-    """Produces authentic, varied 10 Hz rocket test-stand telemetry across a 95s run."""
-
     def __init__(self, seed: int = 42) -> None:
         self.rng = random.Random(seed)
         self.switches: dict[str, bool] = {s: False for s in SWITCHES}
@@ -92,11 +88,9 @@ class FlagshipDAQ:
         return self.rng.gauss(0.0, sigma)
 
     def read(self, t: float) -> dict[str, float | bool]:
-        # Continuous 360-second monotonic countdown so a 1-minute chart never hits a wraparound jump.
         p = t % 360.0
-        u = min(1.0, p / 180.0)  # smooth 3-minute monotonic progression (0..1)
+        u = min(1.0, p / 180.0)
 
-        # Valve states during live pressurization & hot-fire sequence
         n2_main = self._sw("sf_v_n2_main", True)
         ch4_press = self._sw("sf_v_ch4_press", (p % 19.0) < 3.5)
         lox_press = self._sw("sf_v_lox_press", True)
@@ -110,13 +104,11 @@ class FlagshipDAQ:
         lox_purge = self._sw("sf_v_lox_purge", not lox_main)
         purge_auto = self._sw("sf_v_purge_auto", True)
 
-        # 1. N2 Pressurant Supply: steady rails with gentle realistic linear drawdown
         n2_a = 186.4 - 9.2 * u + self._gauss(0.06)
         n2_b = n2_a - 0.72 + self._gauss(0.05)
         reg_out = (36.2 - (0.65 if ch4_main else 0.0) + self._gauss(0.05)) if n2_main else 1.2
         purge_p = (14.6 - (1.4 if ch4_purge else 0.0) + self._gauss(0.04)) if n2_main else 1.1
 
-        # 2. CH4 Ullage Regulation: crisp bang-bang sawtooth cycles + smooth reference ramp crossing them
         bb_phase = p % 19.0
         if bb_phase < 1.1:
             bb = 30.8 + 4.9 * (bb_phase / 1.1)
@@ -126,13 +118,11 @@ class FlagshipDAQ:
         ch4_b = bb - 0.18 + self._gauss(0.08)
         dome_ref = 31.4 + 3.4 * u + self._gauss(0.02)
 
-        # 3. LOX Ullage Pressurization: monotonic ramp with realistic 10 Hz transducer noise band
         lox_ramp = 23.4 + 13.6 * (u**0.88)
         lox_a = lox_ramp + self._gauss(0.28)
         lox_b = lox_ramp - 1.15 + self._gauss(0.26)
         vent_bp = 1.6 + 1.8 * u + self._gauss(0.04)
 
-        # 4. Main Valve & Manifold: crisp vertical valve-open step + exponential settling plateau
         mv_p = p % 72.0
         if mv_p < 24.0:
             ch4_man = 12.4 + 0.04 * mv_p + self._gauss(0.05)
@@ -154,32 +144,27 @@ class FlagshipDAQ:
 
         inj_dp = (6.4 + 1.1 * math.exp(-max(0.0, mv_p - 24.0) / 4.0) + self._gauss(0.08)) if ch4_main else (0.55 + self._gauss(0.03))
 
-        # 5. Cryo Chilldown & Subcool: slow monotonic thermal decay with thick 10 Hz boiling noise envelope
         tt_lox_in = -162.5 - 21.5 * (1.0 - math.exp(-u * 2.4)) + self._gauss(1.15)
         tt_lox_venturi = -167.0 - 15.8 * (1.0 - math.exp(-u * 2.1)) + self._gauss(0.75)
         tt_lox_tank = -182.9 + 0.22 * math.sin(p * 0.06) + self._gauss(0.12)
         tt_ln2 = -195.8 + self._gauss(0.08)
 
-        # 6. Propellant Levels: clean monotonic linear ramps (no wraparound jump)
         ch4_lvl = max(35.0, min(86.0, 52.0 + 30.0 * u))
         lox_lvl = max(35.0, min(84.0, 48.0 + 30.0 * u))
         n2_lvl = max(55.0, 89.0 - 16.0 * u)
 
-        # 7. Chamber & Nozzle Thermal: stratified parallel traces rising cleanly
         th_rise = 92.0 * u
         tt_throat_a = 304.0 + th_rise + self._gauss(0.45)
         tt_throat_b = 288.0 + th_rise * 0.96 + self._gauss(0.45)
         tt_wall = 192.0 + th_rise * 0.62 + self._gauss(0.35)
         tt_inj = 118.0 + th_rise * 0.40 + self._gauss(0.28)
 
-        # 8. Chamber Roughness (HF): dense 10 Hz broadband dynamic trace + occasional resonant bursts
         burst = 2.6 * math.exp(-((p % 23.0 - 11.5) ** 2) / 0.45)
         common_hf = self._gauss(0.55)
         ch_a = 24.8 + common_hf + self._gauss(0.45) + burst
         ch_b = 24.1 + common_hf * 0.85 + self._gauss(0.42) + burst * 0.88
         acoustic = 22.6 + common_hf * 0.65 + self._gauss(0.52) + burst * 0.6
 
-        # 9. Feedline Dynamics & Accel: dense 10 Hz multi-axis vibration + sharp dips/peaks
         dip = -0.78 * math.exp(-((p % 17.0 - 8.0) ** 2) / 0.22)
         spike = 0.65 * math.exp(-((p % 29.0 - 19.0) ** 2) / 0.18)
         acc_ax = 1.44 + self._gauss(0.22) + dip + spike
@@ -187,7 +172,6 @@ class FlagshipDAQ:
         feed_hf = 1.78 + self._gauss(0.16) + spike * 0.85
 
         return {
-            # Switches
             "sf_v_n2_main_state": n2_main,
             "sf_v_ch4_press_state": ch4_press,
             "sf_v_lox_press_state": lox_press,
@@ -200,7 +184,6 @@ class FlagshipDAQ:
             "sf_v_ch4_purge_state": ch4_purge,
             "sf_v_lox_purge_state": lox_purge,
             "sf_v_purge_auto_state": purge_auto,
-            # Telemetry
             "sf_pt101_n2_a": round(n2_a, 2),
             "sf_pt102_n2_b": round(n2_b, 2),
             "sf_pt103_reg_out": round(reg_out, 2),
