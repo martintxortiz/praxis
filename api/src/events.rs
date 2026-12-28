@@ -133,17 +133,21 @@ impl EventLog {
         if self.definitions.is_empty() {
             return;
         }
-        let at = if is_live { received_at } else { sample_time(frame.time) };
-        for (key, value) in &frame.values {
-            if *value == Value::Missing || catalog.archived_events.contains(key) {
+        let end = sample_time(frame.end());
+        for (key, values) in &frame.values {
+            if !self.definitions.contains_key(key) || catalog.archived_events.contains(key) {
                 continue;
             }
-            let Some(definition) = self.definitions.get(key) else { continue };
-            if *value != Value::Bool(true) {
-                self.end(key.as_str(), at);
-            } else if !self.active.contains_key(key.as_str()) {
-                let EventDefinition { system, level, text } = definition.clone();
-                self.start(key.as_str(), Some(link.device), &system, level, text, at);
+            for (time, value) in frame.times.iter().zip(values).filter(|(_, value)| **value != Value::Missing) {
+                let measured_at = sample_time(*time);
+                let at = if is_live { received_at - (end - measured_at) } else { measured_at };
+                if *value != Value::Bool(true) {
+                    self.end(key.as_str(), at);
+                } else if !self.active.contains_key(key.as_str())
+                    && let Some(EventDefinition { system, level, text }) = self.definitions.get(key).cloned()
+                {
+                    self.start(key.as_str(), Some(link.device), &system, level, text, at);
+                }
             }
         }
     }

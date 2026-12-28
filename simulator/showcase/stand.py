@@ -4,12 +4,14 @@ import logging
 import math
 import os
 import random
+import signal
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from functools import partial
 
-from device import Device
+from praxis_device import Device
 from simulator import AMBIENT_PRESSURE_PA, SensorChannel, Valve
 from simulator.fluid import BAR_TO_PA, PA_TO_BAR, UNIVERSAL_GAS_CONSTANT
 
@@ -232,6 +234,7 @@ def unit_of(channel: str) -> str:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     stand = StaticFireStand()
     lock = threading.Lock()
 
@@ -245,20 +248,21 @@ def main() -> None:
 
     device = Device(DEVICE_ID, url=INGEST_URL, on_connection_lost=make_safe)
     for name, value in stand.read().items():
-        device.create_channel(name, unit=unit_of(name), type=type(value))
+        device.create_channel(name, unit=unit_of(name), data_type=type(value))
     for fluid in FLUIDS:
         for valve in VALVES:
-            device.register_command(f"stand_{fluid}_{valve}_cmd", type=bool, handler=partial(handle_command, fluid, valve))
+            device.create_command(f"stand_{fluid}_{valve}_cmd", data_type=bool, handler=partial(handle_command, fluid, valve))
 
     previous = time.monotonic()
-    while True:
-        time.sleep(SAMPLE_INTERVAL_S)
-        now = time.monotonic()
-        with lock:
-            stand.step(min(1.0, now - previous))
-            readings = stand.read()
-        previous = now
-        device.push(readings)
+    with device:
+        while True:
+            time.sleep(SAMPLE_INTERVAL_S)
+            now = time.monotonic()
+            with lock:
+                stand.step(min(1.0, now - previous))
+                readings = stand.read()
+            previous = now
+            device.push(readings)
 
 
 if __name__ == "__main__":

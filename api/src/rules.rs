@@ -169,7 +169,7 @@ MAX_FRAME_CHARS = {MAX_FRAME_CHARS}
             priorities = quoted(Priority::ALL.iter().rev()),
             levels = quoted(Level::ALL),
         );
-        [(repository.join("web-client/lib/rules.ts"), web_client), (repository.join("device/src/device/rules.py"), device)]
+        [(repository.join("web-client/lib/rules.ts"), web_client), (repository.join("device/src/praxis_device/rules.py"), device)]
     }
 
     #[test]

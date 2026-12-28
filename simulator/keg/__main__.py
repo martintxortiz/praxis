@@ -1,5 +1,6 @@
 import logging
 import math
+import signal
 import sys
 import tempfile
 import threading
@@ -9,7 +10,7 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
-from device import Device
+from praxis_device import Device
 
 from . import config
 from .sensors import Gauge, TankSensors
@@ -62,29 +63,29 @@ class KegRunner:
             self.simulation.close_valves()
 
     def run(self, device: Device) -> None:
-        device.create_channel("tank_lox_fill_pct", unit="%", type=float)
-        device.create_channel("tank_etoh_fill_pct", unit="%", type=float)
-        device.create_channel("tank_lox_pressure", unit="bar(a)", type=float)
-        device.create_channel("tank_etoh_pressure", unit="bar(a)", type=float)
-        device.create_channel("tank_lox_temperature", unit="°C", type=float)
-        device.create_channel("tank_etoh_temperature", unit="°C", type=float)
-        device.create_channel("lox_supply_rate", unit="g/s", type=float)
-        device.create_channel("etoh_supply_rate", unit="g/s", type=float)
-        device.create_channel("lox_supply_pressure", unit="bar", type=float)
-        device.create_channel("etoh_supply_pressure", unit="bar", type=float)
-        device.create_channel("lox_manifold_pressure", unit="bar", type=float)
-        device.create_channel("etoh_manifold_pressure", unit="bar", type=float)
-        device.create_channel("n2_outlet_pressure", unit="bar", type=float)
-        device.create_channel("purge_pressure", unit="bar", type=float)
-        device.create_channel("chamber_pressure", unit="bar", type=float)
-        device.create_channel("thrust", unit="N", type=float)
+        device.create_channel("tank_lox_fill_pct", unit="%", data_type=float)
+        device.create_channel("tank_etoh_fill_pct", unit="%", data_type=float)
+        device.create_channel("tank_lox_pressure", unit="bar(a)", data_type=float)
+        device.create_channel("tank_etoh_pressure", unit="bar(a)", data_type=float)
+        device.create_channel("tank_lox_temperature", unit="°C", data_type=float)
+        device.create_channel("tank_etoh_temperature", unit="°C", data_type=float)
+        device.create_channel("lox_supply_rate", unit="g/s", data_type=float)
+        device.create_channel("etoh_supply_rate", unit="g/s", data_type=float)
+        device.create_channel("lox_supply_pressure", unit="bar", data_type=float)
+        device.create_channel("etoh_supply_pressure", unit="bar", data_type=float)
+        device.create_channel("lox_manifold_pressure", unit="bar", data_type=float)
+        device.create_channel("etoh_manifold_pressure", unit="bar", data_type=float)
+        device.create_channel("n2_outlet_pressure", unit="bar", data_type=float)
+        device.create_channel("purge_pressure", unit="bar", data_type=float)
+        device.create_channel("chamber_pressure", unit="bar", data_type=float)
+        device.create_channel("thrust", unit="N", data_type=float)
         outlet = Gauge(config.PRESSURE_NOISE_BAR)
         purge = Gauge(config.PRESSURE_NOISE_BAR)
         chamber = Gauge(config.PRESSURE_NOISE_BAR)
         thrust = Gauge(config.THRUST_NOISE_N)
-        device.create_channel("n2_outlet_valve_state", type=bool)
+        device.create_channel("n2_outlet_valve_state", data_type=bool)
         nitrogen = self.simulation.nitrogen
-        device.register_command("n2_outlet_valve_cmd", type=bool, handler=partial(self._set_valve, nitrogen.set_outlet))
+        device.create_command("n2_outlet_valve_cmd", data_type=bool, handler=partial(self._set_valve, nitrogen.set_outlet))
         valves = {
             f"{fluid}_{valve}_valve": (tank, valve)
             for fluid, tank in (("lox", self.simulation.lox), ("etoh", self.simulation.etoh))
@@ -92,9 +93,9 @@ class KegRunner:
             if valve != Valve.VENT or fluid == "lox"
         }
         for name, (tank, valve) in valves.items():
-            device.create_channel(f"{name}_state", type=bool)
+            device.create_channel(f"{name}_state", data_type=bool)
             handler = partial(self._set_valve, partial(tank.set_valve, valve=valve))
-            device.register_command(f"{name}_cmd", type=bool, handler=handler)
+            device.create_command(f"{name}_cmd", data_type=bool, handler=handler)
 
         last_sample = self._previous
         while True:
@@ -133,8 +134,11 @@ def main() -> None:
         raise ValueError("The sample interval must be positive and finite.")
     runner = KegRunner(KegSimulation())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    with claim_device(config.DEVICE_ID):
-        device = Device(config.DEVICE_ID, url=config.INGEST_URL, on_connection_lost=runner.close_valves)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+    with (
+        claim_device(config.DEVICE_ID),
+        Device(config.DEVICE_ID, url=config.INGEST_URL, on_connection_lost=runner.close_valves) as device,
+    ):
         runner.run(device)
 
 

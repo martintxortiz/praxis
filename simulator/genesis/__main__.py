@@ -3,11 +3,13 @@ from __future__ import annotations
 import logging
 import os
 import random
+import signal
+import sys
 import threading
 import time
 from dataclasses import dataclass
 
-from device import Device
+from praxis_device import Device
 from simulator import (
     WATER,
     Line,
@@ -155,33 +157,47 @@ class GenesisHydrostaticTest:
         }
 
         self.device = Device(device_id, url=url, on_connection_lost=self._make_safe)
-        self._register_channels_and_commands()
+        self._create_channels_and_commands()
 
-    def _register_channels_and_commands(self) -> None:
+    def _create_channels_and_commands(self) -> None:
         self.device.create_channel(
-            "genesis_fill_supply_pressure", unit="bar", type=float
+            "genesis_fill_supply_pressure", unit="bar", data_type=float
         )
         self.device.create_channel(
-            "genesis_fill_manifold_pressure", unit="bar", type=float
+            "genesis_fill_manifold_pressure", unit="bar", data_type=float
         )
-        self.device.create_channel("genesis_fill_main_flow", unit="kg/s", type=float)
-        self.device.create_channel("genesis_main_fill_valve_state", type=bool)
+        self.device.create_channel(
+            "genesis_fill_main_flow", unit="kg/s", data_type=float
+        )
+        self.device.create_channel("genesis_main_fill_valve_state", data_type=bool)
 
-        self.device.create_channel("genesis_lox_tank_pressure", unit="bar", type=float)
-        self.device.create_channel("genesis_lox_tank_fill_pct", unit="%", type=float)
-        self.device.create_channel("genesis_lox_tank_temp", unit="°C", type=float)
-        self.device.create_channel("genesis_lox_fill_flow", unit="kg/s", type=float)
-        self.device.create_channel("genesis_lox_fill_valve_state", type=bool)
-        self.device.create_channel("genesis_lox_vent_valve_state", type=bool)
-        self.device.create_channel("genesis_lox_drain_valve_state", type=bool)
+        self.device.create_channel(
+            "genesis_lox_tank_pressure", unit="bar", data_type=float
+        )
+        self.device.create_channel(
+            "genesis_lox_tank_fill_pct", unit="%", data_type=float
+        )
+        self.device.create_channel("genesis_lox_tank_temp", unit="°C", data_type=float)
+        self.device.create_channel(
+            "genesis_lox_fill_flow", unit="kg/s", data_type=float
+        )
+        self.device.create_channel("genesis_lox_fill_valve_state", data_type=bool)
+        self.device.create_channel("genesis_lox_vent_valve_state", data_type=bool)
+        self.device.create_channel("genesis_lox_drain_valve_state", data_type=bool)
 
-        self.device.create_channel("genesis_fuel_tank_pressure", unit="bar", type=float)
-        self.device.create_channel("genesis_fuel_tank_fill_pct", unit="%", type=float)
-        self.device.create_channel("genesis_fuel_tank_temp", unit="°C", type=float)
-        self.device.create_channel("genesis_fuel_fill_flow", unit="kg/s", type=float)
-        self.device.create_channel("genesis_fuel_fill_valve_state", type=bool)
-        self.device.create_channel("genesis_fuel_vent_valve_state", type=bool)
-        self.device.create_channel("genesis_fuel_drain_valve_state", type=bool)
+        self.device.create_channel(
+            "genesis_fuel_tank_pressure", unit="bar", data_type=float
+        )
+        self.device.create_channel(
+            "genesis_fuel_tank_fill_pct", unit="%", data_type=float
+        )
+        self.device.create_channel("genesis_fuel_tank_temp", unit="°C", data_type=float)
+        self.device.create_channel(
+            "genesis_fuel_fill_flow", unit="kg/s", data_type=float
+        )
+        self.device.create_channel("genesis_fuel_fill_valve_state", data_type=bool)
+        self.device.create_channel("genesis_fuel_vent_valve_state", data_type=bool)
+        self.device.create_channel("genesis_fuel_drain_valve_state", data_type=bool)
 
         self.device.create_event(
             "genesis_lox_tank_high_pressure",
@@ -208,39 +224,39 @@ class GenesisHydrostaticTest:
             text=f"Fuel tank pressure exceeded proof limit ({OVERPRESSURE_SET_BAR:.1f} bar)",
         )
 
-        self.device.register_command(
+        self.device.create_command(
             "genesis_main_fill_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.main_fill_valve, opened),
         )
-        self.device.register_command(
+        self.device.create_command(
             "genesis_lox_fill_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.lox_fill_valve, opened),
         )
-        self.device.register_command(
+        self.device.create_command(
             "genesis_lox_vent_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.lox_vent_valve, opened),
         )
-        self.device.register_command(
+        self.device.create_command(
             "genesis_lox_drain_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.lox_drain_valve, opened),
         )
-        self.device.register_command(
+        self.device.create_command(
             "genesis_fuel_fill_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.fuel_fill_valve, opened),
         )
-        self.device.register_command(
+        self.device.create_command(
             "genesis_fuel_vent_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.fuel_vent_valve, opened),
         )
-        self.device.register_command(
+        self.device.create_command(
             "genesis_fuel_drain_valve_cmd",
-            type=bool,
+            data_type=bool,
             handler=lambda opened: self._set_valve(self.fuel_drain_valve, opened),
         )
 
@@ -327,15 +343,17 @@ class GenesisHydrostaticTest:
     def run(self) -> None:
         logger.info("Starting Genesis hydrostatic test device %s", DEVICE_ID)
         last_time = time.monotonic()
-        while True:
-            now = time.monotonic()
-            delta_seconds = min(0.25, max(0.0, now - last_time))
-            last_time = now
-            frame = self.step_and_snapshot(delta_seconds)
-            self.device.push(frame)
-            time.sleep(SAMPLE_INTERVAL_S)
+        with self.device:
+            while True:
+                now = time.monotonic()
+                delta_seconds = min(0.25, max(0.0, now - last_time))
+                last_time = now
+                frame = self.step_and_snapshot(delta_seconds)
+                self.device.push(frame)
+                time.sleep(SAMPLE_INTERVAL_S)
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     genesis = GenesisHydrostaticTest()
     genesis.run()

@@ -219,9 +219,23 @@ pub struct ChannelDefinition {
 #[derive(Debug)]
 pub struct Frame {
     pub seq: i64,
-    pub time: i64,
-    pub values: HashMap<ChannelKey, Value>,
+    pub times: Vec<i64>,
+    pub values: HashMap<ChannelKey, Vec<Value>>,
     pub channels: HashMap<ChannelKey, ChannelDefinition>,
+}
+
+impl Frame {
+    pub fn start(&self) -> i64 {
+        self.times.first().copied().unwrap_or_default()
+    }
+
+    pub fn end(&self) -> i64 {
+        self.times.last().copied().unwrap_or_default()
+    }
+
+    pub fn samples(&self) -> usize {
+        self.values.values().map(Vec::len).sum()
+    }
 }
 
 pub type Commands = HashMap<ChannelKey, DataType>;
@@ -253,6 +267,8 @@ impl Message {
             seq: Option<i64>,
             time: Option<i64>,
             values: Option<HashMap<ChannelKey, Value>>,
+            times: Option<Vec<i64>>,
+            columns: Option<HashMap<ChannelKey, Vec<Value>>>,
             #[serde(default)]
             channels: HashMap<ChannelKey, ChannelDefinition>,
             commands: Option<HashMap<ChannelKey, CommandDefinition>>,
@@ -265,21 +281,34 @@ impl Message {
         }
 
         let fields: Fields = serde_json::from_str(json).map_err(|error| error.to_string())?;
-        if let (Some(seq), Some(time), Some(values)) = (fields.seq, fields.time, fields.values) {
-            if seq < 0 || time < 0 {
+        let content = match (fields.time, fields.values, fields.times, fields.columns) {
+            (Some(time), Some(values), None, None) => {
+                Some((vec![time], values.into_iter().map(|(key, value)| (key, vec![value])).collect()))
+            }
+            (None, None, Some(times), Some(columns)) => Some((times, columns)),
+            _ => None,
+        };
+        if let (Some(seq), Some((times, values))) = (fields.seq, content) {
+            if seq < 0 || times.iter().any(|time| *time < 0) {
                 return Err("seq and time cannot be negative".into());
+            }
+            if times.is_empty() || !times.is_sorted() {
+                return Err("times has to go from old to new, and cannot be empty".into());
+            }
+            if let Some((key, column)) = values.iter().find(|(_, column): &(&ChannelKey, &Vec<Value>)| column.len() != times.len()) {
+                return Err(format!("{key}: {} values for {} times", column.len(), times.len()));
             }
             for (key, definition) in &fields.channels {
                 if definition.event.is_some() && definition.data_type != Some(DataType::Bool) {
                     return Err(format!("{key}: only a bool channel can be an event"));
                 }
             }
-            return Ok(Self::Frame(Frame { seq, time, values, channels: fields.channels }));
+            return Ok(Self::Frame(Frame { seq, times, values, channels: fields.channels }));
         }
         if let Some(commands) = fields.commands {
             return Ok(Self::Commands(commands.into_iter().map(|(key, definition)| (key, definition.data_type)).collect()));
         }
-        fields.result.map(Self::Result).ok_or_else(|| "a frame needs seq, time and values".into())
+        fields.result.map(Self::Result).ok_or_else(|| "a frame needs seq, and time and values or times and columns".into())
     }
 }
 
@@ -302,6 +331,17 @@ mod tests {
     fn integers_have_to_be_exact() {
         for (value, fits) in [(1.0, true), (1.5, false), (9_007_199_254_740_991.0, true), (-9_007_199_254_740_992.0, false)] {
             assert_eq!(Value::Number(value).fits(DataType::Int), fits, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_batch_has_a_value_of_every_channel_for_every_time() {
+        let parse = |times: &str, columns: &str| Message::parse(&format!(r#"{{"seq": 1, "times": {times}, "columns": {columns}}}"#));
+        let Ok(Message::Frame(frame)) = parse("[5, 6]", r#"{"a": [1, null], "b": [true, false]}"#) else { panic!("not a frame") };
+        assert_eq!((frame.start(), frame.end(), frame.samples()), (5, 6, 4));
+        assert_eq!(frame.values["a"], [Value::Number(1.0), Value::Missing]);
+        for (times, columns) in [("[5, 6]", r#"{"a": [1]}"#), ("[]", "{}"), ("[6, 5]", r#"{"a": [1, 2]}"#), ("[-1]", r#"{"a": [1]}"#)] {
+            assert!(parse(times, columns).is_err(), "{times} {columns}");
         }
     }
 

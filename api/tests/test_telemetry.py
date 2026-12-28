@@ -46,6 +46,29 @@ class TelemetryTests(DeviceTestCase):
         self.assertEqual(channels["s_num"], ("2000000001", 2))
         self.assertEqual([channels[key][1] for key in ("s_text", "s_flag", "s_none")], ["ARMED", 1, None])
 
+    def test_a_batch_is_stored_with_the_time_of_every_reading(self) -> None:
+        definitions = {"u_p": {"type": "float"}, "u_hot": {"type": "bool", "event": {"system": "Propulsion", "level": "warning", "text": "Hot"}}}
+        times = [START + i * 1_000_000 for i in range(4)]
+        columns = {"u_p": [1.5, 9, None, 3], "u_hot": [False, True, True, False]}
+        batch = {"seq": 0, "times": times, "columns": columns, "channels": definitions}
+        with self.viewer("u_p") as viewer, self.device("2000000030", live_from=1, session="a") as device:
+            device.send(json.dumps(batch))
+            self.wait_for_ack(device, 0)
+            for wrong in ({"columns": {"u_p": [1]}}, {"times": times[::-1]}, {"times": [], "columns": {"u_p": []}}):
+                device.send(json.dumps(batch | {"seq": 1} | wrong))
+                self.assertIn("error", json.loads(device.recv(timeout=5)))
+            device.send(json.dumps(batch | {"seq": 1, "times": [time + 10**9 for time in times], "columns": {"u_p": [4, 5, 6, 7]}}))
+            self.wait_for_ack(device, 1)
+            self.assertEqual(receive_until(viewer, lambda seen: "u_p" in seen["values"])["values"]["u_p"], 7)
+        stored = "SELECT (extract(epoch FROM time) * 1000000)::int8 - {start}, value FROM sample WHERE channel = 'u_p' ORDER BY time"
+        rows = self.query(stored.format(start=START // 1000))
+        self.assertEqual(rows, [(0, 1.5), (1000, 9), (2000, None), (3000, 3), (1_000_000, 4), (1_001_000, 5), (1_002_000, 6), (1_003_000, 7)])
+        lasted = "SELECT extract(milliseconds FROM ended_at - started_at)::int FROM event WHERE key = 'u_hot'"
+        self.wait_until(lambda: self.query(lasted) == [(2,)])
+        nodes = self.http.get("/nodes", params={"tree": "Channels"}).json()
+        changes = [{"id": node["id"], "archived": True} for node in nodes if node["name"] == "u_hot"]
+        self.http.patch("/nodes", json=changes).raise_for_status()
+
     def test_sampled_history_keeps_the_peaks(self) -> None:
         second = START // 10**9 * 10**9
         values = [5, 1, 9, 5, None, 7]

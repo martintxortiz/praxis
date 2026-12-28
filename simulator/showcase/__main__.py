@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
+import sys
 import threading
 import time
 from functools import partial
 
-from device import Device
+from praxis_device import Device
 
 from .model import SIGNALS, SWITCHES, Showcase
 
@@ -21,6 +23,7 @@ EVENTS: dict[str, tuple[str, str, str]] = {
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     showcase = Showcase()
     lock = threading.Lock()
     device = Device(DEVICE_ID, url=INGEST_URL)
@@ -36,19 +39,20 @@ def main() -> None:
             device.create_event(name, system=system, level=level, text=text)
         else:
             unit = SIGNALS[name]["unit"] if name in SIGNALS else ""
-            device.create_channel(name, unit=unit, type=type(value))
+            device.create_channel(name, unit=unit, data_type=type(value))
 
     for name in SWITCHES:
-        device.register_command(f"{name}_cmd", type=bool, handler=partial(handle_command, name))
+        device.create_command(f"{name}_cmd", data_type=bool, handler=partial(handle_command, name))
 
     start = previous = time.monotonic()
-    while True:
-        now = time.monotonic()
-        with lock:
-            readings = showcase.read(now - start, now - previous)
-        previous = now
-        device.push(readings)
-        time.sleep(SAMPLE_INTERVAL_S)
+    with device:
+        while True:
+            now = time.monotonic()
+            with lock:
+                readings = showcase.read(now - start, now - previous)
+            previous = now
+            device.push(readings)
+            time.sleep(SAMPLE_INTERVAL_S)
 
 
 if __name__ == "__main__":

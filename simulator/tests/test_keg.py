@@ -2,7 +2,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import call, create_autospec, patch
 
-from device import Device
+from praxis_device import Device
 from keg import config
 from keg.__main__ import KegRunner, claim_device, main
 from keg.sensors import TankSensors
@@ -27,7 +27,7 @@ class KegTests(unittest.TestCase):
 
             def tick(seconds: float) -> None:
                 if device.push.call_count == 1:
-                    for command in device.register_command.call_args_list:
+                    for command in device.create_command.call_args_list:
                         command.kwargs["handler"](True)
                 if device.push.call_count == 50:
                     raise KeyboardInterrupt
@@ -290,9 +290,9 @@ class KegTests(unittest.TestCase):
             def tick(seconds: float) -> None:
                 if device.push.call_count == 1:
                     clock.monotonic.return_value = 110.0
-                    for registration in device.register_command.call_args_list:
-                        if registration.args[0].endswith("_supply_valve_cmd"):
-                            registration.kwargs["handler"](True)
+                    for command in device.create_command.call_args_list:
+                        if command.args[0].endswith("_supply_valve_cmd"):
+                            command.kwargs["handler"](True)
                     clock.monotonic.return_value = 140.0
                 elif device.push.call_count == 2:
                     clock.monotonic.return_value = 170.0
@@ -308,29 +308,29 @@ class KegTests(unittest.TestCase):
             "etoh_supply", "etoh_press", "etoh_main", "etoh_purge",
         ]
         self.assertCountEqual(
-            [(entry.args[0], entry.kwargs["type"]) for entry in device.register_command.call_args_list],
+            [(entry.args[0], entry.kwargs["data_type"]) for entry in device.create_command.call_args_list],
             [(f"{name}_valve_cmd", bool) for name in names],
         )
         self.assertEqual(
             device.create_channel.call_args_list,
             [
-                call("tank_lox_fill_pct", unit="%", type=float),
-                call("tank_etoh_fill_pct", unit="%", type=float),
-                call("tank_lox_pressure", unit="bar(a)", type=float),
-                call("tank_etoh_pressure", unit="bar(a)", type=float),
-                call("tank_lox_temperature", unit="°C", type=float),
-                call("tank_etoh_temperature", unit="°C", type=float),
-                call("lox_supply_rate", unit="g/s", type=float),
-                call("etoh_supply_rate", unit="g/s", type=float),
-                call("lox_supply_pressure", unit="bar", type=float),
-                call("etoh_supply_pressure", unit="bar", type=float),
-                call("lox_manifold_pressure", unit="bar", type=float),
-                call("etoh_manifold_pressure", unit="bar", type=float),
-                call("n2_outlet_pressure", unit="bar", type=float),
-                call("purge_pressure", unit="bar", type=float),
-                call("chamber_pressure", unit="bar", type=float),
-                call("thrust", unit="N", type=float),
-                *[call(f"{name}_valve_state", type=bool) for name in names],
+                call("tank_lox_fill_pct", unit="%", data_type=float),
+                call("tank_etoh_fill_pct", unit="%", data_type=float),
+                call("tank_lox_pressure", unit="bar(a)", data_type=float),
+                call("tank_etoh_pressure", unit="bar(a)", data_type=float),
+                call("tank_lox_temperature", unit="°C", data_type=float),
+                call("tank_etoh_temperature", unit="°C", data_type=float),
+                call("lox_supply_rate", unit="g/s", data_type=float),
+                call("etoh_supply_rate", unit="g/s", data_type=float),
+                call("lox_supply_pressure", unit="bar", data_type=float),
+                call("etoh_supply_pressure", unit="bar", data_type=float),
+                call("lox_manifold_pressure", unit="bar", data_type=float),
+                call("etoh_manifold_pressure", unit="bar", data_type=float),
+                call("n2_outlet_pressure", unit="bar", data_type=float),
+                call("purge_pressure", unit="bar", data_type=float),
+                call("chamber_pressure", unit="bar", data_type=float),
+                call("thrust", unit="N", data_type=float),
+                *[call(f"{name}_valve_state", data_type=bool) for name in names],
             ],
         )
         first, second, last = [push.args[0] for push in device.push.call_args_list]

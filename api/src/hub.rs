@@ -208,7 +208,7 @@ impl Hub {
         });
 
         let received_at = Instant::now();
-        frame.values.retain(|key, value| {
+        frame.values.retain(|key, values| {
             let channel = match self.channels.get_mut(key) {
                 Some(channel) => channel,
                 None if is_live => self.channels.entry(key.clone()).or_default(),
@@ -218,17 +218,20 @@ impl Hub {
                 report(key, is_taken(owner));
                 return false;
             }
-            if let Some(data_type) = channel.data_type.filter(|data_type| !value.fits(*data_type)) {
+            let wrong = channel.data_type.and_then(|data_type| Some((data_type, values.iter().find(|value| !value.fits(data_type))?)));
+            if let Some((data_type, value)) = wrong {
                 let start: String = value.to_string().chars().take(50).collect();
                 report(key, format!("'{start}' is not a valid {data_type}"));
                 return false;
             }
             if is_live {
-                let reading = Reading { value: value.clone(), time: frame.time, received_at };
-                for viewer in &channel.viewers {
-                    viewer.add(key, &reading);
+                for (time, value) in frame.times.iter().zip(values) {
+                    let reading = Reading { value: value.clone(), time: *time, received_at };
+                    for viewer in &channel.viewers {
+                        viewer.add(key, &reading);
+                    }
+                    channel.latest = Some((reading, Arc::clone(link)));
                 }
-                channel.latest = Some((reading, Arc::clone(link)));
             }
             true
         });
@@ -343,8 +346,8 @@ mod tests {
         let (one, two) = (HashSet::from([key.clone()]), HashSet::from([key.clone(), ChannelKey::parse("b").unwrap()]));
         hub.show(&viewer, &HashSet::new(), &one);
         for (seq, value) in [(0, 1.0), (1, 9.0), (2, 1.0)] {
-            let values = HashMap::from([(key.clone(), Value::Number(value))]);
-            hub.accept(&link, &mut Frame { seq, time: seq, values, channels: HashMap::new() }, true, &mut HashSet::new());
+            let values = HashMap::from([(key.clone(), vec![Value::Number(value)])]);
+            hub.accept(&link, &mut Frame { seq, times: vec![seq], values, channels: HashMap::new() }, true, &mut HashSet::new());
         }
         hub.show(&viewer, &one, &two);
         let changes = viewer.take_changes();

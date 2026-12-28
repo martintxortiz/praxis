@@ -4,11 +4,13 @@ import logging
 import math
 import os
 import random
+import signal
+import sys
 import threading
 import time
 from functools import partial
 
-from device import Device
+from praxis_device import Device
 
 DEVICE_ID = int(os.getenv("DEVICE_ID", "2295639744"))
 INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://localhost:8000/api/v1/ws/ingest")
@@ -224,6 +226,7 @@ class FlagshipDAQ:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     daq = FlagshipDAQ()
     lock = threading.Lock()
     device = Device(DEVICE_ID, url=INGEST_URL)
@@ -234,17 +237,18 @@ def main() -> None:
 
     initial = daq.read(0.0)
     for name, value in initial.items():
-        device.create_channel(name, unit=UNITS.get(name, ""), type=type(value))
+        device.create_channel(name, unit=UNITS.get(name, ""), data_type=type(value))
     for sw in SWITCHES:
-        device.register_command(f"{sw}_cmd", type=bool, handler=partial(handle_cmd, sw))
+        device.create_command(f"{sw}_cmd", data_type=bool, handler=partial(handle_cmd, sw))
 
     start = time.monotonic()
-    while True:
-        now = time.monotonic()
-        with lock:
-            readings = daq.read(now - start)
-        device.push(readings)
-        time.sleep(SAMPLE_INTERVAL_S)
+    with device:
+        while True:
+            now = time.monotonic()
+            with lock:
+                readings = daq.read(now - start)
+            device.push(readings)
+            time.sleep(SAMPLE_INTERVAL_S)
 
 
 if __name__ == "__main__":

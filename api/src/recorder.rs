@@ -42,7 +42,7 @@ struct Queued {
 impl Queued {
     fn samples(&self) -> usize {
         match &self.message {
-            Message::Frame(frame) => frame.values.len(),
+            Message::Frame(frame) => frame.samples(),
             Message::Commands(_) => 0,
         }
     }
@@ -120,11 +120,11 @@ impl Recorder {
 fn size(message: &Message) -> u32 {
     let content: usize = match message {
         Message::Frame(frame) => {
-            let values = frame.values.iter().map(|(key, value)| {
-                let text = if let Value::Text(text) = value { text.len() } else { 0 };
-                150 + key.as_str().len() + text
+            let columns = frame.values.iter().map(|(key, values)| {
+                let texts: usize = values.iter().map(|value| if let Value::Text(text) = value { text.len() } else { 0 }).sum();
+                150 + key.as_str().len() + size_of_val(values.as_slice()) + texts
             });
-            values.sum::<usize>() + frame.channels.len() * 800
+            columns.sum::<usize>() + size_of_val(frame.times.as_slice()) + frame.channels.len() * 800
         }
         Message::Commands(commands) => commands.keys().map(|key| 150 + key.as_str().len()).sum(),
     };
@@ -235,12 +235,12 @@ impl Worker {
                 channels.insert(key, link.device);
                 definitions.insert(key, definition);
             }
-            for (key, value) in &frame.values {
+            for (key, values) in &frame.values {
                 if self.channels.contains(key) && !channels.contains_key(key) {
                     continue;
                 }
                 channels.entry(key).or_insert(link.device);
-                if let Some(guess) = value.guess_type() {
+                if let Some(guess) = values.iter().find_map(Value::guess_type) {
                     types.entry(key).or_insert(guess);
                 }
             }
@@ -317,20 +317,21 @@ fn encode_samples(frames: &[(&DeviceLink, &Frame)]) -> Vec<u8> {
         buffer.extend_from_slice(column.unwrap_or_default());
     }
 
-    let samples: usize = frames.iter().map(|(_, frame)| frame.values.len()).sum();
+    let samples: usize = frames.iter().map(|(_, frame)| frame.samples()).sum();
     let mut buffer = Vec::with_capacity(32 + samples * 80);
     buffer.extend_from_slice(b"PGCOPY\n\xff\r\n\0");
     buffer.extend_from_slice(&[0; 8]);
     for (link, frame) in frames {
-        let time = (frame.time / 1000 - EPOCH).to_be_bytes();
         let device = link.device.to_string();
-        for (key, value) in &frame.values {
-            buffer.extend_from_slice(&COLUMNS.to_be_bytes());
-            put(&mut buffer, Some(&time));
-            put(&mut buffer, Some(key.as_str().as_bytes()));
-            put(&mut buffer, value.number().map(f64::to_be_bytes).as_ref().map(<[u8; 8]>::as_slice));
-            put(&mut buffer, if let Value::Text(text) = value { Some(text.as_bytes()) } else { None });
-            put(&mut buffer, Some(device.as_bytes()));
+        for (key, values) in &frame.values {
+            for (time, value) in frame.times.iter().zip(values) {
+                buffer.extend_from_slice(&COLUMNS.to_be_bytes());
+                put(&mut buffer, Some(&(time / 1000 - EPOCH).to_be_bytes()));
+                put(&mut buffer, Some(key.as_str().as_bytes()));
+                put(&mut buffer, value.number().map(f64::to_be_bytes).as_ref().map(<[u8; 8]>::as_slice));
+                put(&mut buffer, if let Value::Text(text) = value { Some(text.as_bytes()) } else { None });
+                put(&mut buffer, Some(device.as_bytes()));
+            }
         }
     }
     buffer.extend_from_slice(&(-1_i16).to_be_bytes());
@@ -340,12 +341,14 @@ fn encode_samples(frames: &[(&DeviceLink, &Frame)]) -> Vec<u8> {
 async fn insert_new_samples(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame)]) -> sqlx::Result<()> {
     let (mut times, mut channels, mut values, mut texts, mut devices) = (vec![], vec![], vec![], vec![], vec![]);
     for (link, frame) in frames {
-        for (key, value) in &frame.values {
-            times.push(sample_time(frame.time));
-            channels.push(key.as_str());
-            values.push(value.number());
-            texts.push(if let Value::Text(text) = value { Some(&**text) } else { None });
-            devices.push(link.device.to_string());
+        for (key, column) in &frame.values {
+            for (time, value) in frame.times.iter().zip(column) {
+                times.push(sample_time(*time));
+                channels.push(key.as_str());
+                values.push(value.number());
+                texts.push(if let Value::Text(text) = value { Some(&**text) } else { None });
+                devices.push(link.device.to_string());
+            }
         }
     }
     sqlx::query(
@@ -389,7 +392,6 @@ async fn find_gaps(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame
         let Some(progress) = last.get_mut(&(link.device, link.session.as_str())).filter(|progress| frame.seq > progress.seq) else {
             continue;
         };
-        let measured_at = sample_time(frame.time);
         let missing = frame.seq.saturating_sub(progress.seq).saturating_sub(1);
         if missing > 0 {
             gaps.push(Gap {
@@ -398,10 +400,10 @@ async fn find_gaps(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame
                 first_seq: progress.seq + 1,
                 frames: missing,
                 after: progress.time,
-                before: measured_at,
+                before: sample_time(frame.start()),
             });
         }
-        *progress = Progress { seq: frame.seq, time: Some(measured_at), is_new: true };
+        *progress = Progress { seq: frame.seq, time: Some(sample_time(frame.end())), is_new: true };
     }
 
     let (mut devices, mut sessions, mut seqs, mut times) = (vec![], vec![], vec![], vec![]);

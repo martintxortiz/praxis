@@ -213,7 +213,7 @@ impl Session<'_> {
             self.app.recorder.add(self.link, frame).await;
             return Ok(());
         }
-        self.clock.add(self.app, frame.time);
+        self.clock.add(self.app, frame.end());
         self.skips_storing = self.skips_storing || !self.app.recorder.try_add(self.link, frame);
         if self.skips_storing && self.app.recorder.has_caught_up() {
             return Err("has to resend what could not be stored");

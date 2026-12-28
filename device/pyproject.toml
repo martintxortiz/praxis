@@ -1,6 +1,6 @@
 [project]
-name = "device"
-version = "0.1.0"
+name = "praxis-device"
+version = "0.2.0"
 description = "Client library for devices that send telemetry to Praxis"
 authors = [
     { name = "lowg0d", email = "lowgod_@hotmail.com" }
