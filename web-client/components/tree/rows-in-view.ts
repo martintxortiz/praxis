@@ -8,7 +8,7 @@ const STEP = 10;
 /** Before the height of the tree is known. Fills a panel of 2160 pixels. */
 const INITIAL_ROWS = 80;
 
-/** Which rows of a long tree to render: from `first` up to, but not including, `end`. Put `scrollRef` on the element that scrolls. */
+/** Which rows of a long tree or list to render: from `first` up to, but not including, `end`. Put `scrollRef` on the element that scrolls. */
 export function createRowsInView(count: () => number) {
   const [scroller, scrollRef] = createSignal<HTMLElement | null>(null, { ownedWrite: true });
   const [start, setStart] = createSignal(0);

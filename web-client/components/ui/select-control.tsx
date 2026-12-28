@@ -1,14 +1,14 @@
 import { Popover } from "@kobalte/core/popover";
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { createRowsInView } from "@/components/tree/rows-in-view";
 import { cn } from "@/lib/cn";
 import type { Option } from "./form-controls";
 import { Icon } from "./icon";
 import { CheckmarkIcon, ChevronDownIcon, SearchIcon } from "./icons";
 import { OverflowText } from "./overflow-text";
 import { BARE_INPUT, FADE, FOCUS_RING, PANEL_FIELD, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
+import { rowHeight, rowsHeight } from "./tree-row";
 
-/** More options than this make opening the list slow, and nobody scrolls through them. */
-const MAX_LISTED = 200;
 /** Letters typed faster than this look for a label that starts with all of them. */
 const TYPING_MS = 500;
 
@@ -88,12 +88,14 @@ export function SelectControl<T extends string>(
 function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?: Option<T>) => void }) {
   const id = createUniqueId();
   let scroller: HTMLElement | undefined;
-  let list: HTMLElement | undefined;
   const [query, setQuery] = createSignal("");
   const shown = createMemo(() => {
     const text = query().trim().toLowerCase();
-    return props.options.filter(({ label }) => label.toLowerCase().includes(text)).slice(0, MAX_LISTED);
+    return props.options.filter(({ label }) => label.toLowerCase().includes(text));
   });
+  /** Only the options in view are rendered. They are as high as the rows of the tree. */
+  const { scrollRef, first, end } = createRowsInView(() => shown().length);
+  const inView = createMemo(() => shown().slice(first(), end()));
   /** Position of the highlighted option. A search starts again at the first one. */
   const [highlighted, setHighlighted] = createSignal(() =>
     query()
@@ -104,12 +106,11 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
         ),
   );
 
-  /** Unlike `scrollIntoView`, this never moves the page. */
+  /** Unlike `scrollIntoView`, this never moves the page, and it also works for an option that is not rendered yet. */
   const reveal = (index: number) => {
-    const option = list?.children[index];
-    if (!scroller || !(option instanceof HTMLElement)) return;
-    const top = option.offsetTop;
-    const bottom = top + option.offsetHeight;
+    if (!scroller) return;
+    const top = index * rowHeight();
+    const bottom = top + rowHeight() - 1;
     if (top < scroller.scrollTop) scroller.scrollTop = top;
     else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight;
   };
@@ -174,12 +175,14 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
         </div>
       </Show>
       <div
-        ref={(element) => (scroller = element)}
+        ref={(element) => {
+          scroller = element;
+          scrollRef(element);
+        }}
         tabindex={-1}
         class="relative min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
       >
         <div
-          ref={(element) => (list = element)}
           id={id}
           role="listbox"
           aria-label={props.label}
@@ -187,15 +190,18 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
           aria-activedescendant={props.hasSearch ? undefined : activeOption()}
           onKeyDown={(e) => !props.hasSearch && handleKey(e)}
           class="flex flex-col gap-px outline-none"
+          style={{ height: `calc(${rowsHeight(shown().length)} - 1px)`, "padding-top": rowsHeight(first()) }}
         >
-          <For each={shown()}>
+          <For each={inView()}>
             {(option, index) => (
               <div
-                id={`${id}-${index()}`}
+                id={`${id}-${first() + index()}`}
                 role="option"
                 aria-selected={option.value === props.value ? "true" : "false"}
-                data-highlighted={index() === highlighted() ? "" : undefined}
-                onPointerMove={() => setHighlighted(index())}
+                aria-posinset={first() + index() + 1}
+                aria-setsize={shown().length}
+                data-highlighted={first() + index() === highlighted() ? "" : undefined}
+                onPointerMove={() => setHighlighted(first() + index())}
                 onClick={() => props.onChoose(option)}
                 class={cn(POPUP_ITEM, "shrink-0 justify-between pr-1")}
               >
@@ -211,9 +217,6 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
           </For>
         </div>
       </div>
-      <Show when={props.options.length > MAX_LISTED}>
-        <div class="shrink-0 px-2 pt-1 text-xs text-neutral-400">Shows up to {MAX_LISTED}. Search to find others.</div>
-      </Show>
     </>
   );
 }

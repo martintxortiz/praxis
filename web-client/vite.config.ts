@@ -15,7 +15,8 @@ const preloadDashboard: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [solid(), tailwindcss(), preloadDashboard],
+  // Performance tracks record every effect for the profiler of Chrome. That made long lists several times slower in development.
+  plugins: [solid({ performanceTracks: false }), tailwindcss(), preloadDashboard],
   resolve: { tsconfigPaths: true },
   server: { port: 3000, strictPort: true, proxy },
   preview: { port: 3000, strictPort: true, proxy },
