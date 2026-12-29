@@ -12,7 +12,6 @@ import {
   readDocument,
   reorder,
   resetWaypoints,
-  reverseConnections,
   saveDocument,
   stackingOptions,
   withChanges,
@@ -22,17 +21,24 @@ import {
   type SchematicItem,
   type StackingMove,
 } from "../model/document.ts";
-import { boundsOf, unionRects, type Point, type Rect } from "../model/geometry.ts";
+import { boundsOf, pointOn, unionRects, type Axis, type Point, type Rect } from "../model/geometry.ts";
 import { placeWidgets, type Layout, type PlacedWidget } from "../model/ports.ts";
-import { anchorJunctions, moveAnchors, type JunctionAnchors } from "../routing/junctions.ts";
+import { snapToGrid, toStep } from "../model/steps.ts";
+import { LIMITS } from "../model/style.ts";
+import { anchorJunctions, mapAnchors, moveAnchors, type JunctionAnchors } from "../routing/junctions.ts";
 import { applyAnchors, resolveRoutes } from "../routing/routes.ts";
 import { CONNECTION_LOST, type Result } from "../../../lib/result.ts";
-import { randomId } from "../../../lib/values.ts";
+import { currentInteraction } from "../../../lib/interaction.ts";
+import { clamp, randomId, roundTo } from "../../../lib/values.ts";
 import { TILE_KINDS, rectOf, type Widget } from "../widgets/registry.ts";
+import { alignedPositions, distributedPositions, turnWidgets, type Alignment, type Turn } from "./arrange.ts";
+import { keepEnds } from "./attach.ts";
 import { decodeBlueprint, encodeBlueprint, isBlueprint, writeClipboard } from "./blueprint.ts";
 import { createHistory, record, redo, undo, type History } from "./history.ts";
+import { settle } from "./moving.ts";
 import { removeItems } from "./remove.ts";
 import { Saver } from "./saver.ts";
+import { alignToSteps } from "./tidy.ts";
 
 export type EditedType = "schematic" | "grid";
 
@@ -49,6 +55,7 @@ interface CommitOptions {
   readonly anchors?: JunctionAnchors;
   readonly group?: string;
   readonly saveDelay?: number;
+  readonly state?: Partial<EditorState>;
 }
 
 interface StoredVersion {
@@ -145,6 +152,10 @@ export class SchematicEditor {
     for (const listener of this.listeners) listener();
   }
 
+  private selectionState(ids: ReadonlySet<string>, openProperties = false): Partial<EditorState> {
+    return { selectedIds: ids, isPropertiesOpen: ids.size > 0 && (openProperties || this.current.isPropertiesOpen), raisesSelection: true };
+  }
+
   get selectedWidgets(): readonly Widget[] {
     const { document, selectedIds } = this.current;
     return selectedIds.size === 0 ? [] : document.widgets.filter((w) => selectedIds.has(w.id));
@@ -204,8 +215,7 @@ export class SchematicEditor {
     const isSame = JSON.stringify(saveDocument(document)) === JSON.stringify(saveDocument(this.current.document));
     if (isSame) return;
     this.history = createHistory(document);
-    this.update({ document });
-    this.select(NOTHING);
+    this.update({ document, ...this.selectionState(NOTHING) });
     if (!this.current.isEditing) return;
     this.notify({
       type: "warning",
@@ -221,12 +231,12 @@ export class SchematicEditor {
     this.preview = null;
   }
 
-  commit(next: SchematicDocument, { anchors, group, saveDelay }: CommitOptions = {}): boolean {
+  commit(next: SchematicDocument, { anchors, group, saveDelay, state }: CommitOptions = {}): boolean {
     this.preview = null;
     if (next === this.current.document) return false;
     const document = anchors ? { ...next, connections: applyAnchors(next.connections, placeWidgets(next.widgets), anchors) } : next;
-    this.history = record(this.history, document, group);
-    this.update({ document });
+    this.history = record(this.history, document, { group, interaction: currentInteraction(), isSame: isSameDocument });
+    this.update({ ...state, document: this.history.present });
     this.saver.schedule(this.current.document, saveDelay);
     return true;
   }
@@ -251,15 +261,41 @@ export class SchematicEditor {
 
   edit(patch: PatchSource, ids: ReadonlySet<string> = this.current.selectedIds) {
     const { document } = this.current;
-    const example = [...document.widgets, ...document.connections].find(({ id }) => ids.has(id));
+    const example = allItems(document).find(({ id }) => ids.has(id));
     if (!example) return;
     const properties = Object.keys(typeof patch === "function" ? patch(example) : patch);
     const group = `edit:${properties.join()}:${[...ids].join()}`;
-    this.commit(patchDocument(document, ids, patch), { anchors: this.anchorJunctions(ids), group, saveDelay: SAVE_DELAY_MS });
+    const patched = patchDocument(document, ids, patch);
+    const placed = ({ widgets }: SchematicDocument) => placeWidgets(widgets.filter(({ id }) => ids.has(id)));
+    const connections = keepEnds(patched.connections, placed(document), placed(patched));
+    this.commit(withChanges(document, { ...patched, connections }), { anchors: this.anchorJunctions(ids), group, saveDelay: SAVE_DELAY_MS });
   }
 
-  rotateSelected(degrees: number) {
-    this.edit((item) => (item.kind === "symbol" ? { rotation: item.rotation + degrees } : {}));
+  turnSelected(turn: Turn) {
+    const { document, selectedIds } = this.current;
+    const turned = turnWidgets(document, this.selectedWidgets, turn);
+    if (isSameDocument(document, turned.document)) return;
+    const anchors = mapAnchors(this.anchorJunctions(selectedIds), turned.follow);
+    const group = `turn:${turn}:${[...selectedIds].join()}`;
+    this.commit(turned.document, { anchors, group, saveDelay: SAVE_DELAY_MS });
+  }
+
+  alignSelected(axis: Axis, alignment: Alignment) {
+    this.place(axis, alignedPositions(this.selectedWidgets, axis, alignment, snapToGrid.isOn() ? toStep : undefined));
+  }
+
+  distributeSelected(axis: Axis) {
+    this.place(axis, distributedPositions(this.selectedWidgets, axis, snapToGrid.isOn() ? toStep : undefined));
+  }
+
+  alignToGrid() {
+    const { document, selectedIds } = this.current;
+    const ids = selectedIds.size > 0 ? selectedIds : idsOf(allItems(document));
+    if (ids.size === 0) return;
+    const { document: aligned, anchors } = alignToSteps(document, this.layout, ids);
+    const next = { ...aligned, connections: applyAnchors(aligned.connections, placeWidgets(aligned.widgets), anchors) };
+    if (isSameDocument(document, next)) return;
+    this.commit(next);
   }
 
   nudge(by: Point) {
@@ -269,21 +305,41 @@ export class SchematicEditor {
     this.commit(moveWidgets(document, selectedIds, by), { anchors, group, saveDelay: SAVE_DELAY_MS });
   }
 
-  add(parts: SchematicDocument) {
-    const added = this.type === "grid" ? tilesOf(parts) : parts;
+  // Puts each widget at its own position along one axis. Widgets that move equally far keep the shape of the lines between them.
+  place(axis: Axis, positions: ReadonlyMap<string, number>) {
+    const { document } = this.current;
+    const moves = document.widgets.flatMap((widget) => {
+      const position = positions.get(widget.id);
+      return position === undefined ? [] : [{ id: widget.id, by: pointOn(axis, clamp(roundTo(position, 2), ...LIMITS.position) - widget[axis], 0) }];
+    });
+    if (moves.length === 0) return;
+    const ids = new Set(positions.keys());
+    const [{ by }] = moves;
+    const isTogether = moves.every((move) => move.by[axis] === by[axis]);
+    const moved = isTogether
+      ? moveWidgets(document, ids, by)
+      : moves.reduce((next, move) => moveWidgets(next, new Set([move.id]), move.by), document);
+    const anchors = this.anchorJunctions(ids);
+    const group = `place:${axis}:${[...ids].join()}`;
+    this.commit(moved, { anchors: isTogether ? moveAnchors(anchors, by) : anchors, group, saveDelay: SAVE_DELAY_MS });
+  }
+
+  add(parts: SchematicDocument, { snaps = snapToGrid.isOn() } = {}) {
+    const added = this.type === "grid" ? tilesOf(parts) : snaps ? settle(parts) : parts;
     if (added.widgets.length < parts.widgets.length) this.notify({ type: "info", text: "Only charts can be added to a grid." });
     if (added.widgets.length === 0) return;
     const { document } = this.current;
     const { widgets, connections } = document;
-    this.commit({ ...document, widgets: [...widgets, ...added.widgets], connections: [...connections, ...added.connections] });
-    this.select(idsOf([...added.widgets, ...added.connections]), { openProperties: true });
+    this.commit(
+      { ...document, widgets: [...widgets, ...added.widgets], connections: [...connections, ...added.connections] },
+      { state: this.selectionState(idsOf(allItems(added)), true) },
+    );
   }
 
   connect(from: ConnectionEnd, to: ConnectionEnd) {
     const { document } = this.current;
     const connection = createConnection(from, to);
-    this.commit({ ...document, connections: [...document.connections, connection] });
-    this.select(new Set([connection.id]), { openProperties: true });
+    this.commit({ ...document, connections: [...document.connections, connection] }, { state: this.selectionState(new Set([connection.id]), true) });
   }
 
   reconnect(id: string, end: "from" | "to", to: ConnectionEnd) {
@@ -291,14 +347,7 @@ export class SchematicEditor {
     const anchors = new Map(this.anchorJunctions());
     anchors.delete(id);
     const connections = mapChanged(document.connections, (c) => (c.id === id ? reconnected(c, end, to) : c));
-    this.commit({ ...document, connections }, { anchors });
-    this.select(new Set([id]), { openProperties: true });
-  }
-
-  reverseSelected() {
-    const { document, selectedIds } = this.current;
-    const connections = reverseConnections(document.connections, selectedIds);
-    this.commit(withChanges(document, { ...document, connections }), { anchors: this.anchorJunctions() });
+    this.commit({ ...document, connections }, { anchors, state: this.selectionState(new Set([id]), true) });
   }
 
   resetSelectedPaths() {
@@ -310,7 +359,7 @@ export class SchematicEditor {
   reorderSelected(move: StackingMove) {
     const { document, selectedIds } = this.current;
     const widgets = reorder(document.widgets, selectedIds, move);
-    if (this.commit(withChanges(document, { ...document, widgets }))) this.update({ raisesSelection: false });
+    this.commit(withChanges(document, { ...document, widgets }), { state: { raisesSelection: false } });
   }
 
   deleteSelected() {
@@ -319,8 +368,8 @@ export class SchematicEditor {
 
   private remove(ids: ReadonlySet<string>) {
     const { document, blockedIds } = removeItems(this.current.document, ids, this.layout);
-    this.commit(document);
-    this.select(blockedIds);
+    const selection = this.selectionState(blockedIds);
+    if (!this.commit(document, { state: selection })) this.update(selection);
     if (blockedIds.size === 0) return;
     const { connections } = document;
     const withBranches = connections.filter(({ id }) => [...blockedIds].some((blockedId) => hangsFrom(id, blockedId, connections)));
@@ -338,8 +387,10 @@ export class SchematicEditor {
     const restored = items.filter(({ id }) => !before.has(id));
     const { selectedIds } = this.current;
     this.history = next;
-    this.update({ document: next.present });
-    this.select(idsOf(restored.length > 0 ? restored : items.filter(({ id }) => selectedIds.has(id))));
+    this.update({
+      document: next.present,
+      ...this.selectionState(idsOf(restored.length > 0 ? restored : items.filter(({ id }) => selectedIds.has(id)))),
+    });
     this.saver.schedule(this.current.document, SAVE_DELAY_MS);
   }
 
@@ -420,8 +471,7 @@ export class SchematicEditor {
   }
 
   select(ids: ReadonlySet<string>, { openProperties = false } = {}) {
-    const isPropertiesOpen = ids.size > 0 && (openProperties || this.current.isPropertiesOpen);
-    this.update({ selectedIds: ids, isPropertiesOpen, raisesSelection: true });
+    this.update(this.selectionState(ids, openProperties));
   }
 
   selectAll() {
@@ -434,11 +484,8 @@ export class SchematicEditor {
 
   setEditing(isEditing: boolean) {
     if (isEditing === this.current.isEditing) return;
-    if (!isEditing) {
-      this.flush();
-      this.select(NOTHING);
-    }
-    this.update({ isEditing });
+    if (!isEditing) this.flush();
+    this.update({ isEditing, ...(!isEditing && this.selectionState(NOTHING)) });
   }
 
   toggleEditing() {
@@ -461,5 +508,8 @@ const tilesOf = ({ widgets }: SchematicDocument): SchematicDocument => ({
   connections: [],
 });
 const countItems = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
+const isSameList = (a: readonly SchematicItem[], b: readonly SchematicItem[]) =>
+  a.length === b.length && a.every((item, i) => item === b[i] || JSON.stringify(item) === JSON.stringify(b[i]));
+const isSameDocument = (a: SchematicDocument, b: SchematicDocument) => isSameList(a.widgets, b.widgets) && isSameList(a.connections, b.connections);
 const allItems = ({ widgets, connections }: SchematicDocument): readonly SchematicItem[] => [...widgets, ...connections];
 const idsOf = (items: readonly { readonly id: string }[]): ReadonlySet<string> => new Set(items.map(({ id }) => id));

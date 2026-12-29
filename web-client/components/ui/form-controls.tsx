@@ -16,11 +16,11 @@ export interface Option<T extends string> {
 }
 
 export const FieldRow = (props: { label: string; id?: string; isRequired?: boolean; class?: string; children: JSX.Element }) => (
-  <div class={cn("grid grid-cols-[max(6rem,30%)_minmax(0,1fr)] items-start gap-2 pl-2 text-[13px]", props.class)}>
+  <div class={cn("grid grid-cols-[var(--field-label,max(6rem,30%))_minmax(0,1fr)] items-start gap-2 pl-2 text-[13px]", props.class)}>
     <label for={props.id} class="flex h-7 min-w-0 items-center justify-between text-neutral-300">
       <OverflowText>{props.label}</OverflowText>
       <Show when={props.isRequired}>
-        <span aria-hidden="true" class="text-accent">
+        <span aria-hidden="true" class="text-accent-light">
           *
         </span>
       </Show>
@@ -42,7 +42,7 @@ export function SegmentedControl<T extends string>(props: {
         {(option) => (
           <label
             title={option.label}
-            class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[2px] px-0.5 text-neutral-400 transition-colors select-none hover:bg-surface-active hover:text-neutral-100 has-checked:bg-surface-raised has-checked:text-white has-focus-visible:outline-1 has-focus-visible:outline-accent"
+            class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[2px] px-0.5 text-neutral-400 select-none hover:bg-surface-active hover:text-neutral-100 has-checked:bg-surface-raised has-checked:text-white has-focus-visible:outline-1 has-focus-visible:outline-accent-light"
           >
             <input
               type="radio"
@@ -55,7 +55,7 @@ export function SegmentedControl<T extends string>(props: {
             <Show
               when={option.icon}
               fallback={
-                <span class="truncate font-mono text-[11px] leading-none font-medium tracking-tight">{option.shortLabel ?? option.label}</span>
+                <span class="truncate text-[13px]">{option.shortLabel ?? option.label}</span>
               }
             >
               {(icon) => <Icon icon={icon()} />}
@@ -70,7 +70,7 @@ export function SegmentedControl<T extends string>(props: {
 export const CheckboxControl = (props: { id?: string; value: boolean | undefined; surface?: string; onChange: (value: boolean) => void }) => (
   <span
     class={cn(
-      "relative flex size-4 shrink-0 items-center justify-center text-white has-checked:bg-accent has-checked:hover:bg-accent has-indeterminate:bg-accent has-indeterminate:hover:bg-accent has-focus-visible:outline-1 has-focus-visible:outline-accent",
+      "relative flex size-4 shrink-0 items-center justify-center text-white ring-1 ring-white/20 ring-inset has-checked:bg-accent has-checked:ring-0 has-indeterminate:ring-0 has-checked:hover:bg-accent has-indeterminate:bg-accent has-indeterminate:hover:bg-accent has-focus-visible:outline-1 has-focus-visible:outline-accent-light",
       props.surface ?? PANEL_FIELD,
     )}
   >

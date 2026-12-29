@@ -1,12 +1,13 @@
-use axum::{Json as JsonBody, extract::State};
+use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Row, postgres::PgRow};
+use sqlx::{FromRow, PgPool, Row, postgres::PgRow};
 
 use crate::{
     Shared,
-    http::{ApiError, ApiResult, Path, Query},
+    http::{ApiError, ApiResult, Json, Path, Query},
     protocol::{ChannelKey, Value},
+    rules::DataType,
 };
 
 const DEFAULT_LIMIT: i64 = 1000;
@@ -20,8 +21,8 @@ pub fn check_limit(limit: Option<i64>) -> ApiResult<i64> {
 
 #[derive(Serialize)]
 pub struct Sample {
-    time: DateTime<Utc>,
-    value: Value,
+    pub(crate) time: DateTime<Utc>,
+    pub(crate) value: Value,
 }
 
 impl FromRow<'_, PgRow> for Sample {
@@ -35,21 +36,36 @@ impl FromRow<'_, PgRow> for Sample {
 
 #[derive(Serialize, FromRow)]
 pub struct Channel {
-    key: String,
-    device: String,
+    pub(crate) key: String,
+    pub(crate) device: String,
     #[serde(flatten)]
     #[sqlx(flatten)]
-    last: Sample,
+    pub(crate) last: Sample,
 }
 
-pub async fn list_channels(State(app): State<Shared>) -> ApiResult<JsonBody<Vec<Channel>>> {
-    let _turn = app.history_turns.acquire().await;
-    let channels = sqlx::query_as(
-        "SELECT DISTINCT ON (channel) channel AS key, device, time, value, text FROM sample ORDER BY channel DESC, time DESC",
+pub async fn latest_samples(pool: &PgPool) -> sqlx::Result<Vec<Channel>> {
+    // Steps through the index, one lookup per channel. DISTINCT ON reads every sample that was ever stored.
+    sqlx::query_as(
+        "WITH RECURSIVE known AS (
+             (SELECT channel FROM sample ORDER BY channel DESC LIMIT 1)
+             UNION ALL
+             SELECT (SELECT sample.channel FROM sample WHERE sample.channel < known.channel ORDER BY sample.channel DESC LIMIT 1)
+             FROM known WHERE known.channel IS NOT NULL
+         )
+         SELECT last.* FROM known CROSS JOIN LATERAL (
+             SELECT channel AS key, device, time, value, text FROM sample
+             WHERE channel = known.channel ORDER BY time DESC LIMIT 1
+         ) AS last
+         WHERE known.channel IS NOT NULL
+         ORDER BY last.key DESC",
     )
-    .fetch_all(&app.pools.requests)
-    .await?;
-    Ok(JsonBody(channels))
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn list_channels(State(app): State<Shared>) -> ApiResult<Json<Vec<Channel>>> {
+    let _turn = app.history_turns.acquire().await;
+    Ok(Json(latest_samples(&app.pools.requests).await?))
 }
 
 #[derive(Deserialize)]
@@ -58,18 +74,22 @@ pub struct HistoryQuery {
     end: Option<DateTime<Utc>>,
     limit: Option<i64>,
     step: Option<f64>,
+    #[serde(default)]
+    before: bool,
 }
 
 pub async fn channel_history(
     State(app): State<Shared>,
     Path(key): Path<ChannelKey>,
     Query(query): Query<HistoryQuery>,
-) -> ApiResult<JsonBody<Vec<Sample>>> {
+) -> ApiResult<Json<Vec<Sample>>> {
     let limit = check_limit(query.limit)?;
     if query.step.is_some_and(|step| !(0.001..=DAY_SECONDS).contains(&step)) {
         return Err(ApiError::invalid(format!("step is 0.001 to {DAY_SECONDS} seconds")));
     }
-    let sql = if query.step.is_some() {
+    let is_text = app.catalog.get().channel_types.get(&key) == Some(&DataType::Str);
+    let step = if is_text { None } else { query.step };
+    let sql = if step.is_some() {
         "SELECT DISTINCT unnest(ARRAY[coalesce(first(time, value), min(time)), coalesce(last(time, value), min(time))]) AS time,
              unnest(ARRAY[min(value), max(value)]) AS value, NULL::text AS text
          FROM sample
@@ -82,9 +102,23 @@ pub async fn channel_history(
          ORDER BY time DESC LIMIT $4"
     };
     let mut request = sqlx::query_as(sql).bind(key.as_str()).bind(query.start).bind(query.end).bind(limit);
-    if let Some(step) = query.step {
+    if let Some(step) = step {
         request = request.bind(step);
     }
     let _turn = app.history_turns.acquire().await;
-    Ok(JsonBody(request.fetch_all(&app.pools.requests).await?))
+    let mut samples: Vec<Sample> = request.fetch_all(&app.pools.requests).await?;
+    if query.before
+        && let Some(start) = query.start
+    {
+        let leading: Option<Sample> =
+            sqlx::query_as("SELECT time, value, text FROM sample WHERE channel = $1 AND time < $2 ORDER BY time DESC LIMIT 1")
+                .bind(key.as_str())
+                .bind(start)
+                .fetch_optional(&app.pools.requests)
+                .await?;
+        if let Some(sample) = leading {
+            samples.push(sample);
+        }
+    }
+    Ok(Json(samples))
 }

@@ -8,7 +8,7 @@ use std::{
 };
 
 use axum::{
-    Extension, Json as JsonBody,
+    Extension,
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
@@ -18,7 +18,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use password_auth::{generate_hash, verify_password};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, PgPool, postgres::PgQueryResult};
+use sqlx::{FromRow, PgPool};
 use tokio::{sync::Semaphore, task, time};
 
 use crate::{
@@ -115,13 +115,16 @@ impl Access {
         Ok(keys.into_iter().collect())
     }
 
+    fn session(&self, token: &Hash) -> Option<&Session> {
+        self.sessions.get(token).filter(|session| session.expires_at > Utc::now())
+    }
+
     fn login(&self, token: Hash) -> Option<Login> {
-        let session = self.sessions.get(&token).filter(|session| session.expires_at > Utc::now())?;
-        Some(Login { user: session.user.clone(), token })
+        Some(Login { user: self.session(&token)?.user.clone(), token })
     }
 
     pub fn has_login(&self, login: &Login) -> bool {
-        self.login(login.token).is_some()
+        self.session(&login.token).is_some()
     }
 
     pub fn has_key(&self, key: &Hash) -> bool {
@@ -321,8 +324,8 @@ pub struct Named {
     name: String,
 }
 
-pub async fn list_users(State(app): State<Shared>) -> ApiResult<JsonBody<Vec<Named>>> {
-    Ok(JsonBody(sqlx::query_as("SELECT name FROM app_user ORDER BY name").fetch_all(&app.pools.requests).await?))
+pub async fn list_users(State(app): State<Shared>) -> ApiResult<Json<Vec<Named>>> {
+    Ok(Json(sqlx::query_as("SELECT name FROM app_user ORDER BY name").fetch_all(&app.pools.requests).await?))
 }
 
 #[derive(Deserialize)]
@@ -365,6 +368,9 @@ pub async fn change_password(
         .bind(password_hash)
         .execute(&mut *transaction)
         .await?;
+    if changed.rows_affected() == 0 {
+        return Err(ApiError::not_found("It does not exist anymore"));
+    }
     sqlx::query("DELETE FROM user_session WHERE user_name = $1 AND token_hash <> $2")
         .bind(&name)
         .bind(login.token)
@@ -372,7 +378,8 @@ pub async fn change_password(
         .await?;
     transaction.commit().await?;
     app.auth.end_sessions(|token, session| session.user == name && *token != login.token).await;
-    done(&changed, &format!("Changed the password of {name}"))
+    tracing::info!("Changed the password of {name}");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn remove_user(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<StatusCode> {
@@ -380,12 +387,16 @@ pub async fn remove_user(State(app): State<Shared>, Path(name): Path<String>) ->
         return Err(ApiError::conflict(format!("{FIRST_USER} cannot be removed, because nobody else can manage users")));
     }
     let removed = sqlx::query("DELETE FROM app_user WHERE name = $1").bind(&name).execute(&app.pools.requests).await?;
+    if removed.rows_affected() == 0 {
+        return Err(ApiError::not_found("It does not exist anymore"));
+    }
     app.auth.end_sessions(|_, session| session.user == name).await;
-    done(&removed, &format!("Removed the user {name}"))
+    tracing::info!("Removed the user {name}");
+    Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn list_keys(State(app): State<Shared>) -> ApiResult<JsonBody<Vec<Named>>> {
-    Ok(JsonBody(sqlx::query_as("SELECT name FROM api_key ORDER BY name").fetch_all(&app.pools.requests).await?))
+pub async fn list_keys(State(app): State<Shared>) -> ApiResult<Json<Vec<Named>>> {
+    Ok(Json(sqlx::query_as("SELECT name FROM api_key ORDER BY name").fetch_all(&app.pools.requests).await?))
 }
 
 #[derive(Serialize)]
@@ -393,7 +404,7 @@ pub struct NewKey {
     key: String,
 }
 
-pub async fn create_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<JsonBody<NewKey>> {
+pub async fn create_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<NewKey>> {
     check_key_name(&name).map_err(ApiError::invalid)?;
     let key = new_key();
     let created = sqlx::query("INSERT INTO api_key (name, key_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
@@ -406,20 +417,16 @@ pub async fn create_key(State(app): State<Shared>, Path(name): Path<String>) -> 
     }
     app.auth.refresh_keys().await;
     tracing::info!("Created the key {name}");
-    Ok(JsonBody(NewKey { key }))
+    Ok(Json(NewKey { key }))
 }
 
 pub async fn remove_key(State(app): State<Shared>, Path(name): Path<String>) -> ApiResult<StatusCode> {
     let removed = sqlx::query("DELETE FROM api_key WHERE name = $1").bind(&name).execute(&app.pools.requests).await?;
-    app.auth.refresh_keys().await;
-    done(&removed, &format!("Removed the key {name}"))
-}
-
-fn done(result: &PgQueryResult, what: &str) -> ApiResult<StatusCode> {
-    if result.rows_affected() == 0 {
+    if removed.rows_affected() == 0 {
         return Err(ApiError::not_found("It does not exist anymore"));
     }
-    tracing::info!("{what}");
+    app.auth.refresh_keys().await;
+    tracing::info!("Removed the key {name}");
     Ok(StatusCode::NO_CONTENT)
 }
 

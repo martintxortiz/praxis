@@ -5,6 +5,16 @@ from . import config
 from .simulation import Tank
 
 
+def _ou_step(previous: float, seconds: float, rng: Random) -> float:
+    decay = math.exp(-seconds / config.NOISE_TIME_SECONDS)
+    scale = math.sqrt(max(0.0, 1.0 - decay * decay))
+    return decay * previous + scale * rng.gauss(0.0, 0.5)
+
+
+def _soft_jitter(value: float, limit: float, error: float) -> float:
+    return value + min(value, limit) * math.tanh(error)
+
+
 class Gauge:
     def __init__(self, noise: float) -> None:
         if not math.isfinite(noise) or noise < 0:
@@ -14,9 +24,8 @@ class Gauge:
         self._error = 0.0
 
     def read(self, value: float, seconds: float) -> float:
-        decay = math.exp(-seconds / config.NOISE_TIME_SECONDS)
-        self._error = decay * self._error + math.sqrt(1.0 - decay * decay) * self._random.gauss(0.0, 0.5)
-        return value + min(value, self._noise) * math.tanh(self._error)
+        self._error = _ou_step(self._error, seconds, self._random)
+        return _soft_jitter(value, self._noise, self._error)
 
 
 class TankSensors:
@@ -32,18 +41,12 @@ class TankSensors:
             raise ValueError("Sensor noise limits must be nonnegative and finite.")
 
     def advance(self, seconds: float) -> None:
-        decay = math.exp(-seconds / config.NOISE_TIME_SECONDS)
-        scale = math.sqrt(1.0 - decay * decay)
-
-        def update(previous: float) -> float:
-            return decay * previous + scale * self._random.gauss(0.0, 0.5)
-
-        self._fill = update(self._fill)
-        self._pressure = update(self._pressure)
-        self._temperature = update(self._temperature)
-        self._flow = update(self._flow)
-        self._supply_pressure = update(self._supply_pressure)
-        self._manifold = update(self._manifold)
+        self._fill = _ou_step(self._fill, seconds, self._random)
+        self._pressure = _ou_step(self._pressure, seconds, self._random)
+        self._temperature = _ou_step(self._temperature, seconds, self._random)
+        self._flow = _ou_step(self._flow, seconds, self._random)
+        self._supply_pressure = _ou_step(self._supply_pressure, seconds, self._random)
+        self._manifold = _ou_step(self._manifold, seconds, self._random)
 
     @property
     def fill_pct(self) -> float:
@@ -54,13 +57,11 @@ class TankSensors:
 
     @property
     def pressure_bar_abs(self) -> float:
-        pressure = self.tank.tank_pressure_bar_abs
-        return pressure + min(pressure, config.PRESSURE_NOISE_BAR) * math.tanh(self._pressure)
+        return _soft_jitter(self.tank.tank_pressure_bar_abs, config.PRESSURE_NOISE_BAR, self._pressure)
 
     @property
     def manifold_pressure_bar(self) -> float:
-        pressure = self.tank.manifold_pressure_bar
-        return pressure + min(pressure, config.PRESSURE_NOISE_BAR) * math.tanh(self._manifold)
+        return _soft_jitter(self.tank.manifold_pressure_bar, config.PRESSURE_NOISE_BAR, self._manifold)
 
     @property
     def temperature_c(self) -> float:

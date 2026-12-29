@@ -1,24 +1,24 @@
 import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
+import { openedItemIds } from "@/components/page-frame";
 import { ROOT, buildTree, topmost, type Drop, type TreeItem, type TreeNode } from "@/components/tree/tree";
 import type { TreeActions } from "@/components/tree/tree-menu";
 import { loadTreePrefs, saveTreePrefs, withOpened } from "@/components/tree/tree-prefs";
 import { TreeView } from "@/components/tree/tree-view";
 import { createDialog } from "@/components/ui/dialog";
-import { LoadError } from "@/components/ui/load-error";
-import { Loading } from "@/components/ui/loading";
+import { LoadError, LoadingState } from "@/components/ui/status";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { CommandDialog } from "@/features/channels/command-dialog";
 import { channelDrag } from "@/features/channels/drag";
-import { CONNECTION_LOST } from "@/lib/result";
 import { currentPath, navigate } from "@/lib/router";
 import { HOME, itemPath, parseItemPath } from "@/lib/routes";
 import { ArchiveDialog } from "./archive-dialog";
 import { archiveNodes, moveNodes } from "./actions";
 import type { RootFolder } from "./folder-picker";
-import { canSend, channelKey, isLeaf, planArchive, readbackKey, type DataType, type Node, type TreeName } from "./node";
+import { canSend, channelKey, commandDevices, isLeaf, planArchive, readbackKey, type DataType, type Node, type TreeName } from "./node";
 import { NodeDialog, type NodeDialogTask } from "./node-dialog";
 import { DATA_TYPE_LOOKS, NODE_TREES, NODE_TYPES } from "./node-trees";
-import { isPending, loadedNodes, refreshNodes, whilePending } from "./nodes";
+import { isPending, loadedNodes, nodesOf, refreshNodes, whilePending } from "./nodes";
+import { openDetails } from "./open-details";
 
 type Content =
   | { readonly kind: "node"; readonly task: NodeDialogTask }
@@ -37,7 +37,7 @@ export function NodeTree(props: { treeName: TreeName }) {
     return path?.tab === tab ? path.id : undefined;
   });
   const [prefs, setPrefs] = createSignal(loadTreePrefs(tab));
-  createEffect(prefs, (current) => saveTreePrefs(tab, current));
+  createEffect(prefs, (current) => saveTreePrefs(tab, current), { defer: true });
   const [dialog, open] = createDialog<Content>();
 
   const [moves, setMoves] = createSignal<readonly Move[]>([]);
@@ -87,7 +87,7 @@ export function NodeTree(props: { treeName: TreeName }) {
     const what = (movedIds.length === 1 && tree().byId.get(movedIds[0])?.name) || `all ${movedIds.length} items`;
     const entry: Move = { movedIds, parentId: newParentId };
     setMoves((current) => [...current, entry]);
-    const result = await moveNodes(movedIds, newParentId).catch(() => CONNECTION_LOST);
+    const result = await moveNodes(movedIds, newParentId);
     setMoves((current) => current.filter((other) => other !== entry));
     if (!result.ok) showToast(notMovedToast(what, result.error));
   };
@@ -95,7 +95,7 @@ export function NodeTree(props: { treeName: TreeName }) {
   const archive = async (targets: readonly TreeNode[], includesContents: boolean): Promise<string | null> => {
     const ids = targets.map((node) => node.id);
     const { archivedIds } = planArchive(nodes() ?? [], ids, includesContents);
-    const result = await whilePending(archivedIds, () => archiveNodes(treeName, ids, includesContents).catch(() => CONNECTION_LOST));
+    const result = await whilePending(archivedIds, () => archiveNodes(treeName, ids, includesContents));
     if (!result.ok) return result.error;
     const id = activeId();
     if (id && result.value.includes(id)) navigate(HOME, { replace: true });
@@ -136,7 +136,7 @@ export function NodeTree(props: { treeName: TreeName }) {
     <Show
       when={nodes()}
       fallback={
-        <Show when={nodes() === null} fallback={<Loading label={`Loading ${treeName.toLowerCase()}`} />}>
+        <Show when={nodes() === null} fallback={<LoadingState label={`Loading ${treeName.toLowerCase()}`} />}>
           <LoadError what={treeName.toLowerCase()} onRetry={refreshNodes} />
         </Show>
       }
@@ -147,7 +147,8 @@ export function NodeTree(props: { treeName: TreeName }) {
         prefs={prefs()}
         setPrefs={setPrefs}
         hrefOf={hasPages ? (id) => itemPath(tab, id) : undefined}
-        activeId={activeId()}
+        activeId={hasPages ? activeId() : openedItemIds().find((id) => tree().byId.has(id))}
+        onOpen={hasPages ? undefined : (id) => openDetails(id)}
         isPending={isPending}
         actions={actions}
         onMove={(drop) => void move(drop)}
@@ -177,6 +178,7 @@ export function NodeTree(props: { treeName: TreeName }) {
                   isOpen={isOpen()}
                   onClose={close}
                   commandKey={content.command.key}
+                  devices={commandDevices(content.command, nodesOf("Devices"))}
                   dataType={content.dataType}
                   stateKey={readbackKey(nodes() ?? [], content.command)}
                 />

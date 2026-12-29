@@ -3,12 +3,14 @@ import { mapChanged } from "../model/document.ts";
 import {
   axisOfDirection,
   boundsOf,
+  equalRect,
   growRect,
   isStrictlyInside,
   lineCrossesRect,
   otherAxis,
   pointOn,
   rectsIntersect,
+  samePoint,
   sameRect,
   someSegment,
   unionRects,
@@ -33,18 +35,12 @@ function changedRects(widgetRects: readonly Rect[]): readonly Rect[] | null {
   if (widgetRects.length !== last.widgetRects.length) return null;
   return widgetRects.flatMap((rect, i) => {
     const before = last.widgetRects[i];
-    return rect.x === before.x && rect.y === before.y && rect.width === before.width && rect.height === before.height ? [] : [before, rect];
+    return equalRect(rect, before) ? [] : [before, rect];
   });
 }
 
-const isSamePoint = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
 const isSameEnd = (a: RouteEnd, b: RouteEnd) =>
-  isSamePoint(a.point, b.point) &&
-  isSamePoint(a.out, b.out) &&
-  isSamePoint(a.edge, b.edge) &&
-  isSamePoint(a.rect, b.rect) &&
-  a.rect.width === b.rect.width &&
-  a.rect.height === b.rect.height;
+  samePoint(a.point, b.point) && samePoint(a.out, b.out) && samePoint(a.edge, b.edge) && equalRect(a.rect, b.rect);
 
 export function resolveRoutes(connections: readonly Connection[], placed: Placement, anchors?: JunctionAnchors): Routes {
   const routes = new Map<string, readonly Point[]>();

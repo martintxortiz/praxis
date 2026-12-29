@@ -13,10 +13,10 @@ from functools import partial
 
 from praxis_device import Device
 from simulator import AMBIENT_PRESSURE_PA, SensorChannel, Valve
-from simulator.fluid import BAR_TO_PA, PA_TO_BAR, UNIVERSAL_GAS_CONSTANT
+from simulator.fluid import BAR_TO_PA, KELVIN_OFFSET, PA_TO_BAR, UNIVERSAL_GAS_CONSTANT
 
 DEVICE_ID = int(os.getenv("DEVICE_ID", "7811709066"))
-INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://localhost:8000/api/v1/ws/ingest")
+INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest")
 SAMPLE_INTERVAL_S = 0.1
 SUBSTEP_S = 0.005
 
@@ -96,7 +96,7 @@ class Leg:
         return self.gas_mol * self.gas_energy / self.ullage_m3
 
     def step(self, dt: float, chamber_pa: float, bottle_pa: float, is_filling: bool) -> float:
-        opening = {}
+        opening: dict[str, float] = {}
         for name, valve in self.valves.items():
             valve.step(dt)
             opening[name] = valve.position
@@ -144,6 +144,8 @@ class StaticFireStand:
         self._noise: dict[str, SensorChannel] = {}
         self.chamber_pa = AMBIENT_PRESSURE_PA
         self.lox_c = -183.0
+        self.clock: float = 0.0
+        self.bottle_mol: float = 0.0
         self.restart()
 
     def restart(self) -> None:
@@ -200,9 +202,9 @@ class StaticFireStand:
         roughness = 0.12 + 0.03 * max(0.0, self.chamber_pa * PA_TO_BAR - 1.0)
         values: dict[str, float | bool] = {
             "stand_gn2_pressure": bar("stand_gn2_pressure", self.bottle_pa, 0.3),
-            "stand_gn2_temperature": self._measure("stand_gn2_temperature", BOTTLE_K - 273.15 - 60.0 * used, 0.1, 1),
+            "stand_gn2_temperature": self._measure("stand_gn2_temperature", BOTTLE_K - KELVIN_OFFSET - 60.0 * used, 0.1, 1),
             "stand_chamber_pressure": self._pressure_with_roughness("stand_chamber_pressure", self.chamber_pa, roughness),
-            "stand_thrust": self._measure("stand_thrust", self.thrust_n / 1000.0, 0.01 + 0.03 * self.thrust_n / 1000.0, 3),
+            "stand_thrust": self._measure("stand_thrust", self.thrust_n / 1000.0, 0.01, 3),
         }
         for fluid, leg in self.legs.items():
             values |= {
@@ -211,7 +213,7 @@ class StaticFireStand:
                 f"stand_{fluid}_temperature": self._measure(
                     f"stand_{fluid}_temperature", self.lox_c if fluid == "lox" else 14.8, 0.1, 1
                 ),
-                f"stand_{fluid}_flow": self._measure(f"stand_{fluid}_flow", leg.flow_kg_s, 0.02 * leg.flow_kg_s + 0.001, 3),
+                f"stand_{fluid}_flow": self._measure(f"stand_{fluid}_flow", leg.flow_kg_s, 0.001, 3),
                 f"stand_{fluid}_injector_pressure": self._pressure_with_roughness(
                     f"stand_{fluid}_injector_pressure", leg.injector_pa, roughness
                 ),

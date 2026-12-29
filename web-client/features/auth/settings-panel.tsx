@@ -1,10 +1,10 @@
 import type { JSX } from "@solidjs/web";
 import { createSignal, For } from "solid-js";
-import { rowClass } from "@/components/tree/row";
 import { Icon, type IconShape } from "@/components/ui/icon";
 import { BoxIcon, DataBaseIcon, PasswordIcon, UserIcon } from "@/components/ui/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SearchHeader } from "@/components/ui/search-header";
+import { TREE_ROW } from "@/components/ui/tree-row";
 import { ArchivePage } from "@/features/nodes/archive-page";
 import { DataPage } from "@/features/storage/data-page";
 import { cn } from "@/lib/cn";
@@ -46,9 +46,16 @@ export function SettingsPanel() {
           {({ id, label, icon }) => {
             const href = itemPath("settings", id);
             const isActive = () => currentPath() === href;
-            const look = () => ({ isSelected: false, isActive: isActive(), isMenuOpen: false, leadsToActive: false, dropAt: null });
             return (
-              <a href={href} aria-current={isActive() ? "page" : undefined} class={cn(rowClass(look()), "shrink-0 pl-1.5")}>
+              <a
+                href={href}
+                aria-current={isActive() ? "page" : undefined}
+                class={cn(
+                  TREE_ROW,
+                  isActive() ? "bg-surface-active text-white hover:bg-surface-hover" : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
+                  "shrink-0 pl-1.5",
+                )}
+              >
                 <Icon icon={icon} class={isActive() ? "text-white" : "text-neutral-400"} />
                 {label}
               </a>

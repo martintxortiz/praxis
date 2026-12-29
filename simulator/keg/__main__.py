@@ -17,6 +17,26 @@ from .sensors import Gauge, TankSensors
 from .simulation import KegSimulation, Valve
 
 
+FLOAT_CHANNELS: tuple[tuple[str, str], ...] = (
+    ("tank_lox_fill_pct", "%"),
+    ("tank_etoh_fill_pct", "%"),
+    ("tank_lox_pressure", "bar(a)"),
+    ("tank_etoh_pressure", "bar(a)"),
+    ("tank_lox_temperature", "°C"),
+    ("tank_etoh_temperature", "°C"),
+    ("lox_supply_rate", "g/s"),
+    ("etoh_supply_rate", "g/s"),
+    ("lox_supply_pressure", "bar"),
+    ("etoh_supply_pressure", "bar"),
+    ("lox_manifold_pressure", "bar"),
+    ("etoh_manifold_pressure", "bar"),
+    ("n2_outlet_pressure", "bar"),
+    ("purge_pressure", "bar"),
+    ("chamber_pressure", "bar"),
+    ("thrust", "N"),
+)
+
+
 @contextmanager
 def claim_device(device_id: int) -> Iterator[None]:
     path = Path(tempfile.gettempdir()) / f"praxis-keg-{device_id}.lock"
@@ -63,39 +83,29 @@ class KegRunner:
             self.simulation.close_valves()
 
     def run(self, device: Device) -> None:
-        device.create_channel("tank_lox_fill_pct", unit="%", data_type=float)
-        device.create_channel("tank_etoh_fill_pct", unit="%", data_type=float)
-        device.create_channel("tank_lox_pressure", unit="bar(a)", data_type=float)
-        device.create_channel("tank_etoh_pressure", unit="bar(a)", data_type=float)
-        device.create_channel("tank_lox_temperature", unit="°C", data_type=float)
-        device.create_channel("tank_etoh_temperature", unit="°C", data_type=float)
-        device.create_channel("lox_supply_rate", unit="g/s", data_type=float)
-        device.create_channel("etoh_supply_rate", unit="g/s", data_type=float)
-        device.create_channel("lox_supply_pressure", unit="bar", data_type=float)
-        device.create_channel("etoh_supply_pressure", unit="bar", data_type=float)
-        device.create_channel("lox_manifold_pressure", unit="bar", data_type=float)
-        device.create_channel("etoh_manifold_pressure", unit="bar", data_type=float)
-        device.create_channel("n2_outlet_pressure", unit="bar", data_type=float)
-        device.create_channel("purge_pressure", unit="bar", data_type=float)
-        device.create_channel("chamber_pressure", unit="bar", data_type=float)
-        device.create_channel("thrust", unit="N", data_type=float)
+        for name, unit in FLOAT_CHANNELS:
+            device.create_channel(name, unit=unit, data_type=float)
         outlet = Gauge(config.PRESSURE_NOISE_BAR)
         purge = Gauge(config.PRESSURE_NOISE_BAR)
         chamber = Gauge(config.PRESSURE_NOISE_BAR)
         thrust = Gauge(config.THRUST_NOISE_N)
-        device.create_channel("n2_outlet_valve_state", data_type=bool)
         nitrogen = self.simulation.nitrogen
-        device.create_command("n2_outlet_valve_cmd", data_type=bool, handler=partial(self._set_valve, nitrogen.set_outlet))
-        valves = {
-            f"{fluid}_{valve}_valve": (tank, valve)
-            for fluid, tank in (("lox", self.simulation.lox), ("etoh", self.simulation.etoh))
-            for valve in Valve
-            if valve != Valve.VENT or fluid == "lox"
-        }
-        for name, (tank, valve) in valves.items():
+        valves: list[tuple[str, Callable[[bool], None], Callable[[], bool]]] = [
+            ("n2_outlet_valve", nitrogen.set_outlet, lambda: nitrogen.opened),
+            *[
+                (
+                    f"{fluid}_{valve}_valve",
+                    partial(tank.set_valve, valve=valve),
+                    partial(tank.is_open, valve),
+                )
+                for fluid, tank in (("lox", self.simulation.lox), ("etoh", self.simulation.etoh))
+                for valve in Valve
+                if valve != Valve.VENT or fluid == "lox"
+            ],
+        ]
+        for name, apply, _ in valves:
             device.create_channel(f"{name}_state", data_type=bool)
-            handler = partial(self._set_valve, partial(tank.set_valve, valve=valve))
-            device.create_command(f"{name}_cmd", data_type=bool, handler=handler)
+            device.create_command(f"{name}_cmd", data_type=bool, handler=partial(self._set_valve, apply))
 
         last_sample = self._previous
         while True:
@@ -122,8 +132,7 @@ class KegRunner:
                         "purge_pressure": purge.read(nitrogen.pressure_bar, elapsed),
                         "chamber_pressure": chamber.read(config.DEMO_CHAMBER_BAR if demo else 0.0, elapsed),
                         "thrust": thrust.read(config.DEMO_THRUST_N if demo else 0.0, elapsed),
-                        "n2_outlet_valve_state": nitrogen.opened,
-                        **{f"{name}_state": tank.is_open(valve) for name, (tank, valve) in valves.items()},
+                        **{f"{name}_state": is_open() for name, _, is_open in valves},
                     }
                 )
             time.sleep(config.SAMPLE_INTERVAL_SECONDS)

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
+
+from simulator._validate import require_name, require_nonnegative, require_positive
 
 AMBIENT_PRESSURE_PA = 101_325.0
 AMBIENT_TEMPERATURE_K = 293.15
@@ -17,39 +18,21 @@ AIR_MOLAR_MASS_KG_MOL = 0.0289647
 class Fluid:
     name: str
     density_kg_m3: float
-    bulk_modulus_pa: float
     viscosity_pa_s: float
     temperature_k: float = AMBIENT_TEMPERATURE_K
-    molar_mass_kg_mol: float | None = None
     vapor_pressure_pa: float = 0.0
 
     def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("Fluid name must be non-empty.")
-        if not math.isfinite(self.density_kg_m3) or self.density_kg_m3 <= 0.0:
-            raise ValueError("Fluid density must be positive and finite.")
-        if not math.isfinite(self.bulk_modulus_pa) or self.bulk_modulus_pa <= 0.0:
-            raise ValueError("Fluid bulk modulus must be positive and finite.")
-        if not math.isfinite(self.viscosity_pa_s) or self.viscosity_pa_s <= 0.0:
-            raise ValueError("Fluid viscosity must be positive and finite.")
-        if not math.isfinite(self.temperature_k) or self.temperature_k <= 0.0:
-            raise ValueError("Fluid temperature must be above absolute zero.")
-        if self.molar_mass_kg_mol is not None and (
-            not math.isfinite(self.molar_mass_kg_mol) or self.molar_mass_kg_mol <= 0.0
-        ):
-            raise ValueError("Molar mass must be positive and finite when provided.")
-        if not math.isfinite(self.vapor_pressure_pa) or self.vapor_pressure_pa < 0.0:
-            raise ValueError("Vapor pressure must be nonnegative and finite.")
-
-    @property
-    def is_gas(self) -> bool:
-        return self.molar_mass_kg_mol is not None
+        require_name(self.name, "Fluid name")
+        require_positive(self.density_kg_m3, "Fluid density")
+        require_positive(self.viscosity_pa_s, "Fluid viscosity")
+        require_positive(self.temperature_k, "Fluid temperature")
+        require_nonnegative(self.vapor_pressure_pa, "Vapor pressure")
 
 
 WATER = Fluid(
     name="water",
     density_kg_m3=998.2,
-    bulk_modulus_pa=2.15e9,
     viscosity_pa_s=1.002e-3,
     temperature_k=AMBIENT_TEMPERATURE_K,
     vapor_pressure_pa=2_339.0,

@@ -10,21 +10,25 @@ import { channelDrag, type DraggedChannel } from "@/features/channels/drag";
 import { assetDrag, createAsset, type DraggedAsset } from "@/features/schematic/assets";
 import { ChannelWatch } from "@/features/schematic/canvas/channel-watch";
 import { titleOf } from "@/features/schematic/canvas/canvas-contents";
+import { CLICK_TOLERANCE, screenDistance, trackDrag } from "@/features/schematic/canvas/drag";
+import type { Control } from "@/features/schematic/canvas/pick";
 import { acceptsPaste, editorShortcut } from "@/features/schematic/canvas/shortcuts";
 import { readClipboard } from "@/features/schematic/editing/blueprint";
 import type { SchematicEditor } from "@/features/schematic/editing/editor";
+import { wheelZoomFactor } from "@/features/schematic/editing/viewport";
 import type { EditorView } from "@/features/schematic/editor-view";
 import { createWidget, type GridLayout } from "@/features/schematic/model/document";
 import type { Point, Rect } from "@/features/schematic/model/geometry";
 import { loadFont } from "@/features/schematic/model/text";
-import { sendFromSchematic } from "@/features/schematic/send-command";
+import type { CommandRequest } from "@/features/schematic/widgets/command";
 import { defaultTitle, MAX_CURVES, withChannels, withNewCurve } from "@/features/schematic/widgets/chart";
+import { ChartTime } from "@/features/schematic/widgets/chart-time";
 import type { Widget } from "@/features/schematic/widgets/registry";
 import { subscribeTheme } from "@/lib/theme";
 import { lowestBy } from "@/lib/values";
 import { TileCanvas } from "./tile-canvas";
 
-export const TILE = "tile";
+const TILE = "tile";
 const ORIGIN: Point = { x: 0, y: 0 };
 const SAVE_DELAY_MS = 250;
 
@@ -36,9 +40,16 @@ export const tileTitle = (widget: Widget) => widget.label || (widget.kind === "c
 
 export class GridView implements EditorView {
   readonly editor: SchematicEditor;
+  send?: (request: CommandRequest) => void;
   private api: DockviewApi | null = null;
   private readonly tiles = new Map<string, TileCanvas>();
   private readonly channels = new ChannelWatch(() => this.redraw());
+  private readonly chartTime = new ChartTime(
+    () => this.redraw(),
+    () => this.watchChannels(),
+  );
+  private pointed: { readonly id: string; readonly point: Point } | null = null;
+  private hasDragged = false;
   private shown: GridLayout | undefined;
   private isRearranged = false;
   private place: AddPanelPositionOptions | undefined;
@@ -48,7 +59,7 @@ export class GridView implements EditorView {
     this.editor = editor;
   }
 
-  attach(api: DockviewApi) {
+  mount(api: DockviewApi, element: HTMLElement, ask: Ask): () => void {
     this.api = api;
     api.onDidMutateLayout(({ origin }) => {
       if (origin === "user") this.store("own step");
@@ -68,11 +79,9 @@ export class GridView implements EditorView {
       const transfer = event.nativeEvent instanceof DragEvent ? event.nativeEvent.dataTransfer : null;
       if (transfer && (assetDrag.isIn(transfer) || channelDrag.isIn(transfer))) event.accept();
     });
+    api.onDidDrop((event) => this.drop(event, ask));
     this.load();
-    this.sync();
-  }
 
-  mount(element: HTMLElement, ask: Ask): () => void {
     const listening = new AbortController();
     const { signal } = listening;
     element.addEventListener("pointerdown", (e) => this.watchResize(e), { capture: true, signal });
@@ -97,9 +106,11 @@ export class GridView implements EditorView {
       listening.abort();
       stopWatchingEditor();
       stopWatchingTheme();
+      this.chartTime.leave();
       this.channels.stop();
       if (this.frame !== null) cancelAnimationFrame(this.frame);
       this.frame = null;
+      this.api = null;
       this.editor.flush();
     };
   }
@@ -126,6 +137,7 @@ export class GridView implements EditorView {
     if (!api) return;
     const { document, isEditing } = this.editor.getState();
     const { widgets, layout } = document;
+    if (isEditing) this.chartTime.resetRange();
     if (layout !== this.shown) this.load();
     const ids = new Set(widgets.map(({ id }) => id));
     for (const panel of api.panels) if (!ids.has(panel.id)) api.removePanel(panel);
@@ -133,10 +145,14 @@ export class GridView implements EditorView {
       const panel = api.getPanel(widget.id) ?? this.addTile(api, widget.id);
       if (panel.title !== tileTitle(widget)) panel.api.setTitle(tileTitle(widget));
     }
-    this.channels.update(widgets);
+    this.watchChannels();
     this.redraw();
     if (this.isRearranged && isEditing) this.store("same step");
   };
+
+  private watchChannels() {
+    this.channels.update(this.editor.getState().document.widgets, this.chartTime.liveRanges);
+  }
 
   private addTile(api: DockviewApi, id: string) {
     const { place } = this;
@@ -187,7 +203,7 @@ export class GridView implements EditorView {
     if (widget) this.add([widget], place);
   }
 
-  drop({ nativeEvent, position, group }: DockviewDidDropEvent, ask: Ask) {
+  private drop({ nativeEvent, position, group }: DockviewDidDropEvent, ask: Ask) {
     const transfer = nativeEvent instanceof DragEvent ? nativeEvent.dataTransfer : null;
     if (!transfer) return;
     const direction = positionToDirection(position);
@@ -227,10 +243,14 @@ export class GridView implements EditorView {
 
   mountTile(id: string, canvas: HTMLCanvasElement): () => void {
     const tile = new TileCanvas(canvas, () => this.drawTile(id));
+    const onWheel = (e: WheelEvent) => this.wheel(id, e);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
     this.tiles.set(id, tile);
     return () => {
+      canvas.removeEventListener("wheel", onWheel);
       tile.stop();
       if (this.tiles.get(id) === tile) this.tiles.delete(id);
+      if (this.pointed?.id === id) this.pointed = null;
     };
   }
 
@@ -241,6 +261,7 @@ export class GridView implements EditorView {
   private readonly redraw = () => {
     this.frame ??= requestAnimationFrame(() => {
       this.frame = null;
+      this.chartTime.startFrame(this.editor.getState().isEditing ? null : this.pointed);
       for (const id of this.tiles.keys()) this.drawTile(id);
     });
   };
@@ -249,7 +270,7 @@ export class GridView implements EditorView {
 
   private drawTile(id: string) {
     const widget = this.widget(id);
-    if (widget) this.tiles.get(id)?.draw(widget, this.editor.getState().isEditing);
+    if (widget) this.tiles.get(id)?.draw(widget, this.editor.getState().isEditing, this.chartTime);
   }
 
   movePointer(id: string, pointer: Point | null) {
@@ -258,16 +279,63 @@ export class GridView implements EditorView {
     if (!tile || !widget) return;
     tile.pointer = pointer;
     const isPressable = pointer !== null && !this.editor.getState().isEditing && tile.controlAt(widget, pointer) !== undefined;
+    this.pointed = pointer && !isPressable ? { id, point: pointer } : null;
     tile.canvas.style.cursor = isPressable ? "pointer" : "";
     this.redraw();
   }
 
-  press(id: string, point: Point) {
+  private canMoveTime(id: string) {
+    const widget = this.widget(id);
+    return widget?.kind === "chart" && !widget.hasFixedTime && widget.timeWindow === "sliding";
+  }
+
+  startDrag(id: string, start: MouseEvent) {
+    this.hasDragged = false;
+    this.movePointer(id, { x: start.offsetX, y: start.offsetY });
+    if (start.button !== 0 || this.pointed?.id !== id || this.editor.getState().isEditing) return;
+    const { chartTime } = this;
+    const { point } = this.pointed;
+    chartTime.stopMeasuring();
+    const measure = start.shiftKey ? chartTime.measure(id, point) : null;
+    const drag = measure ? { move: measure, cancel: () => chartTime.stopMeasuring() } : this.canMoveTime(id) ? chartTime.pan(id, point) : null;
+    if (!drag) return;
+    const stop = trackDrag(start, {
+      move: (pointer) => {
+        this.hasDragged ||= screenDistance(start, pointer) > CLICK_TOLERANCE;
+        if (this.hasDragged) drag.move(point.x + pointer.clientX - start.clientX);
+      },
+      drop: () => stop(),
+      cancel: () => {
+        stop();
+        if (this.hasDragged) drag.cancel();
+      },
+    });
+  }
+
+  wheel(id: string, e: WheelEvent) {
+    if (this.editor.getState().isEditing || !this.canMoveTime(id)) return;
+    e.preventDefault();
+    this.chartTime.zoom(id, { x: e.offsetX, y: e.offsetY }, wheelZoomFactor(e));
+  }
+
+  click(id: string, point: Point) {
+    if (!this.hasDragged) this.press(id, point);
+  }
+
+  doubleClick() {
+    if (this.pointed) this.chartTime.reset();
+  }
+
+  pressControl(id: string, control: Control) {
+    if (this.editor.getState().isEditing) return;
+    if ("send" in control) this.send?.(control.send);
+    else this.editor.edit(control.change, new Set([id]));
+  }
+
+  private press(id: string, point: Point) {
     const widget = this.widget(id);
     const control = widget && !this.editor.getState().isEditing ? this.tiles.get(id)?.controlAt(widget, point) : undefined;
-    if (!control) return;
-    if ("send" in control) sendFromSchematic(control.send);
-    else this.editor.edit(control.change, new Set([id]));
+    if (control) this.pressControl(id, control);
   }
 
   controlsOf(widget: Widget) {
@@ -282,6 +350,7 @@ export class GridView implements EditorView {
   }
 
   private handleKey(e: KeyboardEvent) {
+    if (e.key === "Escape") this.chartTime.stopMeasuring();
     const action = editorShortcut(this.editor, e);
     if (!action) return;
     e.preventDefault();

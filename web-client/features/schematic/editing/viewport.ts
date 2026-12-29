@@ -43,11 +43,17 @@ export function fitTo(bounds: Rect, { width, height }: Size, { padding, maxScale
   return centerOn({ x: 0, y: 0, scale }, { width, height }, centerOf(bounds));
 }
 
+export const lineHeightOf = ({ deltaMode }: WheelEvent) =>
+  deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
+
+export const wheelZoomFactor = (wheel: WheelEvent, perPixel = 0.002) =>
+  Math.exp(clamp(wheel.deltaY * lineHeightOf(wheel), -300, 300) * perPixel);
+
 export function applyWheel(viewport: Viewport, wheel: WheelEvent, pointer: Point): Viewport {
-  const lineHeight = wheel.deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : wheel.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
+  const lineHeight = lineHeightOf(wheel);
   if (wheel.shiftKey || wheel.ctrlKey || wheel.metaKey) {
     const delta = (Math.abs(wheel.deltaY) >= Math.abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX) * lineHeight;
     return wheel.shiftKey ? { ...viewport, y: viewport.y - delta } : { ...viewport, x: viewport.x - delta };
   }
-  return zoomBy(viewport, Math.exp(-clamp(wheel.deltaY * lineHeight, -300, 300) * 0.0009), pointer);
+  return zoomBy(viewport, wheelZoomFactor(wheel, -0.0009), pointer);
 }

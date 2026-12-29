@@ -8,7 +8,9 @@ import { focusedControl } from "./menu";
 import { MessageDetails, MessageIcon, MessageText, type Message } from "./message";
 import { OverflowText } from "./overflow-text";
 import { Spinner } from "./spinner";
-import { BUTTON, FADE, FOCUS_RING } from "./styles";
+import { BUTTON, FOCUS_RING } from "./styles";
+
+const FADE = "transition-opacity duration-100 starting:opacity-0 data-[closed]:opacity-0";
 
 export interface DialogProps {
   readonly isOpen: boolean;

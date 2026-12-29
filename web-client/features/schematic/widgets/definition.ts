@@ -31,11 +31,17 @@ export interface WidgetDefinition<K extends string, F extends FieldSet> {
   draw(painter: Painter, widget: WidgetFrom<K, F>, rect: Rect): void;
   outsideLabel?(widget: WidgetFrom<K, F>, rect: Rect): Badge | null;
   controls?(widget: WidgetFrom<K, F>, rect: Rect): readonly WidgetControl<FieldPatch<F>>[];
-  afterEdit?(before: WidgetFrom<K, F>, after: WidgetFrom<K, F>, patch: Readonly<Record<string, unknown>>): Partial<WidgetBase>;
+  afterEdit?(before: WidgetFrom<K, F>, after: WidgetFrom<K, F>, patch: Readonly<Record<string, unknown>>): Partial<WidgetFrom<K, F>>;
+  // The closest size on the grid, for a widget whose shape is its own.
+  fitToSteps?(widget: WidgetFrom<K, F>, size: Size): Partial<WidgetFrom<K, F>> & Size;
   isUsable?(widget: WidgetFrom<K, F>): boolean;
   readonly locksAspect?: boolean;
   portRadius?(widget: WidgetFrom<K, F>): number;
   portPosition?(widget: WidgetFrom<K, F>, side: Side): number;
+  // How far a pipe goes on inside the frame.
+  portInset?(widget: WidgetFrom<K, F>, side: Side): number;
+  // The sides that pipes lead to when the user points at the widget itself. The default is every side.
+  pipeSides?(widget: WidgetFrom<K, F>): readonly Side[];
 }
 
 export type WidgetOf<D> = D extends WidgetDefinition<infer K, infer F> ? WidgetFrom<K, F> : never;

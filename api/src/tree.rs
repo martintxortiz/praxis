@@ -11,9 +11,6 @@ use crate::{
 };
 
 pub async fn add_devices(connection: &mut PgConnection, devices: &HashSet<DeviceId>) -> sqlx::Result<bool> {
-    if devices.is_empty() {
-        return Ok(false);
-    }
     let ids: Vec<String> = devices.iter().map(DeviceId::to_string).collect();
     let known: HashSet<String> = sqlx::query_scalar("SELECT content->>'key' FROM node WHERE type = 'DEVICE' AND content->>'key' = ANY($1)")
         .bind(&ids)
@@ -112,25 +109,48 @@ pub async fn update_channels(
 
 pub async fn update_commands(connection: &mut PgConnection, device: DeviceId, commands: &Commands) -> sqlx::Result<bool> {
     let id = device.to_string();
-    let existing: Vec<Node> =
-        sqlx::query_as("SELECT * FROM node WHERE type = 'COMMAND' ORDER BY id FOR NO KEY UPDATE").fetch_all(&mut *connection).await?;
+    let keys: Vec<&str> = commands.keys().map(ChannelKey::as_str).collect();
+    let existing: Vec<Node> = sqlx::query_as(
+        "SELECT * FROM node WHERE type = 'COMMAND' OR (type IN ('DATA', 'VIRTUAL') AND content->>'key' = ANY($1)) ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(keys)
+    .fetch_all(&mut *connection)
+    .await?;
     let mut missing: HashMap<&ChannelKey, DataType> = commands.iter().map(|(key, data_type)| (key, *data_type)).collect();
     let mut changed = Vec::new();
     for mut node in existing {
+        if node.node_type != NodeType::Command {
+            if let Some(key) = node.content.get("key").and_then(Json::as_str) {
+                missing.remove(key);
+                tracing::warn!("Device {id} cannot register command {key} because a measurement uses that key");
+            }
+            continue;
+        }
+        let command = node.content.get("key").and_then(Json::as_str).and_then(|key| commands.get_key_value(key));
+        let has_own = node
+            .content
+            .get("devices")
+            .and_then(Json::as_array)
+            .is_some_and(|devices| devices.iter().filter_map(Json::as_str).any(|other| other == id));
+        if command.is_none() && !has_own {
+            continue;
+        }
         let before = node.content.clone();
-        let listed = before.get("devices").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str);
-        let (own, others): (Vec<&str>, Vec<&str>) = listed.partition(|other| *other == id);
-        let command = before.get("key").and_then(Json::as_str).and_then(|key| commands.get_key_value(key));
+        let mut devices: Vec<&str> = before
+            .get("devices")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .filter(|other| *other != id)
+            .collect();
         if let Some((key, data_type)) = command {
             missing.remove(key);
-            let mut devices = others;
             devices.push(&id);
             devices.sort_unstable();
             node.content.insert("type".into(), data_type.as_str().into());
-            node.content.insert("devices".into(), devices.into());
-        } else if !own.is_empty() {
-            node.content.insert("devices".into(), others.into());
         }
+        node.content.insert("devices".into(), devices.into());
         if node.content != before {
             node.updated_at = nodes::now();
             changed.push(node);

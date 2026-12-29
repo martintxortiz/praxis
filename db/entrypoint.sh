@@ -16,9 +16,13 @@ if [ "${1:-}" = "postgres" ] && [ -s "${PGDATA}/PG_VERSION" ]; then
         pg_ctl -D "$PGDATA" -o "-c listen_addresses='' -p ${PGPORT:-5432}" -w start
         trap 'pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null 2>&1 || true' EXIT
 
+        local_psql() {
+            PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc "$@"
+        }
+
         admin_user=""
         for candidate in "$POSTGRES_USER" praxis postgres; do
-            if [ -n "$candidate" ] && PGHOST='' PGHOSTADDR='' psql --no-password --no-psqlrc -U "$candidate" -d postgres -c "SELECT 1" >/dev/null 2>&1; then
+            if [ -n "$candidate" ] && local_psql -U "$candidate" -d postgres -c "SELECT 1" >/dev/null 2>&1; then
                 admin_user="$candidate"
                 break
             fi
@@ -29,34 +33,29 @@ if [ "${1:-}" = "postgres" ] && [ -s "${PGDATA}/PG_VERSION" ]; then
             exit 1
         fi
 
-        role_exists="$(PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc -U "$admin_user" -d postgres --tuples-only --no-align --set=user="$POSTGRES_USER" <<-'EOSQL'
+        role_exists="$(local_psql -U "$admin_user" -d postgres --tuples-only --no-align --set=user="$POSTGRES_USER" <<-'EOSQL'
 SELECT 1 FROM pg_roles WHERE rolname = :'user';
 EOSQL
         )"
+        role_action="CREATE"
         if [ "$role_exists" = "1" ]; then
-            PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc -U "$admin_user" -d postgres \
-                --set=user="$POSTGRES_USER" --set=pass="$POSTGRES_PASSWORD" <<-'EOSQL'
-ALTER ROLE :"user" WITH LOGIN SUPERUSER PASSWORD :'pass';
-EOSQL
-        else
-            PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc -U "$admin_user" -d postgres \
-                --set=user="$POSTGRES_USER" --set=pass="$POSTGRES_PASSWORD" <<-'EOSQL'
-CREATE ROLE :"user" WITH LOGIN SUPERUSER PASSWORD :'pass';
-EOSQL
+            role_action="ALTER"
         fi
+        local_psql -U "$admin_user" -d postgres --set=user="$POSTGRES_USER" --set=pass="$POSTGRES_PASSWORD" <<-EOSQL
+$role_action ROLE :"user" WITH LOGIN SUPERUSER PASSWORD :'pass';
+EOSQL
 
-        db_exists="$(PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc -U "$admin_user" -d postgres --tuples-only --no-align --set=db="$POSTGRES_DB" <<-'EOSQL'
+        db_exists="$(local_psql -U "$admin_user" -d postgres --tuples-only --no-align --set=db="$POSTGRES_DB" <<-'EOSQL'
 SELECT 1 FROM pg_database WHERE datname = :'db';
 EOSQL
         )"
         if [ "$db_exists" != "1" ]; then
-            PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc -U "$admin_user" -d postgres \
-                --set=db="$POSTGRES_DB" --set=user="$POSTGRES_USER" <<-'EOSQL'
+            local_psql -U "$admin_user" -d postgres --set=db="$POSTGRES_DB" --set=user="$POSTGRES_USER" <<-'EOSQL'
 CREATE DATABASE :"db" OWNER :"user";
 EOSQL
         fi
 
-        PGHOST='' PGHOSTADDR='' psql -v ON_ERROR_STOP=1 --no-password --no-psqlrc -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<-'EOSQL'
+        local_psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<-'EOSQL'
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 EOSQL
 

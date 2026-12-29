@@ -1,11 +1,14 @@
 import uPlot from "uplot";
 import { lowestBy } from "../../../lib/values.ts";
 import type { ChannelHistory } from "../../channels/history.ts";
+import { formatTelemetry } from "../../channels/telemetry.ts";
+import { clockOrigin, clockTime } from "../../timeline/labels.ts";
+import type { Clock } from "../../timeline/timeline.ts";
 import type { Rect } from "../model/geometry.ts";
 import { canvasColors } from "../model/style.ts";
 import { fontOf } from "../model/text.ts";
 import type { Painter } from "./painter.ts";
-import { STEPS, decimalsOf, stableRange, type Range } from "./plot-scale.ts";
+import { STEPS, TIME_STEPS_MS, decimalsOf, markedStep, stableRange, wholeSteps, type Range } from "./plot-scale.ts";
 
 export const CURVES = ["linear", "smooth", "step"] as const;
 
@@ -18,10 +21,13 @@ export interface PlotCurve {
 }
 
 interface PlotStyle {
+  readonly clock: Clock;
   readonly limits: Range | null;
+  readonly isSwitch: boolean;
   readonly unit: string;
   readonly fontSize: number;
   readonly padX: number;
+  readonly valueRoom: number;
 }
 
 const MIN_DOT = 3;
@@ -30,8 +36,13 @@ const MAX_DECIMALS = 12;
 const EXPAND_NULLS = 2;
 const CHAR_WIDTH = 0.6;
 const TIME_LENGTH = "00:00:00".length;
+const FINE_TIME_LENGTH = "00:00:00.000".length;
+const FINE_RANGE_MS = 5000;
+const FINE_TIME_STEPS_MS = [1, 5, 10, 50, 100, 500];
+const AXIS_GAP = 0.7;
 const MIN_VALUE_LENGTH = 4;
-const TIME_STEPS_MS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((seconds) => seconds * 1000);
+// The room above TRUE and below FALSE, so that the line does not touch the edges.
+const SWITCH_RANGE: Range = [-0.1, 1.1];
 
 const MAX_PIXELS = 4096;
 const ZOOM_REDRAW_MS = 250;
@@ -46,26 +57,25 @@ interface Drawn {
 }
 
 interface Shown {
+  range: number;
   version: number;
   end: number;
   values: Range | null;
+  valueRoom: number;
 }
 
 export interface PlacedPlot {
+  readonly range: number;
   readonly inside: Rect;
   readonly timeAt: (x: number) => number;
   readonly xOf: (time: number) => number;
   readonly yOf: (value: number) => number;
   readonly decimals: number;
+  // The width that the values of this chart need, without the room for those of other charts.
+  readonly valueRoom: number;
 }
 
 const plots = new WeakMap<ChannelHistory, Map<string, Drawn>>();
-
-function endOf(curves: readonly PlotCurve[]): number {
-  const histories = curves.map(({ history }) => history);
-  const withClock = histories.filter(({ hasClock }) => hasClock);
-  return Math.max(...(withClock.length > 0 ? withClock : histories).map((history) => history.now()));
-}
 
 const versionOf = (curves: readonly PlotCurve[]) => curves.reduce((sum, { history }) => sum + history.version, 0);
 
@@ -75,7 +85,15 @@ const dataOf = (curves: readonly PlotCurve[]) =>
     curves.map(() => [0, EXPAND_NULLS]),
   );
 
-export function drawPlot({ ctx, scale: zoom }: Painter, id: string, curves: readonly PlotCurve[], area: Rect, style: PlotStyle): PlacedPlot | null {
+export function drawPlot(
+  { ctx, scale: zoom }: Painter,
+  id: string,
+  curves: readonly PlotCurve[],
+  range: number,
+  newest: number,
+  area: Rect,
+  style: PlotStyle,
+): PlacedPlot | null {
   const { devicePixelRatio } = window;
   const scale = Math.min(zoom, MAX_PIXELS / devicePixelRatio / Math.max(area.width, area.height));
   const size = { width: Math.round(area.width * scale), height: Math.round(area.height * scale) };
@@ -85,21 +103,28 @@ export function drawPlot({ ctx, scale: zoom }: Painter, id: string, curves: read
   const ofHistory = plots.get(first) ?? new Map<string, Drawn>();
   plots.set(first, ofHistory);
   const colors = canvasColors();
+  const timeLength = range < FINE_RANGE_MS ? FINE_TIME_LENGTH : TIME_LENGTH;
   const looks = curves.map(({ lineColor, lineWidth, curve, maxGap }) => [lineColor, lineWidth, curve, maxGap]);
-  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, looks, colors.muted, colors.grid]);
+  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, timeLength, looks, colors.muted, colors.grid]);
   let drawn = ofHistory.get(id);
   const isSame = drawn?.look === look && curves.every(({ history }, i) => history === drawn?.curves[i].history);
   const isZooming = drawn !== undefined && drawn.scale !== scale && performance.now() - drawn.drawnAt < ZOOM_REDRAW_MS;
   if (!drawn || !isSame || (drawn.scale !== scale && !isZooming)) {
-    const shown: Shown = { version: versionOf(curves), end: endOf(curves), values: drawn?.shown.values ?? null };
-    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style, colors) };
+    // Release the previous offscreen canvas GPU backing store immediately before GC.
+    if (drawn) {
+      drawn.plot.ctx.canvas.width = 0;
+      drawn.plot.ctx.canvas.height = 0;
+    }
+    const shown: Shown = { range, version: versionOf(curves), end: newest, values: drawn?.shown.values ?? null, valueRoom: 0 };
+    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style, timeLength, colors) };
     ofHistory.set(id, drawn);
   }
   const { plot, shown } = drawn;
-  const timePerPixel = first.range / Math.max(1, plot.bbox.width);
-  const end = Math.floor(endOf(curves) / timePerPixel) * timePerPixel;
+  const timePerPixel = range / Math.max(1, plot.bbox.width);
+  const end = Math.floor(newest / timePerPixel) * timePerPixel;
   const version = versionOf(curves);
-  if (end !== shown.end || version !== shown.version) {
+  if (range !== shown.range || end !== shown.end || version !== shown.version) {
+    shown.range = range;
     shown.end = end;
     shown.version = version;
     plot.batch(() => plot.setData(dataOf(curves)));
@@ -118,11 +143,13 @@ export function drawPlot({ ctx, scale: zoom }: Painter, id: string, curves: read
   const inside = { x: area.x + bbox.left / pixels, y: area.y + bbox.top / pixels, width: bbox.width / pixels, height: bbox.height / pixels };
   const { min = 0, max = 1 } = plot.scales.y;
   return {
+    range,
     inside,
-    timeAt: (x) => shown.end - first.range * (1 - (x - inside.x) / inside.width),
+    timeAt: (x) => shown.end - range * (1 - (x - inside.x) / inside.width),
     xOf: (time) => area.x + plot.valToPos(time, "x", true) / pixels,
     yOf: (value) => area.y + plot.valToPos(value, "y", true) / pixels,
     decimals: Math.min(MAX_DECIMALS, decimalsOf((max - min) / 100)),
+    valueRoom: shown.valueRoom,
   };
 }
 
@@ -132,17 +159,21 @@ function createPlot(
   size: { width: number; height: number },
   scale: number,
   style: PlotStyle,
+  timeLength: number,
   colors: { readonly muted: string; readonly grid: string },
 ): uPlot {
   const fontSize = Math.max(1, Math.round(style.fontSize * scale));
   const padX = style.padX * scale;
   const charWidth = CHAR_WIDTH * fontSize;
-  const timeWidth = TIME_LENGTH * charWidth;
-  const axis = { stroke: colors.muted, font: fontOf(fontSize), gap: fontSize * 0.7, ticks: { show: false }, grid: { stroke: colors.grid, width: 1 } };
+  const { clock } = style;
+  const timeWidth = (timeLength + (clock.mode === "mission" ? 3 : 0)) * charWidth;
+  const isFine = timeLength === FINE_TIME_LENGTH;
+  const axis = { stroke: colors.muted, font: fontOf(fontSize), gap: fontSize * AXIS_GAP, ticks: { show: false }, grid: { stroke: colors.grid, width: 1 } };
 
   const formatTimes = (plot: uPlot, times: number[]) =>
-    times.map((time) => (plot.valToPos(time, "x") - timeWidth / 2 < -padX / 2 ? null : formatTime(time)));
+    times.map((time) => (plot.valToPos(time, "x") - timeWidth / 2 < -padX / 2 ? null : clockTime(time, clock, timeLength)));
 
+  const timeSteps = isFine ? [...FINE_TIME_STEPS_MS, ...TIME_STEPS_MS] : TIME_STEPS_MS;
   const options: uPlot.Options = {
     ...size,
     ms: 1,
@@ -150,20 +181,40 @@ function createPlot(
     cursor: { show: false },
     padding: [fontSize, padX, 0, padX],
     scales: {
-      x: { range: () => [shown.end - curves[0].history.range, shown.end] },
+      x: { range: () => [shown.end - shown.range, shown.end] },
       y: {
-        range: (_, min, max) => style.limits ?? (min === null || max === null ? [null, null] : (shown.values = stableRange(shown.values, min, max))),
+        range: (_, min, max) => {
+          if (style.isSwitch) return SWITCH_RANGE;
+          return style.limits ?? (min === null || max === null ? [null, null] : (shown.values = stableRange(shown.values, min, max)));
+        },
       },
     },
     axes: [
-      { ...axis, size: fontSize * 2, space: timeWidth * 1.6, incrs: TIME_STEPS_MS, splits: wholeSteps, values: formatTimes },
+      {
+        ...axis,
+        size: fontSize * 2,
+        space: timeWidth * 1.6,
+        incrs: timeSteps,
+        splits: (_plot, _axis, min, max, step) => {
+          // Align ticks with the selected clock, even when T0 falls between seconds.
+          const origin = clockOrigin(clock, min);
+          return wholeSteps(min - origin, max - origin, markedStep(step, max - min, timeSteps)).map((tick) => tick + origin);
+        },
+        values: formatTimes,
+      },
       {
         ...axis,
         side: 1,
-        size: (_, values) => Math.max(MIN_VALUE_LENGTH, ...(values ?? []).map((value) => value.length)) * charWidth + axis.gap,
+        size: (_, values) => {
+          const length = Math.max(MIN_VALUE_LENGTH, ...(values ?? []).map((value) => value.length));
+          shown.valueRoom = (length * CHAR_WIDTH + AXIS_GAP) * style.fontSize;
+          return Math.max(shown.valueRoom, style.valueRoom) * scale;
+        },
         space: fontSize * 2.5,
         incrs: STEPS,
-        values: (_, values, _axis, _space, step) => values.map((value) => value.toFixed(decimalsOf(step)) + style.unit),
+        ...(style.isSwitch && { splits: [0, 1] }),
+        values: (_, values, _axis, _space, step) =>
+          values.map((value) => (style.isSwitch ? formatTelemetry(value === 1) : value.toFixed(decimalsOf(step)) + style.unit)),
       },
     ],
     series: [
@@ -201,10 +252,25 @@ export const isolatedSamples = (samples: Samples, maxGap: number): number[] =>
 
 export function sampleAt(samples: Samples & { readonly step: number }, time: number, maxGap: number): { time: number; value: number } | null {
   const { times, values, step } = samples;
-  const next = times.findIndex((other) => other >= time);
+  const next = firstFrom(times, time);
   const reach = isBroken(samples, next, maxGap) ? step * DOT_REACH : Infinity;
-  const measured = values.flatMap((value, i) => (value === null ? [] : [{ time: times[i], value }]));
+  let before = next - 1;
+  let after = next;
+  while (before >= 0 && values[before] === null) before--;
+  while (after < times.length && values[after] === null) after++;
+  const measured = [before, after].flatMap((i) => (values[i] === undefined || values[i] === null ? [] : [{ time: times[i], value: values[i] }]));
   return lowestBy(measured, (sample) => Math.abs(sample.time - time), reach) ?? null;
+}
+
+function firstFrom(times: readonly number[], time: number): number {
+  let low = 0;
+  let high = times.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (times[middle] < time) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 function addTimeGaps(plot: uPlot, { times, values }: Samples, maxGap: number, gaps: uPlot.Series.Gaps) {
@@ -219,16 +285,4 @@ function addTimeGaps(plot: uPlot, { times, values }: Samples, maxGap: number, ga
 function pathsOf(curve: PlotCurve["curve"]): uPlot.Series.PathBuilder {
   const { linear, spline, stepped } = uPlot.paths;
   return curve === "smooth" ? spline!() : curve === "step" ? stepped!({ align: 1 }) : linear!();
-}
-
-function wholeSteps(_plot: uPlot, _axis: number, min: number, max: number, step: number): number[] {
-  const first = Math.ceil(min / step);
-  return Array.from({ length: Math.max(0, Math.floor(max / step) - first + 1) }, (_, i) => (first + i) * step);
-}
-
-const twoDigits = (value: number) => String(value).padStart(2, "0");
-
-function formatTime(time: number): string {
-  const date = new Date(time);
-  return [date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()].map(twoDigits).join(":");
 }

@@ -1,16 +1,18 @@
 import { alphaOf } from "../../../lib/color.ts";
+import { clamp } from "../../../lib/values.ts";
 import { draggableSegments } from "../editing/segments.ts";
-import { visibleArea } from "../editing/viewport.ts";
+import { visibleArea, type Viewport } from "../editing/viewport.ts";
 import { canConnect, isTap, reconnected, sameEnd, type Connection, type ConnectionEnd } from "../model/connection.ts";
-import { boundsOf, distance, growRect, pointAlongLine, pointInRect, pointOn, type Point, type Rect } from "../model/geometry.ts";
+import { boundsOf, distance, growRect, pointAlongLine, pointInRect, pointOn, type Point, type Rect, type Size } from "../model/geometry.ts";
 import { attachEnd, junctions, widgetPorts } from "../model/ports.ts";
+import { STEP, snapToGrid } from "../model/steps.ts";
 import { SCREEN, canvasColors } from "../model/style.ts";
 import { routeToPoint } from "../routing/router.ts";
 import { routeConnection } from "../routing/routes.ts";
 import { Painter, layoutBadge } from "../widgets/painter.ts";
-import { definitionOf } from "../widgets/registry.ts";
-import { isStale, sourcesOf } from "../widgets/source.ts";
-import type { CanvasView } from "./canvas-view.ts";
+import { definitionOf, rectOf, type Widget } from "../widgets/registry.ts";
+import { hasStaleSource } from "../widgets/source.ts";
+import type { CanvasView, Readout } from "./canvas-view.ts";
 import { drawingOrder, reshapableConnection } from "./pick.ts";
 
 const LINE_WIDTH = 1.5;
@@ -22,7 +24,10 @@ const PORT_DISPLAY_REACH = 140;
 const ACCENT_TRANSPARENT = { guide: "rgba(50, 93, 205, 0.9)", segment: "rgba(50, 93, 205, 0.45)", marquee: "rgba(50, 93, 205, 0.12)" };
 const WHITE = "#ffffff";
 const FOCUS_DISTANCE = 7;
-const FOCUS_WIDTH = 1.5;
+const READOUT_GAP = 10;
+const READOUT_MARGIN = 4;
+const GRID_LINE = { minSpacing: STEP };
+const ARRIVING_OPACITY = 0.6;
 const STALE_RING = { gap: 3, width: 2, dotSpacing: 4 };
 
 export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
@@ -39,9 +44,11 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = colors.surface;
   ctx.fillRect(0, 0, width, height);
+  if (editor.getState().isEditing && snapToGrid.isOn()) drawSteps(ctx, viewport, size, pixelRatio, width, height);
   ctx.setTransform(pixelRatio * scale, 0, 0, pixelRatio * scale, pixelRatio * viewport.x, pixelRatio * viewport.y);
 
-  const painter = new Painter(ctx, scale, visibleArea(viewport, size, 2), view.readingPoint);
+  const painter = new Painter(ctx, scale, visibleArea(viewport, size, 2), view.readingPoint, view.chartTime);
+  view.chartTime.startFrame(view.pointedWidget);
   drawConnections(painter, view);
   for (const widget of drawingOrder(editor)) {
     const rect = editor.layout.placed.get(widget.id)?.rect;
@@ -49,14 +56,15 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     const definition = definitionOf(widget.kind);
     if (painter.isVisible(rect)) {
       definition.draw(painter, widget, rect);
-      if (sourcesOf(widget).some(isStale)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
+      if (hasStaleSource(widget)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
     }
     const label = definition.outsideLabel?.(widget, rect);
     if (label) painter.badge(label);
   }
   const focused = view.focused?.();
-  if (focused) painter.strokeRect(growRect(focused, FOCUS_DISTANCE / scale), 0, FOCUS_WIDTH / scale, colors.accent);
+  if (focused) painter.focusRing(growRect(focused, FOCUS_DISTANCE / scale));
   if (!editor.getState().isEditing) return;
+  if (view.arriving) drawArriving(painter, view.arriving.widgets);
   if (!view.isPanning) drawSelection(painter, view);
   drawGuides(painter, view);
   if (view.marquee) {
@@ -66,6 +74,69 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   }
   if (view.draft) drawDraft(painter, view);
   else if (view.showsHandles) drawHandles(painter, view);
+  if (view.readout) drawReadout(ctx, pixelRatio, view, view.readout);
+}
+
+// Dimmed grid lines while editing. Further out, every second line is left out so the grid stays quiet.
+function drawSteps(
+  ctx: CanvasRenderingContext2D,
+  viewport: CanvasView["viewport"],
+  size: CanvasView["size"],
+  pixelRatio: number,
+  width: number,
+  height: number,
+) {
+  const { scale } = viewport;
+  let spacing = STEP;
+  while (spacing * scale < GRID_LINE.minSpacing) spacing *= 2;
+  const view = visibleArea(viewport, size, 2);
+  ctx.strokeStyle = canvasColors().step;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  for (let x = Math.floor(view.x / spacing) * spacing; x <= view.x + view.width; x += spacing) {
+    const sx = Math.round((x * scale + viewport.x) * pixelRatio) + 0.5;
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, height);
+  }
+  for (let y = Math.floor(view.y / spacing) * spacing; y <= view.y + view.height; y += spacing) {
+    const sy = Math.round((y * scale + viewport.y) * pixelRatio) + 0.5;
+    ctx.moveTo(0, sy);
+    ctx.lineTo(width, sy);
+  }
+  ctx.stroke();
+}
+
+function drawArriving(painter: Painter, widgets: readonly Widget[]) {
+  painter.ctx.save();
+  painter.ctx.globalAlpha = ARRIVING_OPACITY;
+  for (const widget of widgets) definitionOf(widget.kind).draw(painter, widget, rectOf(widget));
+  painter.ctx.restore();
+}
+
+// Places the readout centered below the item, flipping above it when space below runs out.
+export function placeReadout(rect: Rect, badgeSize: Size, viewport: Viewport, canvasSize: Size): Point {
+  const { width, height } = badgeSize;
+  const left = rect.x * viewport.scale + viewport.x;
+  const top = rect.y * viewport.scale + viewport.y;
+  const bottom = (rect.y + rect.height) * viewport.scale + viewport.y;
+  const centerX = left + (rect.width * viewport.scale) / 2;
+  const below = bottom + READOUT_GAP;
+  const above = top - READOUT_GAP - height;
+  const y = below + height <= canvasSize.height - READOUT_MARGIN || above < READOUT_MARGIN ? below : above;
+  return {
+    x: clamp(centerX - width / 2, READOUT_MARGIN, Math.max(READOUT_MARGIN, canvasSize.width - width - READOUT_MARGIN)),
+    y: clamp(y, READOUT_MARGIN, Math.max(READOUT_MARGIN, canvasSize.height - height - READOUT_MARGIN)),
+  };
+}
+
+// The readout keeps its size at every zoom, and stays inside the canvas.
+function drawReadout(ctx: CanvasRenderingContext2D, pixelRatio: number, { viewport, size, chartTime }: CanvasView, { text, rect }: Readout) {
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  const badge = layoutBadge(text, 12, { fontSize: 12, lineHeight: 14, padX: 6, padY: 3 }, (width, height) =>
+    placeReadout(rect, { width, height }, viewport, size),
+  );
+  if (badge) new Painter(ctx, 1, { x: 0, y: 0, ...size }, null, chartTime).badge(badge);
 }
 
 export function drawStaleRing(painter: Painter, rect: Rect, borderRadius: number) {
@@ -87,6 +158,7 @@ function drawConnections(painter: Painter, view: CanvasView) {
   const { editor, hover } = view;
   const { selectedIds, isEditing } = editor.getState();
   const hovered = hover?.target.kind === "canvas" ? hover.target.clicked : hover?.target;
+  const hoveredId = hovered?.kind === "connection" || hovered?.kind === "branch" ? hovered.connection.id : null;
   for (const connection of editor.shownDocument.connections) {
     const route = editor.layout.routes.get(connection.id) ?? [];
     const bounds = boundsOf(route);
@@ -95,7 +167,7 @@ function drawConnections(painter: Painter, view: CanvasView) {
     if (route.length < 2 || !bounds || isReplacedByDraft || !painter.isVisible(growRect(bounds, margin))) continue;
     drawConnection(painter, connection, route, {
       isSelected: isEditing && !view.isPanning && selectedIds.has(connection.id),
-      isHovered: hovered?.kind === "connection" && hovered.connection.id === connection.id,
+      isHovered: connection.id === hoveredId,
     });
   }
 }
@@ -298,9 +370,9 @@ function drawHandles(painter: Painter, { editor, hover, draggedSegment }: Canvas
     const placed = layout.placed.get(id);
     if (!placed || !painter.isVisible(placed.rect)) continue;
     for (const { end, point } of widgetPorts(placed, shownDocument.connections)) {
-      drawPort(painter, point, target?.kind === "port" && sameEnd(target.end, end));
+      if (target?.kind !== "port" || !sameEnd(target.end, end)) drawPort(painter, point, false);
     }
   }
-  if (target?.kind === "junction") drawPort(painter, target.point, true);
+  if (target?.kind === "port" || target?.kind === "junction" || target?.kind === "branch") drawPort(painter, target.point, true);
   if (single) for (const end of [single.route[0], single.route[single.route.length - 1]]) drawPort(painter, end, true);
 }

@@ -5,17 +5,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{Extension, Json as JsonBody, extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{PgConnection, PgPool, QueryBuilder};
+use sqlx::{PgPool, QueryBuilder};
 use tokio::{sync::Notify, time};
 
 use crate::{
     App, Shared,
     auth::Login,
     db,
-    http::{ApiResult, Path},
+    http::{ApiResult, Json, Path},
     lock,
     protocol::DeviceId,
     rules::Level,
@@ -78,7 +78,7 @@ enum Filter<'a> {
     Channels(&'a [String]),
 }
 
-#[derive(Clone, sqlx::FromRow)]
+#[derive(sqlx::FromRow)]
 struct Chunk {
     name: String,
     is_compressed: bool,
@@ -87,14 +87,14 @@ struct Chunk {
     bytes: i64,
 }
 
-#[derive(Clone, sqlx::FromRow)]
+#[derive(sqlx::FromRow)]
 struct Share {
     device: String,
     samples: i64,
     weight: f64,
 }
 
-#[derive(Clone, Default, sqlx::FromRow)]
+#[derive(sqlx::FromRow)]
 struct Records {
     device: String,
     events: i64,
@@ -142,10 +142,10 @@ pub struct StoredData {
     is_busy: bool,
 }
 
-pub async fn list_sources(State(app): State<Shared>) -> ApiResult<JsonBody<StoredData>> {
+pub async fn list_sources(State(app): State<Shared>) -> ApiResult<Json<StoredData>> {
     let deletions: Vec<Deletion> = sqlx::query_as("SELECT * FROM deletion").fetch_all(&app.pools.requests).await?;
-    let connected: HashSet<String> =
-        lock(&app.hub).devices().into_iter().filter(|(_, is_connected)| *is_connected).map(|(device, _)| device.to_string()).collect();
+    let connected: HashSet<DeviceId> =
+        lock(&app.hub).devices().into_iter().filter(|(_, is_connected)| *is_connected).map(|(device, _)| device).collect();
     let catalog = app.catalog.get();
 
     let mut usage = lock(&app.storage.usage);
@@ -155,20 +155,23 @@ pub async fn list_sources(State(app): State<Shared>) -> ApiResult<JsonBody<Store
     }
     let is_busy = usage.is_wanted || !deletions.is_empty();
     if usage.measured_at.is_none() {
-        return Ok(JsonBody(StoredData { sources: None, is_busy }));
+        return Ok(Json(StoredData { sources: None, is_busy }));
     }
     let mut sources: BTreeMap<&str, Source> = BTreeMap::new();
-    let new = |device: &str| Source {
-        name: DeviceId::parse(device).map_or_else(|| device.to_owned(), |id| catalog.device_name(id)),
-        is_connected: connected.contains(device),
-        is_deleting: deletions.iter().any(|deletion| deletion.covers(Some(device), "")),
-        device: device.to_owned(),
-        bytes: 0,
-        samples: 0,
-        events: 0,
-        commands: 0,
-        start: None,
-        end: None,
+    let new = |device: &str| {
+        let id = DeviceId::parse(device);
+        Source {
+            name: id.map_or_else(|| device.to_owned(), |id| catalog.device_name(id)),
+            is_connected: id.is_some_and(|id| connected.contains(&id)),
+            is_deleting: deletions.iter().any(|deletion| deletion.covers(Some(device), "")),
+            device: device.to_owned(),
+            bytes: 0,
+            samples: 0,
+            events: 0,
+            commands: 0,
+            start: None,
+            end: None,
+        }
     };
     for (chunk, shares) in usage.chunks.values() {
         let weight: f64 = shares.iter().map(|share| share.weight).sum();
@@ -189,7 +192,7 @@ pub async fn list_sources(State(app): State<Shared>) -> ApiResult<JsonBody<Store
     }
     let mut sources: Vec<Source> = sources.into_values().collect();
     sources.sort_by_key(|source| std::cmp::Reverse(source.bytes));
-    Ok(JsonBody(StoredData { sources: Some(sources), is_busy }))
+    Ok(Json(StoredData { sources: Some(sources), is_busy }))
 }
 
 pub async fn delete_source(
@@ -197,19 +200,19 @@ pub async fn delete_source(
     Extension(login): Extension<Login>,
     Path(device): Path<String>,
 ) -> ApiResult<StatusCode> {
-    request(&mut *app.pools.requests.acquire().await?, &login.user, false, &[device], &[]).await?;
+    request(&app.pools.requests, &login.user, false, &[device], &[]).await?;
     app.storage.wake();
     Ok(StatusCode::ACCEPTED)
 }
 
 pub async fn delete_everything(State(app): State<Shared>, Extension(login): Extension<Login>) -> ApiResult<StatusCode> {
-    request(&mut *app.pools.requests.acquire().await?, &login.user, true, &[], &[]).await?;
+    request(&app.pools.requests, &login.user, true, &[], &[]).await?;
     app.storage.wake();
     Ok(StatusCode::ACCEPTED)
 }
 
 pub async fn request(
-    connection: &mut PgConnection,
+    executor: impl sqlx::PgExecutor<'_>,
     user: &str,
     everything: bool,
     devices: &[String],
@@ -221,7 +224,7 @@ pub async fn request(
         .bind(channels)
         .bind(user)
         .bind(Utc::now())
-        .execute(connection)
+        .execute(executor)
         .await?;
     Ok(())
 }

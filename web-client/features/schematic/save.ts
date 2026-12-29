@@ -1,10 +1,12 @@
+import { showToast } from "@/components/ui/toast";
 import { fetchNode, patchNode } from "@/features/nodes/api";
+import type { StoredNode } from "@/features/nodes/node";
 import { failure, success, type Result } from "@/lib/result";
 import { isText, randomId } from "@/lib/values";
-import type { SaveVersion } from "./editing/editor";
+import { SchematicEditor, type EditedType, type SaveVersion } from "./editing/editor";
 import { readDocument, type SavedSchematic } from "./model/document";
 
-export async function saveWorkspace(id: string, input: SavedSchematic, version: SaveVersion): Promise<Result<string>> {
+async function saveWorkspace(id: string, input: SavedSchematic, version: SaveVersion): Promise<Result<string>> {
   if (readDocument({ ...input }).skipped > 0) return failure("The workspace has parts that are not valid.");
 
   const node = await fetchNode(id);
@@ -17,4 +19,8 @@ export async function saveWorkspace(id: string, input: SavedSchematic, version: 
   const saveId = `${version.editor} ${randomId()}`;
   const saved = await patchNode(id, { content: { ...content, ...input, saveId }, expected_updated_at: updatedAt || undefined });
   return saved.ok ? success(saved.value.updatedAt) : saved;
+}
+
+export function createWorkspaceEditor(node: StoredNode, type: EditedType = "schematic"): SchematicEditor {
+  return new SchematicEditor(node, (content, version) => saveWorkspace(node.id, content, version), showToast, type);
 }

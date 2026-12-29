@@ -103,6 +103,13 @@ impl Value {
         }
     }
 
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Missing | Self::Bool(_) | Self::Number(_) => None,
+        }
+    }
+
     pub fn guess_type(&self) -> Option<DataType> {
         match self {
             Self::Missing => None,
@@ -219,6 +226,7 @@ pub struct ChannelDefinition {
 #[derive(Debug)]
 pub struct Frame {
     pub seq: i64,
+    pub sent: Option<i64>,
     pub times: Vec<i64>,
     pub values: HashMap<ChannelKey, Vec<Value>>,
     pub channels: HashMap<ChannelKey, ChannelDefinition>,
@@ -265,6 +273,7 @@ impl Message {
         #[derive(Deserialize)]
         struct Fields {
             seq: Option<i64>,
+            sent: Option<i64>,
             time: Option<i64>,
             values: Option<HashMap<ChannelKey, Value>>,
             times: Option<Vec<i64>>,
@@ -303,7 +312,7 @@ impl Message {
                     return Err(format!("{key}: only a bool channel can be an event"));
                 }
             }
-            return Ok(Self::Frame(Frame { seq, times, values, channels: fields.channels }));
+            return Ok(Self::Frame(Frame { seq, sent: fields.sent, times, values, channels: fields.channels }));
         }
         if let Some(commands) = fields.commands {
             return Ok(Self::Commands(commands.into_iter().map(|(key, definition)| (key, definition.data_type)).collect()));

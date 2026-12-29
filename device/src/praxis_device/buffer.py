@@ -25,8 +25,8 @@ class Buffer:
             self._query("DELETE FROM session")
             self._query("INSERT INTO session VALUES (?)", secrets.token_hex(8))
         else:
-            self.next_seq = newest + 1
-        self.session: str = self._query("SELECT id FROM session")[0][0]
+            self.next_seq = int(newest) + 1
+        self.session: str = str(self._query("SELECT id FROM session")[0][0])
 
     def __len__(self) -> int:
         return int(self._query("SELECT count(*) FROM frame")[0][0])
@@ -43,7 +43,7 @@ class Buffer:
 
     def next_after(self, seq: int) -> tuple[int, str] | None:
         frames = self._query("SELECT seq, message FROM frame WHERE seq > ? ORDER BY seq LIMIT 1", seq)
-        return frames[0] if frames else None
+        return (int(frames[0][0]), str(frames[0][1])) if frames else None
 
     def remove_until(self, seq: int) -> None:
         self._query("DELETE FROM frame WHERE seq <= ?", seq)

@@ -15,9 +15,9 @@ use tokio::{
 };
 
 use crate::{
-    Shared, db,
+    App, Shared, db,
     hub::DeviceLink,
-    lock,
+    lock, nodes,
     protocol::{ChannelDefinition, ChannelKey, Commands, DeviceId, Frame, Value, sample_time},
     rules::{DataType, Level},
     tree,
@@ -121,7 +121,7 @@ fn size(message: &Message) -> u32 {
     let content: usize = match message {
         Message::Frame(frame) => {
             let columns = frame.values.iter().map(|(key, values)| {
-                let texts: usize = values.iter().map(|value| if let Value::Text(text) = value { text.len() } else { 0 }).sum();
+                let texts: usize = values.iter().filter_map(Value::text).map(str::len).sum();
                 150 + key.as_str().len() + size_of_val(values.as_slice()) + texts
             });
             columns.sum::<usize>() + size_of_val(frame.times.as_slice()) + frame.channels.len() * 800
@@ -154,14 +154,14 @@ struct Stored {
     gaps: Vec<Gap>,
 }
 
-struct Worker {
-    app: Shared,
+struct Worker<'a> {
+    app: &'a App,
     channels: HashSet<ChannelKey>,
     devices: HashSet<DeviceId>,
 }
 
 pub async fn run(app: Shared, mut queue: Queue) {
-    let mut worker = Worker { app: Arc::clone(&app), channels: HashSet::new(), devices: HashSet::new() };
+    let mut worker = Worker { app: &app, channels: HashSet::new(), devices: HashSet::new() };
     while let Some(first) = queue.0.recv().await {
         let mut samples = first.samples();
         let mut batch = vec![first];
@@ -213,7 +213,7 @@ pub async fn run(app: Shared, mut queue: Queue) {
     }
 }
 
-impl Worker {
+impl Worker<'_> {
     async fn store(&mut self, batch: &[Queued], has_duplicates: bool) -> sqlx::Result<Stored> {
         if self.app.recorder.has_smaller_tree.swap(false, Ordering::Relaxed) {
             self.channels.clear();
@@ -250,6 +250,9 @@ impl Worker {
 
         let mut transaction = self.app.pools.background.begin().await?;
         let mut has_changed_tree = false;
+        if !channels.is_empty() || batch.iter().any(|queued| matches!(queued.message, Message::Commands(_))) {
+            nodes::lock_channels(&mut transaction).await?;
+        }
         if !devices.is_empty() {
             let mut savepoint = transaction.begin().await?;
             let change = tree::add_devices(&mut savepoint, &devices).await;
@@ -329,7 +332,7 @@ fn encode_samples(frames: &[(&DeviceLink, &Frame)]) -> Vec<u8> {
                 put(&mut buffer, Some(&(time / 1000 - EPOCH).to_be_bytes()));
                 put(&mut buffer, Some(key.as_str().as_bytes()));
                 put(&mut buffer, value.number().map(f64::to_be_bytes).as_ref().map(<[u8; 8]>::as_slice));
-                put(&mut buffer, if let Value::Text(text) = value { Some(text.as_bytes()) } else { None });
+                put(&mut buffer, value.text().map(str::as_bytes));
                 put(&mut buffer, Some(device.as_bytes()));
             }
         }
@@ -339,15 +342,21 @@ fn encode_samples(frames: &[(&DeviceLink, &Frame)]) -> Vec<u8> {
 }
 
 async fn insert_new_samples(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame)]) -> sqlx::Result<()> {
-    let (mut times, mut channels, mut values, mut texts, mut devices) = (vec![], vec![], vec![], vec![], vec![]);
-    for (link, frame) in frames {
+    let capacity: usize = frames.iter().map(|(_, frame)| frame.samples()).sum();
+    let device_ids: Vec<String> = frames.iter().map(|(link, _)| link.device.to_string()).collect();
+    let mut times = Vec::with_capacity(capacity);
+    let mut channels = Vec::with_capacity(capacity);
+    let mut values = Vec::with_capacity(capacity);
+    let mut texts = Vec::with_capacity(capacity);
+    let mut devices = Vec::with_capacity(capacity);
+    for ((_, frame), device) in frames.iter().zip(&device_ids) {
         for (key, column) in &frame.values {
             for (time, value) in frame.times.iter().zip(column) {
                 times.push(sample_time(*time));
                 channels.push(key.as_str());
                 values.push(value.number());
-                texts.push(if let Value::Text(text) = value { Some(&**text) } else { None });
-                devices.push(link.device.to_string());
+                texts.push(value.text());
+                devices.push(device.as_str());
             }
         }
     }

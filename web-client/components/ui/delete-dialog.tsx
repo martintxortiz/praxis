@@ -16,10 +16,13 @@ export function DeleteDialog(
     if (isPending() || props.disabled) return;
     setError(null);
     setPending(true);
-    const result = await props.onConfirm();
-    setPending(false);
-    if (result.ok) props.onClose();
-    else setError(result.error);
+    try {
+      const result = await props.onConfirm();
+      if (result.ok) props.onClose();
+      else setError(result.error);
+    } finally {
+      setPending(false);
+    }
   };
 
   return (

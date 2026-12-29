@@ -10,6 +10,7 @@ mod http;
 mod hub;
 mod ingest;
 mod journal;
+mod journey;
 mod live;
 mod nodes;
 mod protocol;
@@ -30,7 +31,7 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
+    Router,
     extract::{DefaultBodyLimit, State},
     middleware,
     routing::{delete, get, post},
@@ -47,8 +48,17 @@ use tokio::{
 };
 
 use crate::{
-    auth::AuthStore, catalog::CatalogStore, db::Pools, events::EventLog, hub::Hub, journal::Journal, protocol::DeviceId,
-    recorder::Recorder, storage::Storage,
+    auth::AuthStore,
+    catalog::CatalogStore,
+    db::Pools,
+    events::EventLog,
+    http::Json,
+    hub::Hub,
+    journal::Journal,
+    protocol::{ChannelKey, DeviceId, Value},
+    recorder::Recorder,
+    rules::DataType,
+    storage::Storage,
 };
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:8000";
@@ -153,6 +163,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
     .await?;
     for device in known.iter().filter_map(|id| DeviceId::parse(id)) {
         hub.expect_device(device);
+    }
+    let types = &catalog.get().channel_types;
+    for channel in history::latest_samples(&pools.background).await? {
+        if let (Some(key), Some(device), Some(time)) =
+            (ChannelKey::parse(&channel.key), DeviceId::parse(&channel.device), channel.last.time.timestamp_nanos_opt())
+        {
+            let value = match (types.get(&key), channel.last.value) {
+                (Some(DataType::Bool), Value::Number(number)) => Value::Bool(number != 0.0),
+                (_, value) => value,
+            };
+            hub.seed(key, device, time, value);
+        }
     }
     let app = Arc::new(App {
         pools,

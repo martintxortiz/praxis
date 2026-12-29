@@ -14,6 +14,9 @@
   --color-line-subtle: #242424;
   --color-line: #303030;
   --color-accent: #325dcd;
+  /* Focus outlines and text need more contrast than the accent has: 3:1 for lines and 4.5:1 for text. */
+  --color-accent-light: #6b9bff;
+  --color-neutral-500: #8e8e8e;
   --color-danger: #f84d4d;
   --color-connected: #22c55e;
   --color-connecting: #facc15;
@@ -21,13 +24,10 @@
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --animate-dot: dot 800ms linear infinite;
-  @keyframes dot {
-    from {
-      opacity: 1;
-    }
+  --animate-spinner: spinner 800ms steps(8, end) infinite;
+  @keyframes spinner {
     to {
-      opacity: 0.2;
+      transform: rotate(360deg);
     }
   }
 }
@@ -60,7 +60,6 @@ body {
   background: var(--color-surface);
   color: #ededed;
   caret-color: #fff;
-  font-family: var(--font-sans);
 }
 
 @layer base {
@@ -95,4 +94,17 @@ body {
 
 [data-tiles="editing"]:not([data-dragging]) .dockview-theme-praxis .dv-tabs-and-actions-container {
   pointer-events: auto;
+}
+
+/* The tabs only move tiles, so without edit mode the Tab key skips them. */
+[data-tiles="viewing"] .dockview-theme-praxis .dv-tabs-and-actions-container {
+  visibility: hidden;
+}
+
+.dockview-theme-praxis .dv-scrollbar {
+  display: none;
+}
+
+.dockview-theme-praxis .dv-tab:focus-visible::after {
+  outline-color: var(--color-accent-light) !important;
 }

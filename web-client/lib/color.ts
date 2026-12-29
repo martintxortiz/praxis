@@ -22,6 +22,12 @@ function channelsOf(hex: string): [number, number, number, number] {
   return [channel(0), channel(1), channel(2), channel(3)];
 }
 
+// The relative luminance of WCAG 2, 0 for black and 1 for white.
+export function luminanceOf(hex: string): number {
+  const [r, g, b] = channelsOf(hex).map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 export const alphaOf = (hex: string | null) => (hex ? channelsOf(hex)[3] : 0);
 
 export function hexToHsva(hex: string): Hsva {

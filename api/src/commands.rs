@@ -3,23 +3,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{Extension, Json as JsonBody, extract::State};
+use axum::{Extension, extract::State};
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value as Json, json};
+use serde_json::{Value as JsonValue, json};
 use tokio::time;
 use uuid::Uuid;
 
 use crate::{
     App, Shared,
     auth::Login,
-    catalog::{Command, Device},
-    http::{ApiError, ApiResult, Json as JsonInput, Path, Query},
+    catalog::Command,
+    http::{ApiError, ApiResult, Json, Path, Query},
     hub::{DeviceLink, Outgoing},
     journal::Record,
     lock,
-    protocol::{self, ChannelKey, CommandResult},
+    protocol::{self, ChannelKey, CommandResult, DeviceId},
     rules::{DataType, MAX_TEXT_LENGTH},
 };
 
@@ -54,7 +54,7 @@ fn read_result(result: CommandResult) -> (Outcome, Option<String>) {
     (Outcome::Failed, error)
 }
 
-fn accepts(data_type: DataType, value: &Json) -> bool {
+fn accepts(data_type: DataType, value: &JsonValue) -> bool {
     match data_type {
         DataType::Bool => value.is_boolean(),
         DataType::Int => value.is_i64() || value.is_u64(),
@@ -65,7 +65,9 @@ fn accepts(data_type: DataType, value: &Json) -> bool {
 
 #[derive(Deserialize)]
 pub struct CommandRequest {
-    value: Json,
+    value: JsonValue,
+    devices: Option<Vec<DeviceId>>,
+    workspace_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -87,13 +89,20 @@ pub async fn send_command(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
     Path(key): Path<ChannelKey>,
-    JsonInput(CommandRequest { value }): JsonInput<CommandRequest>,
-) -> ApiResult<JsonBody<CommandResponse>> {
-    let command = app.catalog.get().commands.get(&key).cloned().ok_or_else(|| ApiError::not_found(format!("There is no command {key}")))?;
-    let targets = find_targets(&app, &key, &command);
-    if targets.is_empty() {
-        return Err(ApiError::conflict(format!("No device has registered {key}. Nothing was sent.")));
+    Json(CommandRequest { value, devices, workspace_id }): Json<CommandRequest>,
+) -> ApiResult<Json<CommandResponse>> {
+    let catalog = app.catalog.get();
+    if workspace_id.is_some_and(|id| !catalog.workspaces.contains(&id)) {
+        return Err(ApiError::conflict("This workspace is no longer available. Nothing was sent."));
     }
+    if catalog.duplicate_commands.contains(&key) {
+        return Err(ApiError::conflict(format!("{key} has two definitions. Archive one in Channels. Nothing was sent.")));
+    }
+    let command = catalog.commands.get(&key).ok_or_else(|| ApiError::not_found(format!("There is no command {key}")))?;
+    if command.devices.is_empty() {
+        return Err(ApiError::conflict(format!("No active device has registered {key}. Nothing was sent.")));
+    }
+    let targets = find_targets(&app, &key, command, devices)?;
     if !command.data_type.is_some_and(|data_type| accepts(data_type, &value)) {
         let expected = command.data_type.map_or("different", DataType::as_str);
         return Err(ApiError::invalid(format!("{key} takes a {expected} value. Nothing was sent.")));
@@ -101,17 +110,19 @@ pub async fn send_command(
 
     let id = Uuid::new_v4();
     let sent_at = Utc::now();
-    for (device, link) in &targets {
+    for &(device, ref link) in &targets {
         let (outcome, error) = match link {
             Ok(_) => (Outcome::Unknown, None),
             Err(problem) => (Outcome::Failed, Some(problem.clone())),
         };
-        let (device, key, value, priority, sender) = (device.id, key.clone(), value.clone(), command.priority, login.user.clone());
+        let (key, value, priority, sender) = (key.clone(), value.clone(), command.priority, login.user.clone());
         app.journal.write(Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error });
     }
     if targets.iter().all(|(_, link)| link.is_err()) {
-        let refusals: Vec<String> =
-            targets.iter().filter_map(|(device, link)| Some(format!("{}: {}.", device.name, link.as_ref().err()?))).collect();
+        let refusals: Vec<String> = targets
+            .iter()
+            .filter_map(|&(device, ref link)| Some(format!("{}: {}.", catalog.device_name(device), link.as_ref().err()?)))
+            .collect();
         return Err(ApiError::conflict(format!("{} Nothing was sent.", refusals.join(" "))));
     }
 
@@ -134,22 +145,40 @@ pub async fn send_command(
     let problems: Vec<Problem> = results
         .into_iter()
         .filter(|(_, outcome, _)| *outcome != Outcome::Succeeded)
-        .map(|(device, _, error)| Problem { device: device.name, text: error.as_deref().unwrap_or("failed").trim_end_matches('.').into() })
+        .map(|(device, _, error)| Problem {
+            device: catalog.device_name(device),
+            text: error.as_deref().unwrap_or("failed").trim_end_matches('.').into(),
+        })
         .collect();
     let details: Vec<String> = problems.iter().map(|problem| format!("{}: {}", problem.device, problem.text)).collect();
     tracing::info!("Command {id} ({}) of {}: {key} = {value} {} {}", command.priority, login.user, outcome.as_str(), details.join(", "));
-    Ok(JsonBody(CommandResponse { id, outcome, devices, confirmed: devices - problems.len(), problems }))
+    Ok(Json(CommandResponse { id, outcome, devices, confirmed: devices - problems.len(), problems }))
 }
 
-fn find_targets(app: &App, key: &ChannelKey, command: &Command) -> Vec<(Device, Result<Arc<DeviceLink>, String>)> {
-    let hub = lock(&app.hub);
-    let find = |device: &Device| match hub.commandable(device.id, key) {
-        None if device.is_archived => None,
-        None => Some(Err("not connected".into())),
-        Some((link, data_type)) if data_type == command.data_type => Some(Ok(link)),
-        Some(_) => Some(Err(format!("does not have this command as {}", command.data_type.map_or("different", DataType::as_str)))),
+type Target = (DeviceId, Result<Arc<DeviceLink>, String>);
+
+fn find_targets(app: &App, key: &ChannelKey, command: &Command, devices: Option<Vec<DeviceId>>) -> ApiResult<Vec<Target>> {
+    // Validate the entire selection before queueing anything. Never expand a stale selection to new devices.
+    let selected: Vec<DeviceId> = match devices {
+        Some(ids) => {
+            let selected: Vec<DeviceId> = command.devices.iter().copied().filter(|id| ids.contains(id)).collect();
+            if selected.is_empty() || selected.len() != ids.len() {
+                return Err(ApiError::conflict("Check the selected devices and try again. Nothing was sent."));
+            }
+            selected
+        }
+        None => match command.devices.as_slice() {
+            &[only] => vec![only],
+            _ => return Err(ApiError::conflict("Choose which devices should receive this command. Nothing was sent.")),
+        },
     };
-    command.devices.iter().filter_map(|device| Some((device.clone(), find(device)?))).collect()
+    let hub = lock(&app.hub);
+    let find = |device: DeviceId| match hub.commandable(device, key) {
+        None => Err("not connected".into()),
+        Some((link, data_type)) if data_type == command.data_type => Ok(link),
+        Some(_) => Err(format!("does not have this command as {}", command.data_type.map_or("different", DataType::as_str))),
+    };
+    Ok(selected.into_iter().map(|device| (device, find(device))).collect())
 }
 
 async fn execute(app: &App, id: Uuid, link: &DeviceLink, message: String) -> (Outcome, Option<String>) {
@@ -200,7 +229,7 @@ pub struct CommandRecord {
     id: Uuid,
     device: String,
     key: String,
-    value: Json,
+    value: JsonValue,
     priority: String,
     sender: Option<String>,
     sent_at: DateTime<Utc>,
@@ -209,7 +238,7 @@ pub struct CommandRecord {
     error: Option<String>,
 }
 
-pub async fn list_commands(State(app): State<Shared>, Query(filter): Query<CommandFilter>) -> ApiResult<JsonBody<Vec<CommandRecord>>> {
+pub async fn list_commands(State(app): State<Shared>, Query(filter): Query<CommandFilter>) -> ApiResult<Json<Vec<CommandRecord>>> {
     let records = sqlx::query_as(
         "SELECT * FROM command_log
          WHERE ($1::text IS NULL OR key = $1) AND ($2::timestamptz IS NULL OR sent_at >= $2) AND ($3::timestamptz IS NULL OR sent_at <= $3)
@@ -221,5 +250,5 @@ pub async fn list_commands(State(app): State<Shared>, Query(filter): Query<Comma
     .bind(crate::history::check_limit(filter.limit)?)
     .fetch_all(&app.pools.requests)
     .await?;
-    Ok(JsonBody(records))
+    Ok(Json(records))
 }

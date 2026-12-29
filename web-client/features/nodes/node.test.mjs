@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canSend, channelKey, hasUnit, isChannelKey, isSwitch, planArchive, readNodes, readbackKey, toChannelKey } from "./node.ts";
+import { canSend, channelKey, hasUnit, isChannelKey, isSwitch, planArchive, readNodes, readbackKey, toChannelKey, unitsByKey } from "./node.ts";
 
 const raw = (id, parentId, type, content = {}) => ({ id, parent_id: parentId, type, name: id, content });
 const NODES = readNodes(
@@ -63,8 +63,8 @@ test("commands with a type can be sent, also before a device has them, next to t
   assert.deepEqual(nodes.filter(canSend).map(channelKey), ["lamp_on_cmd", "speed_cmd", "by_hand_cmd"]);
   assert.deepEqual(nodes.filter(isSwitch).map(channelKey), ["lamp_on_cmd", "by_hand_cmd"]);
   assert.deepEqual(
-    nodes.map((node) => node.hasDevice),
-    [true, false, false, false],
+    nodes.map((node) => node.deviceIds),
+    [["1000000001"], [], [], []],
   );
   assert.deepEqual(
     nodes.map((node) => node.priority),
@@ -101,4 +101,13 @@ test("archiving only a folder moves its contents to the closest folder that stay
 test("folders that are inside each other do not hang archiving", () => {
   const loop = readNodes([raw("a", "b", "GROUP"), raw("b", "a", "GROUP"), raw("c", null, "DATA")], "Channels");
   assert.deepEqual(planArchive(loop, ["c"], true).archivedIds, ["c"]);
+});
+
+test("a key that two channels give different units has no unit, and each channel keeps its own", () => {
+  const channels = readNodes(
+    [raw("a", null, "DATA", { key: "temp", unit: "C" }), raw("b", null, "DATA", { key: "temp", unit: "F" }), raw("c", null, "DATA", { key: "p", unit: "bar" })],
+    "Channels",
+  );
+  assert.deepEqual([...unitsByKey(channels)], [["temp", ""], ["p", "bar"]]);
+  assert.deepEqual(channels.map((channel) => channel.unit), ["C", "F", "bar"]);
 });

@@ -21,26 +21,26 @@ use crate::{
 
 const GIVE_UP: Duration = Duration::from_secs(10);
 
-#[derive(Clone)]
 pub struct Device {
-    pub id: DeviceId,
     pub name: String,
     pub is_archived: bool,
 }
 
-#[derive(Clone)]
 pub struct Command {
     pub data_type: Option<DataType>,
     pub priority: Priority,
-    pub devices: Vec<Device>,
+    pub devices: Vec<DeviceId>,
 }
 
 #[derive(Default)]
 pub struct Catalog {
     pub commands: HashMap<ChannelKey, Command>,
+    pub duplicate_commands: HashSet<ChannelKey>,
+    pub workspaces: HashSet<Uuid>,
     pub devices: HashMap<DeviceId, Device>,
     pub events: HashMap<ChannelKey, EventDefinition>,
     pub archived_events: HashSet<ChannelKey>,
+    pub channel_types: HashMap<ChannelKey, DataType>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -62,8 +62,9 @@ impl Catalog {
 
     async fn load(pool: &PgPool) -> sqlx::Result<Self> {
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, name, type, content, parent_id, archived FROM node
-             WHERE type IN ('GROUP', 'COMMAND', 'DEVICE') OR (type = 'DATA' AND content->>'event' IS NOT NULL) ORDER BY created_at",
+            "SELECT id, name, type, CASE WHEN type IN ('SCHEMATIC', 'GRID') THEN '{}'::jsonb ELSE content END AS content, parent_id, archived FROM node
+             WHERE type IN ('GROUP', 'COMMAND', 'DEVICE', 'SCHEMATIC', 'GRID') OR (type = 'DATA' AND (content->>'event' IS NOT NULL OR content->>'type' IS NOT NULL))
+             ORDER BY created_at",
         )
         .fetch_all(pool)
         .await?;
@@ -87,25 +88,46 @@ impl Catalog {
         let mut catalog = Self::default();
         for row in rows.iter().filter(|row| row.node_type == NodeType::Device) {
             if let Some(id) = row.content.get("key").and_then(Json::as_str).and_then(DeviceId::parse) {
-                catalog.devices.insert(id, Device { id, name: row.name.clone(), is_archived: is_archived(row) });
+                catalog.devices.insert(id, Device { name: row.name.clone(), is_archived: is_archived(row) });
             }
         }
 
         let mut visible_events = HashSet::new();
+        let mut visible_types = HashSet::new();
+        let mut command_keys = HashSet::new();
         for row in rows {
             let key = row.content.get("key").and_then(Json::as_str).and_then(ChannelKey::parse);
             match (row.node_type, key) {
-                (NodeType::Data, Some(key)) => match row.content.get("event").map(EventDefinition::deserialize) {
-                    Some(Ok(event)) => {
-                        if !is_archived(row) {
-                            visible_events.insert(key.clone());
+                (NodeType::Data, Some(key)) => {
+                    let archived = is_archived(row);
+                    if let Some(Ok(data_type)) = row.content.get("type").map(DataType::deserialize)
+                        && (!archived || !visible_types.contains(&key))
+                    {
+                        if !archived {
+                            visible_types.insert(key.clone());
                         }
-                        catalog.events.insert(key, event);
+                        catalog.channel_types.insert(key.clone(), data_type);
                     }
-                    _ => tracing::error!("The event {} in the tree is not valid", row.name),
-                },
+                    if let Some(raw_event) = row.content.get("event") {
+                        match EventDefinition::deserialize(raw_event) {
+                            Ok(event) => {
+                                if !archived {
+                                    visible_events.insert(key.clone());
+                                }
+                                catalog.events.insert(key, event);
+                            }
+                            Err(_) => tracing::error!("The event {} in the tree is not valid", row.name),
+                        }
+                    }
+                }
+                (NodeType::Schematic | NodeType::Grid, _) if !is_archived(row) => {
+                    catalog.workspaces.insert(row.id);
+                }
                 (NodeType::Command, Some(key)) if !is_archived(row) => {
-                    if catalog.commands.get(&key).is_some_and(|command| !command.devices.is_empty()) {
+                    // Older databases may hold two definitions with different priorities. Neither one is sent.
+                    if !command_keys.insert(key.clone()) {
+                        catalog.commands.remove(&key);
+                        catalog.duplicate_commands.insert(key);
                         continue;
                     }
                     match catalog.read_command(&row.content) {
@@ -123,20 +145,13 @@ impl Catalog {
     }
 
     fn read_command(&self, content: &Content) -> Option<Command> {
-        #[derive(Deserialize)]
-        struct Fields {
-            #[serde(rename = "type")]
-            data_type: Option<DataType>,
-            priority: Option<Priority>,
-            #[serde(default)]
-            devices: Vec<DeviceId>,
-        }
-        let fields: Fields = serde_json::from_value(Json::Object(content.clone())).ok()?;
-        let find = |id: DeviceId| self.devices.get(&id).cloned().unwrap_or_else(|| Device { id, name: id.to_string(), is_archived: false });
+        let data_type = content.get("type").map(Option::<DataType>::deserialize).transpose().ok()?.flatten();
+        let priority = content.get("priority").map(Option::<Priority>::deserialize).transpose().ok()?.flatten().unwrap_or(Priority::Normal);
+        let devices = content.get("devices").map(Vec::<DeviceId>::deserialize).transpose().ok()?.unwrap_or_default();
         Some(Command {
-            data_type: fields.data_type,
-            priority: fields.priority.unwrap_or(Priority::Normal),
-            devices: fields.devices.into_iter().map(find).collect(),
+            data_type,
+            priority,
+            devices: devices.into_iter().filter(|id| self.devices.get(id).is_some_and(|device| !device.is_archived)).collect(),
         })
     }
 }

@@ -6,9 +6,12 @@ import { SelectControl } from "@/components/ui/select-control";
 import { DIALOG_FIELD, INPUT } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { parseNumber } from "@/lib/values";
 import { symbolLibrary } from "../symbols/library";
 import { createSymbol, readSymbol, type SYMBOL_ALIGNMENTS, type SchematicSymbol } from "../symbols/symbol";
 import { SymbolPreview } from "./asset-preview";
+
+const isBlank = (text: string) => text.trim() === "";
 
 type Alignment = (typeof SYMBOL_ALIGNMENTS)[number];
 
@@ -62,13 +65,18 @@ export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | un
 
   const values = () => {
     const { originX, originY, isValve, ...rest } = form();
+    const [x, y] = [parseNumber(originX), parseNumber(originY)];
     return {
       ...rest,
       interactiveState: isValve ? ("valve" as const) : null,
-      flowOrigin: originX.trim() && originY.trim() ? { x: Number(originX), y: Number(originY) } : null,
+      flowOrigin: x === null || y === null ? null : { x, y },
     };
   };
-  const preview = createMemo(() => readSymbol({ ...values(), id: "preview", name: form().name.trim() || "Preview", folder: "Preview" }));
+  const isOriginUsable = () => {
+    const { originX, originY } = form();
+    return [originX, originY].every(isBlank) || ![originX, originY].some((text) => parseNumber(text) === null);
+  };
+  const preview = createMemo(() => readSymbol({ id: "preview", name: "Preview", folder: "Preview", svg: form().svg }));
 
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
@@ -85,9 +93,13 @@ export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | un
       isOpen={props.isOpen}
       onClose={props.onClose}
       title={
-        <Show when={edited} fallback="Create new symbol">
-          Edit <span class="font-bold">{edited?.name}</span>
-        </Show>
+        edited ? (
+          <>
+            Edit <span class="font-bold">{edited.name}</span>
+          </>
+        ) : (
+          "Create new symbol"
+        )
       }
     >
       <form onSubmit={submit} class="flex min-h-0 flex-1 flex-col">
@@ -165,7 +177,7 @@ export function SymbolDialog(props: DialogProps & { symbol: SchematicSymbol | un
             />
           </Labelled>
         </div>
-        <DialogFooter submitLabel={edited ? "Save" : "Create"} onClose={props.onClose} message={error()} disabled={!preview()} />
+        <DialogFooter submitLabel={edited ? "Save" : "Create"} onClose={props.onClose} message={error()} disabled={!preview() || !isOriginUsable()} />
       </form>
     </ModalDialog>
   );
@@ -189,7 +201,8 @@ const OriginField = (props: { id: string; label: string; value: string; onChange
       value={props.value}
       onInput={(e) => props.onChange(e.currentTarget.value)}
       placeholder="Auto"
-      class={cn(TEXT_FIELD, "h-7 font-mono")}
+      aria-invalid={!isBlank(props.value) && parseNumber(props.value) === null ? "true" : undefined}
+      class={cn(TEXT_FIELD, "h-7 font-mono placeholder:font-sans aria-invalid:text-danger")}
     />
   </Labelled>
 );

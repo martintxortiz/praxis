@@ -1,4 +1,4 @@
-import { CONNECTION_LOST, errorMessage, failure, success, type Result } from "@/lib/result";
+import { CONNECTION_LOST, UNEXPECTED_RESPONSE, errorMessage, failure, success, type Result } from "@/lib/result";
 import { LOGIN } from "@/lib/routes";
 import { isRecord, isText } from "@/lib/values";
 import { readNodes, type Node, type StoredNode, type TreeName } from "./node";
@@ -29,7 +29,7 @@ export async function request(path: string, method: "GET" | "POST" | "PUT" | "PA
 function readStoredNode(result: Result<unknown>): Result<StoredNode> {
   if (!result.ok) return result;
   const node = result.value;
-  if (!isRecord(node) || !isText(node.id) || !isText(node.type)) return failure("Unexpected response from the Praxis API.");
+  if (!isRecord(node) || !isText(node.id) || !isText(node.type)) return UNEXPECTED_RESPONSE;
   return success({
     id: node.id,
     type: node.type,
@@ -39,7 +39,7 @@ function readStoredNode(result: Result<unknown>): Result<StoredNode> {
   });
 }
 
-export interface NodeChanges {
+interface NodeChanges {
   readonly name?: string;
   readonly parent_id?: string;
   readonly content?: object;
@@ -53,14 +53,20 @@ export const patchNode = async (id: string, changes: NodeChanges) =>
 export const patchNodes = (changes: readonly (NodeChanges & { readonly id: string })[]) => request("/nodes", "PATCH", changes);
 export const postNode = async (node: NodeChanges & { readonly type: string }) => readStoredNode(await request("/nodes", "POST", node));
 
-export async function fetchNodes<T extends TreeName>(tree: T): Promise<Result<Node<T>[]>> {
-  const result = await request(`/nodes?tree=${tree}`);
+async function requestJson<T>(path: string, parse: (raw: unknown) => T | null): Promise<Result<T>> {
+  const result = await request(path);
   if (!result.ok) return result;
-  const nodes = readNodes(result.value, tree);
-  return nodes ? success(nodes) : failure("Unexpected response from the Praxis API.");
+  const parsed = parse(result.value);
+  return parsed !== null ? success(parsed) : UNEXPECTED_RESPONSE;
 }
 
-export const unlessLoggedOut = <T>(result: Result<T>) => (!result.ok && result.status === 401 ? new Promise<never>(() => {}) : result);
+export const fetchNodes = <T extends TreeName>(tree: T): Promise<Result<Node<T>[]>> =>
+  requestJson(`/nodes?tree=${tree}`, (raw) => readNodes(raw, tree));
+
+const unlessLoggedOut = <T>(result: Result<T>) => (!result.ok && result.status === 401 ? new Promise<never>(() => {}) : result);
+
+export const loadJson = async <T>(path: string, parse: (raw: unknown) => T | null): Promise<Result<T>> =>
+  unlessLoggedOut(await requestJson(path, parse));
 
 export const loadNode = async (id: string) => unlessLoggedOut(await fetchNode(id));
 
@@ -68,4 +74,11 @@ export async function loadNodes<T extends TreeName>(tree: T): Promise<readonly N
   const result = await unlessLoggedOut(await fetchNodes(tree));
   if (!result.ok) console.error(`Failed to load ${tree}: ${result.error}`);
   return result.ok ? result.value : null;
+}
+
+export async function loadDeviceChannels(device: string): Promise<Result<ReadonlySet<string>>> {
+  const result = await unlessLoggedOut(await request("/channels"));
+  if (!result.ok) return result;
+  const channels = Array.isArray(result.value) ? result.value.filter(isRecord) : [];
+  return success(new Set(channels.flatMap(({ key, device: sender }) => (isText(key) && sender === device ? [key] : []))));
 }

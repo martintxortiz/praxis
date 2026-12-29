@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue, sendCommand } from "./commands.ts";
 import { channelDrag } from "./drag.ts";
+import { shown } from "./shown.ts";
 import { formatTelemetry } from "./telemetry.ts";
+import { timeline } from "../timeline/timeline.ts";
 
 test("values are formatted, and missing ones are shown as --", () => {
   assert.equal(formatTelemetry(12.345, 2), "12.35");
@@ -115,4 +117,44 @@ test("only an answer of the API can promise that a command was not sent", async 
     () => Promise.reject(new TypeError("Failed to fetch")),
   ];
   for (const answer of unclear) assert.equal((await send(answer)).outcome, "unknown");
+});
+
+test("no command leaves the page while it shows the past", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const hide = timeline.show();
+  timeline.pause();
+  t.after(() => (timeline.goLive(), hide()));
+  const result = await sendCommand("lamp_cmd", true);
+  assert.deepEqual([result.outcome, result.error, fetch.mock.callCount()], ["rejected", "Go live to send commands.", 0]);
+});
+
+test("shown notifies a shared listener once on timeline changes and isolates recorded channel updates", async (t) => {
+  const hide = timeline.show();
+  let sharedCalls = 0;
+  let otherCalls = 0;
+  const shared = () => sharedCalls++;
+  const other = () => otherCalls++;
+  const stopA = shown.subscribe("ch_a", shared);
+  const stopB = shown.subscribe("ch_b", shared);
+  const stopOther = shown.subscribe("ch_other", other);
+  t.after(() => {
+    stopA();
+    stopB();
+    stopOther();
+    timeline.goLive();
+    hide();
+  });
+
+  t.mock.method(globalThis, "fetch", async () => Response.json({ samples: [[1000, 42]] }));
+  sharedCalls = 0;
+  otherCalls = 0;
+  timeline.goTo(2000);
+  assert.deepEqual([sharedCalls, otherCalls], [1, 1]);
+
+  sharedCalls = 0;
+  otherCalls = 0;
+  shown.latest("ch_a");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(sharedCalls, 1);
+  assert.equal(otherCalls, 0);
 });

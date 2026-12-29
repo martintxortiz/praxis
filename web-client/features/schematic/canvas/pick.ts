@@ -1,13 +1,14 @@
 import { lowestBy } from "../../../lib/values.ts";
-import type { Connection, TapEnd, WidgetEnd } from "../model/connection.ts";
+import { sameEnd, type Connection, type TapEnd, type WidgetEnd } from "../model/connection.ts";
 import { centerOf, closestOnLine, distance, growRect, pointInRect, type Point, type Rect } from "../model/geometry.ts";
 import { junctions, widgetPorts, type PlacedWidget } from "../model/ports.ts";
+import type { Snapping } from "../model/steps.ts";
 import { SCREEN } from "../model/style.ts";
+import { isInsideHollow, placeOnLine, placeOnSide, sidesAt } from "../editing/attach.ts";
 import { segmentAt, type Segment } from "../editing/segments.ts";
 import type { ResizeHandle } from "../editing/snapping.ts";
 import type { SchematicEditor } from "../editing/editor.ts";
 import { reorder } from "../model/document.ts";
-import { isInsideHollowBox } from "../widgets/box.ts";
 import { definitionOf, type Widget } from "../widgets/registry.ts";
 
 export type Target =
@@ -16,6 +17,7 @@ export type Target =
   | { readonly kind: "segment"; readonly connection: Connection; readonly segment: Segment; readonly route: readonly Point[] }
   | { readonly kind: "port"; readonly end: WidgetEnd; readonly point: Point }
   | { readonly kind: "junction"; readonly end: TapEnd; readonly point: Point }
+  | { readonly kind: "branch"; readonly connection: Connection; readonly end: TapEnd; readonly point: Point }
   | Body;
 
 type Body =
@@ -29,16 +31,13 @@ export function drawingOrder(editor: SchematicEditor): readonly Widget[] {
   return isEditing && raisesSelection && selectedIds.size > 0 ? reorder(widgets, selectedIds, "front") : widgets;
 }
 
-const isInsideHollow = ({ widget, rect }: PlacedWidget, point: Point, tolerance: number) =>
-  widget.kind === "box" && isInsideHollowBox(widget, rect, point, tolerance);
-
-function widgetAt(editor: SchematicEditor, point: Point, scale: number): PlacedWidget | null {
+function widgetAt(editor: SchematicEditor, point: Point, scale: number, ordered = drawingOrder(editor)): PlacedWidget | null {
   const { placed } = editor.layout;
   let hollow: PlacedWidget | null = null;
-  for (const { id } of drawingOrder(editor).toReversed()) {
+  for (const { id } of ordered.toReversed()) {
     const candidate = placed.get(id);
     if (!candidate || !pointInRect(point, candidate.rect)) continue;
-    if (!isInsideHollow(candidate, point, SCREEN.hitTolerance / scale)) return candidate;
+    if (!isInsideHollow(candidate, point, scale)) return candidate;
     hollow ??= candidate;
   }
   return hollow;
@@ -50,12 +49,13 @@ const distanceToConnection = (editor: SchematicEditor, { id, strokeWidth }: Conn
 const connectionAt = (editor: SchematicEditor, point: Point, scale: number): Connection | null =>
   lowestBy(editor.shownDocument.connections.toReversed(), (c) => distanceToConnection(editor, c, point), SCREEN.hitTolerance / scale) ?? null;
 
-export function bodyAt(editor: SchematicEditor, point: Point, scale: number): Body {
-  const placed = widgetAt(editor, point, scale);
-  const connection = !placed || isInsideHollow(placed, point, SCREEN.hitTolerance / scale) ? connectionAt(editor, point, scale) : null;
+function bodyFrom(editor: SchematicEditor, placed: PlacedWidget | null, point: Point, scale: number): Body {
+  const connection = !placed || isInsideHollow(placed, point, scale) ? connectionAt(editor, point, scale) : null;
   if (connection) return { kind: "connection", connection };
   return placed ? { kind: "widget", widget: placed.widget } : { kind: "canvas" };
 }
+
+export const bodyAt = (editor: SchematicEditor, point: Point, scale: number): Body => bodyFrom(editor, widgetAt(editor, point, scale), point, scale);
 
 export const controlsOf = ({ widget, rect }: PlacedWidget) => definitionOf(widget.kind).controls?.(widget, rect) ?? [];
 
@@ -114,6 +114,7 @@ function resizeAt(editor: SchematicEditor, point: Point, scale: number): Extract
   const x = side(point.x, rect.x, right, corner),
     y = side(point.y, rect.y, bottom, corner);
   if (x !== 0 && y !== 0) return { kind: "resize", placed, handle: { x, y } };
+  if (definitionOf(placed.widget.kind).locksAspect) return null;
   if (!pointInRect(point, growRect(rect, edge))) return null;
   const edgeX = point.y >= rect.y && point.y <= bottom ? side(point.x, rect.x, right, edge) : 0;
   if (edgeX !== 0) return { kind: "resize", placed, handle: { x: edgeX, y: 0 } };
@@ -126,46 +127,63 @@ export interface Hover {
   readonly widgetId: string | null;
 }
 
+// The place where a line starts when the user presses here.
+function portAt(editor: SchematicEditor, point: Point, scale: number, snapping: Snapping, ordered: readonly Widget[]) {
+  const { layout, shownDocument } = editor;
+  const { connections } = shownDocument;
+  const widgets = ordered.flatMap(({ id }) => layout.placed.get(id) ?? []);
+  const [near] = sidesAt(widgets, point, scale, SCREEN.sideHit / scale).sides;
+  // Further from the widget, a line under the pointer comes first.
+  if (!near || (near.beyond > SCREEN.sideDepth / scale && connectionAt(editor, point, scale))) return null;
+  const port = placeOnSide(near.placed, near.side, point, { connections, otherRoutes: [], scale, snapping });
+  const isShown = widgetPorts(near.placed, connections).some(({ end }) => sameEnd(end, port.end));
+  return { port, isOnDot: isShown && distance(point, port.point) <= SCREEN.portHit / scale };
+}
+
 export function pick(
   editor: SchematicEditor,
   point: Point,
   scale: number,
-  { shiftKey, altKey }: { readonly shiftKey: boolean; readonly altKey: boolean },
-  hoveredId: string | null,
+  { shiftKey, ctrlKey, metaKey }: { readonly shiftKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean },
+  snapping: Snapping,
 ): Hover {
   const { layout, shownDocument } = editor;
   const { connections } = shownDocument;
   const { selectedIds } = editor.getState();
-  const reach = SCREEN.portHit / scale;
+  const isAdding = ctrlKey || metaKey;
 
-  const closest = <T extends { readonly point: Point }>(places: readonly T[]) => lowestBy(places, (place) => distance(point, place.point), reach);
-  const portOf = (placed: readonly PlacedWidget[]) => closest(placed.flatMap((p) => widgetPorts(p, connections)));
-  const shown = [...selectedIds, hoveredId ?? ""].flatMap((id) => layout.placed.get(id) ?? []);
-  const below = widgetAt(editor, point, scale);
-  const port = portOf(shown) ?? (below && portOf([below]));
-  const widgetId = port?.end.widgetId ?? below?.widget.id ?? null;
-  const body = bodyAt(editor, point, scale);
+  const ordered = drawingOrder(editor);
+  const below = widgetAt(editor, point, scale, ordered);
+  const near = portAt(editor, point, scale, snapping, ordered);
+  const widgetId = near?.port.end.widgetId ?? below?.widget.id ?? null;
+  const body = bodyFrom(editor, below, point, scale);
   const resize = resizeAt(editor, point, scale);
 
   const findTarget = (): Target => {
-    if (resize && (shiftKey || altKey)) return resize;
+    if (resize && (shiftKey || isAdding)) return resize;
     if (shiftKey) {
       const isDraggable =
-        body.kind === "widget" && below && (!isInsideHollow(below, point, SCREEN.hitTolerance / scale) || selectedIds.has(body.widget.id));
+        body.kind === "widget" && below && (!isInsideHollow(below, point, scale) || selectedIds.has(body.widget.id));
       return isDraggable ? body : { kind: "canvas", clicked: body };
     }
     const connectionEnd = connectionEndAt(editor, point, scale);
     if (connectionEnd) return connectionEnd;
-    const junction = closest(junctions(connections, layout));
+    const junction = lowestBy(junctions(connections, layout), (place) => distance(point, place.point), SCREEN.portHit / scale);
     const segment = junction ? null : segmentTargetAt(editor, point, scale);
     if (segment) return segment;
-    if (port) {
-      const isCorner = resize && resize.handle.x !== 0 && resize.handle.y !== 0 && port.end.widgetId === resize.placed.widget.id;
+    if (near) {
+      const { port, isOnDot } = near;
+      const isResizing = resize?.placed.widget.id === port.end.widgetId;
+      const isCorner = isResizing && resize.handle.x !== 0 && resize.handle.y !== 0;
       const isCornerCloser = isCorner && distance(point, cornerOf(resize.placed.rect, resize.handle)) < distance(point, port.point);
-      return isCornerCloser ? resize : { kind: "port", ...port };
+      return isCornerCloser || (isResizing && !isOnDot) ? resize : { kind: "port", ...port };
     }
     if (junction) return { kind: "junction", ...junction };
-    return resize ?? body;
+    if (resize) return resize;
+    if (body.kind !== "connection" || isAdding || selectedIds.has(body.connection.id)) return body;
+    const route = layout.routes.get(body.connection.id) ?? [];
+    const place = placeOnLine(body.connection.id, route, point, { scale, snapping });
+    return place ? { ...body, kind: "branch", ...place } : body;
   };
   return { target: findTarget(), widgetId };
 }
@@ -184,6 +202,7 @@ export function cursorFor(target: Target): string {
       return "crosshair";
     case "segment":
       return target.segment.axis === "x" ? "ns-resize" : "ew-resize";
+    case "branch":
     case "connection":
       return "pointer";
     case "widget":

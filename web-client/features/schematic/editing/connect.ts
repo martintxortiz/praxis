@@ -1,23 +1,11 @@
-import { clamp, lowestBy } from "../../../lib/values.ts";
-import { areJoinable, canConnect, hangsFrom, isTap, type Connection, type ConnectionEnd } from "../model/connection.ts";
-import {
-  AXES,
-  LENGTH,
-  SIDES,
-  axisOf,
-  closestOnLine,
-  distance,
-  lineLength,
-  otherAxis,
-  pointAlongLine,
-  type Axis,
-  type Point,
-  type Side,
-} from "../model/geometry.ts";
-import { axisAlong, defaultPortT, endsOf, junctions, pointOnSide, portRadius, widgetEnd, type Layout, type PlacedWidget } from "../model/ports.ts";
+import { lowestBy } from "../../../lib/values.ts";
+import { areJoinable, canConnect, hangsFrom, isTap, type ConnectionEnd } from "../model/connection.ts";
+import { AXES, closestOnLine, distance, otherAxis, pointInRect, type Axis, type Point, type Side } from "../model/geometry.ts";
+import { junctions, pipeSides, type Layout, type PlacedWidget } from "../model/ports.ts";
+import { STEP } from "../model/steps.ts";
 import { SCREEN } from "../model/style.ts";
-import { closestT } from "../routing/junctions.ts";
-import { mergeGuides, routeStops, type Guide, type Stop } from "./snapping.ts";
+import { beyondSide, placeOnLine, placeOnSide, sidesAt, type NearbySide, type Surroundings } from "./attach.ts";
+import { mergeGuides, routeStops, type Guide } from "./snapping.ts";
 
 export interface Draft {
   readonly anchor: ConnectionEnd;
@@ -27,94 +15,62 @@ export interface Draft {
   readonly target: Target | null;
 }
 
-export interface Target {
+interface Target {
   readonly end: ConnectionEnd;
   readonly point: Point;
 }
 
-interface Search {
+interface Search extends Surroundings {
   readonly draft: Draft;
+  // In the order they are drawn.
   readonly widgets: readonly PlacedWidget[];
-  readonly connections: readonly Connection[];
   readonly layout: Layout;
-  readonly otherRoutes: readonly (readonly Point[])[];
-  readonly scale: number;
-  readonly snaps: boolean;
 }
 
 export function findTarget(search: Search): Target | null {
-  const { pointer } = search.draft;
+  const { draft, widgets } = search;
+  const { pointer } = draft;
   const port = findPort(search);
   const junction = findJunction(search);
   if (junction && (!port || distance(pointer, junction.point) < distance(pointer, port.point))) return junction;
-  return port ?? findLine(search);
+  const inside = () => widgets.findLast(({ rect }) => pointInRect(pointer, rect));
+  return port ?? findLine(search) ?? firstAllowed(search, onBody(draft, inside()));
 }
 
 const isAllowed = ({ draft, connections }: Search, end: ConnectionEnd) => canConnect(draft.anchor, end, connections, draft.edited?.id);
 
-interface NearbySide {
-  readonly placed: PlacedWidget;
-  readonly side: Side;
-  readonly minT: number;
-  readonly freeT: number;
-  readonly free: Point;
-}
+type Candidate = Pick<NearbySide, "placed" | "side">;
 
-function nearbySide(placed: PlacedWidget, side: Side, pointer: Point): NearbySide[] {
-  const { widget, rect } = placed;
-  const axis = axisAlong(side);
-  const length = rect[LENGTH[axis]];
-  if (length <= 2) return [];
-  const radius = portRadius(widget);
-  const cornerCut = Math.min(radius, rect.width / 2, rect.height / 2) * (1 - Math.SQRT1_2);
-  const minT = Math.min(0.49, Math.max(Math.min(0.1, 4 / length), cornerCut / length));
-  const freeT = clamp((pointer[axis] - rect[axis]) / length, minT, 1 - minT);
-  return [{ placed, side, minT, freeT, free: pointOnSide(rect, side, freeT, radius) }];
-}
+const isAnchor = ({ anchor }: Draft, { widget }: PlacedWidget) => !isTap(anchor) && anchor.widgetId === widget.id;
 
 function findPort(search: Search): Target | null {
   const { draft, widgets, scale } = search;
-  const { anchor, anchorPoint, pointer } = draft;
-  const reach = SCREEN.portSnap / scale;
-  const distanceTo = ({ free }: NearbySide) => distance(pointer, free);
-  const nearby = widgets
-    .toReversed()
-    .flatMap((placed) => SIDES.flatMap((side) => nearbySide(placed, side, pointer)))
-    .filter((side) => distanceTo(side) <= reach)
-    .sort((a, b) => distanceTo(a) - distanceTo(b));
-
-  for (const candidate of nearby) {
-    const { placed, side } = candidate;
-    const { widget, rect } = placed;
-    const end = widgetEnd(widget, side, preferredT(search, candidate));
-    const point = pointOnSide(rect, side, end.t ?? defaultPortT(widget, side), portRadius(widget));
-    const isSameSide = !isTap(anchor) && anchor.widgetId === widget.id && anchor.side === side;
-    const isTooClose = isSameSide && distance(point, anchorPoint) < Math.max(20, reach * 1.5);
-    if (!isTooClose && isAllowed(search, end)) return { end, point };
-  }
-  return null;
+  const { under, sides } = sidesAt(widgets, draft.pointer, scale, SCREEN.portSnap / scale);
+  return firstAllowed(search, [...sides, ...onBody(draft, under)]);
 }
 
-function preferredT({ draft, connections, otherRoutes, scale, snaps }: Search, { placed, side, minT, freeT, free }: NearbySide): number {
-  if (!snaps) return freeT;
-  const { widget, rect } = placed;
-  const axis = axisAlong(side);
-  const length = rect[LENGTH[axis]];
-  const reach = SCREEN.alignSnap / scale;
+// Anywhere on a widget is close enough. The side that looks at the start of the line comes first, then the one closest to the pointer.
+// A line that starts inside a box is not meant for that box.
+function onBody(draft: Draft, placed: PlacedWidget | undefined): Candidate[] {
+  const { anchorPoint, pointer } = draft;
+  if (!placed || isAnchor(draft, placed) || pointInRect(anchorPoint, placed.rect)) return [];
+  const gapTo = (side: Side) => Math.max(0, beyondSide(placed, side, anchorPoint));
+  return pipeSides(placed.widget)
+    .toSorted((a, b) => gapTo(b) - gapTo(a) || beyondSide(placed, b, pointer) - beyondSide(placed, a, pointer))
+    .map((side) => ({ placed, side }));
+}
 
-  const alignedT = (stops: readonly Pick<Stop, "position">[]): number | undefined => {
-    const positions = stops.map((stop) => (stop.position - rect[axis]) / length).filter((t) => t >= minT && t <= 1 - minT);
-    return lowestBy(positions, (t) => Math.abs(rect[axis] + length * t - free[axis]), reach);
-  };
-  const usedT = () => {
-    const used = endsOf(connections).flatMap((end) => (!isTap(end) && end.widgetId === widget.id && end.side === side ? (end.t ?? []) : []));
-    return lowestBy(used, (t) => distance(free, pointOnSide(rect, side, t, portRadius(widget))), reach);
-  };
-  const defaultT = defaultPortT(widget, side);
-  const isNearDefault = Math.abs(free[axis] - (rect[axis] + length * defaultT)) <= Math.min(SCREEN.centerSnap / scale, length / 4);
-  return (
-    alignedT([{ position: draft.anchorPoint[axis] }]) ?? usedT() ?? alignedT(routeStops(otherRoutes, axis)) ?? (isNearDefault ? defaultT : freeT)
-  );
+function firstAllowed(search: Search, candidates: readonly Candidate[]): Target | null {
+  const { draft, scale, snapping } = search;
+  const { anchor, anchorPoint, pointer } = draft;
+  const minLoop = snapping === "steps" ? STEP : Math.max(20, (SCREEN.portSnap / scale) * 1.5);
+  for (const { placed, side } of candidates) {
+    const target = placeOnSide(placed, side, pointer, search, draft);
+    const isSameSide = isAnchor(draft, placed) && !isTap(anchor) && anchor.side === side;
+    const isTooClose = isSameSide && distance(target.point, anchorPoint) < minLoop;
+    if (!isTooClose && isAllowed(search, target.end)) return target;
+  }
+  return null;
 }
 
 function findJunction(search: Search): Target | null {
@@ -123,26 +79,16 @@ function findJunction(search: Search): Target | null {
   return lowestBy(allowed, ({ point }) => distance(draft.pointer, point), SCREEN.portSnap / scale) ?? null;
 }
 
-function findLine({ draft, connections, layout, scale, snaps }: Search): Target | null {
+function findLine({ draft, connections, layout, scale, snapping }: Search): Target | null {
   const { anchor, anchorPoint, pointer, edited } = draft;
   const lines = connections.toReversed().flatMap(({ id }) => {
     const route = layout.routes.get(id) ?? [];
     const closest = closestOnLine(route, pointer);
-    if (!closest || lineLength(route) <= 4) return [];
-    if (hangsFrom(id, edited?.id, connections) || !areJoinable(anchor, { connectionId: id, t: 0.5 })) return [];
-    return [{ id, route, closest }];
+    if (!closest || hangsFrom(id, edited?.id, connections) || !areJoinable(anchor, { connectionId: id, t: 0.5 })) return [];
+    return [{ id, route, distance: closest.distance }];
   });
-  const line = lowestBy(lines, ({ closest }) => closest.distance, SCREEN.tapSnap / scale);
-  if (!line) return null;
-
-  const { a, b, point } = line.closest;
-  const axis = axisOf(a, b);
-  const across = anchorPoint[axis];
-  const alignReach = snaps ? SCREEN.alignSnap / scale : 0;
-  const isAligned = Math.abs(point[axis] - across) <= alignReach && across >= Math.min(a[axis], b[axis]) && across <= Math.max(a[axis], b[axis]);
-  const t = closestT(line.route, isAligned ? { ...point, [axis]: across } : point);
-  const place = pointAlongLine(line.route, t);
-  return place && { end: { connectionId: line.id, t }, point: place.point };
+  const line = lowestBy(lines, (candidate) => candidate.distance, SCREEN.tapSnap / scale);
+  return line ? placeOnLine(line.id, line.route, pointer, { scale, snapping }, anchorPoint) : null;
 }
 
 export function alignDraft(

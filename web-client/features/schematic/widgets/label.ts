@@ -1,8 +1,7 @@
 import { choice, text } from "../model/fields.ts";
 import type { Point, Rect } from "../model/geometry.ts";
-import { canvasColors } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
-import { cardFields, cardFill, cardMetrics, drawCard, keepAboveMinimum } from "./card.ts";
+import { cardFields, cardFill, cardMetrics, cardTextFields, cardWidth, drawCard, keepAboveMinimum, textColorsOn } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 
 const LABEL_DIRECTIONS = ["left", "center", "right"] as const;
@@ -15,18 +14,24 @@ export const labelWidget = defineWidget({
   kind: "label",
   name: "Label",
   folder: "Shapes",
-  fields: { ...cardFields, label: text("Label"), direction: choice(LABEL_DIRECTIONS, "center") },
+  fields: {
+    ...cardFields,
+    ...cardTextFields,
+    label: text("Label"),
+    direction: choice(LABEL_DIRECTIONS, "center"),
+  },
+  initial: { fitsGrid: true },
 
   contentSize(w) {
-    const { textSize, padX, compact } = cardMetrics(w.size);
+    const { textSize, padX, compact } = cardMetrics(w.size, w.fitsGrid);
     const height = w.height ?? compact.height;
     const pad = padding(w.direction, height * POINT_DEPTH, padX);
     const width = Math.ceil(textWidth(w.label, textSize)) + 2 + pad.left + pad.right;
-    return { width: Math.max(compact.width, width), height };
+    return { width: cardWidth(w, Math.max(compact.width, width)), height };
   },
 
-  minSize: (w) => cardMetrics(w.size).compact,
-  afterEdit: (before, after) => keepAboveMinimum(before, after, cardMetrics(after.size).compact),
+  minSize: (w) => cardMetrics(w.size, w.fitsGrid).compact,
+  afterEdit: (before, after) => keepAboveMinimum(before, after, (w) => cardMetrics(w.size, w.fitsGrid).compact),
   portRadius: (w) => (w.direction === "center" ? w.borderRadius : 0),
 
   draw(painter, w, rect) {
@@ -50,7 +55,7 @@ export const labelWidget = defineWidget({
       y: rect.y + (rect.height - textHeight) / 2,
       width: rect.width - pad.left - pad.right,
       size: textSize,
-      color: canvasColors().text,
+      color: w.textColor ?? textColorsOn(w.fillColor).text,
       align: "center",
     });
   },

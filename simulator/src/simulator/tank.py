@@ -3,11 +3,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from simulator._validate import require_name, require_nonnegative, require_positive
 from simulator.fluid import (
     AIR_MOLAR_MASS_KG_MOL,
     AMBIENT_PRESSURE_PA,
     AMBIENT_TEMPERATURE_K,
-    BAR_TO_PA,
     KELVIN_OFFSET,
     PA_TO_BAR,
     STANDARD_GRAVITY_M_S2,
@@ -26,8 +26,6 @@ class Tank:
     volume_m3: float
     fluid: Fluid
     height_m: float = 0.6
-    max_working_pressure_bar: float = 10.0
-    proof_pressure_bar: float = 15.0
     effective_bulk_modulus_pa: float = 1.2e8
     ambient_pressure_pa: float = AMBIENT_PRESSURE_PA
     ambient_temperature_k: float = AMBIENT_TEMPERATURE_K
@@ -38,24 +36,13 @@ class Tank:
     pressure_pa: float = field(default=AMBIENT_PRESSURE_PA, init=False)
 
     def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("Tank name must be non-empty.")
-        if not math.isfinite(self.volume_m3) or self.volume_m3 <= 0.0:
-            raise ValueError("Tank volume must be positive and finite.")
-        if not math.isfinite(self.height_m) or self.height_m <= 0.0:
-            raise ValueError("Tank height must be positive and finite.")
-        if not math.isfinite(self.max_working_pressure_bar) or self.max_working_pressure_bar <= 0.0:
-            raise ValueError("Max working pressure must be positive and finite.")
-        if not math.isfinite(self.proof_pressure_bar) or self.proof_pressure_bar < self.max_working_pressure_bar:
-            raise ValueError("Proof pressure must be finite and at least max working pressure.")
-        if not math.isfinite(self.effective_bulk_modulus_pa) or self.effective_bulk_modulus_pa <= 0.0:
-            raise ValueError("Effective bulk modulus must be positive and finite.")
-        if not math.isfinite(self.ambient_pressure_pa) or self.ambient_pressure_pa <= 0.0:
-            raise ValueError("Ambient pressure must be positive and finite.")
-        if not math.isfinite(self.ambient_temperature_k) or self.ambient_temperature_k <= 0.0:
-            raise ValueError("Ambient temperature must be positive and finite.")
-        if not math.isfinite(self.liquid_mass_kg) or self.liquid_mass_kg < 0.0:
-            raise ValueError("Initial liquid mass must be nonnegative and finite.")
+        require_name(self.name, "Tank name")
+        require_positive(self.volume_m3, "Tank volume")
+        require_positive(self.height_m, "Tank height")
+        require_positive(self.effective_bulk_modulus_pa, "Effective bulk modulus")
+        require_positive(self.ambient_pressure_pa, "Ambient pressure")
+        require_positive(self.ambient_temperature_k, "Ambient temperature")
+        require_nonnegative(self.liquid_mass_kg, "Initial liquid mass")
 
         self.temperature_k = self.ambient_temperature_k
         initial_gas_volume = max(0.0, self.volume_m3 - self.nominal_liquid_volume_m3)
@@ -85,20 +72,8 @@ class Tank:
         return self.pressure_pa * PA_TO_BAR
 
     @property
-    def pressure_gauge_bar(self) -> float:
-        return (self.pressure_pa - self.ambient_pressure_pa) * PA_TO_BAR
-
-    @property
     def temperature_c(self) -> float:
         return self.temperature_k - KELVIN_OFFSET
-
-    @property
-    def max_working_pressure_pa(self) -> float:
-        return self.max_working_pressure_bar * BAR_TO_PA
-
-    @property
-    def proof_pressure_pa(self) -> float:
-        return self.proof_pressure_bar * BAR_TO_PA
 
     def pressure_stiffness_pa_per_kg(self) -> float:
         liquid_stiffness = self.effective_bulk_modulus_pa / (self.fluid.density_kg_m3 * self.volume_m3)
@@ -174,7 +149,7 @@ class Tank:
         return moles_out * self.ullage_molar_mass_kg_mol / delta_seconds
 
     def relax_temperature(self, delta_seconds: float) -> None:
-        alpha = 1.0 - math.exp(-delta_seconds / THERMAL_RELAXATION_S)
+        alpha = -math.expm1(-delta_seconds / THERMAL_RELAXATION_S)
         self.temperature_k += (self.ambient_temperature_k - self.temperature_k) * alpha
         self._recompute_pressure()
 

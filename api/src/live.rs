@@ -6,6 +6,7 @@ use std::{
 
 use axum::{
     Extension,
+    body::Bytes,
     extract::{
         State,
         ws::{Message as Packet, WebSocket, WebSocketUpgrade},
@@ -28,9 +29,10 @@ use crate::{
     App, SILENCE, Shared,
     auth::Login,
     http::{ApiError, ApiResult, is_own_page},
-    hub::Viewer,
+    hub::{Change, Reading, Viewer},
+    journey::{Journey, milliseconds},
     lock,
-    protocol::{ChannelKey, Value},
+    protocol::{ChannelKey, DeviceId, Value},
 };
 
 const HEARTBEAT: Duration = Duration::from_secs(1);
@@ -83,18 +85,54 @@ async fn receive_choices(app: &App, viewer: &Arc<Viewer>, stream: &mut SplitStre
     #[derive(Deserialize)]
     struct Subscription {
         channels: Vec<String>,
+        #[serde(default)]
+        traced: Vec<String>,
     }
+    let parse = |keys: &[String]| -> HashSet<ChannelKey> { keys.iter().filter_map(|key| ChannelKey::parse(key)).collect() };
     let mut choice = Choice { app, viewer, channels: HashSet::new() };
     while let Some(Ok(packet)) = stream.next().await {
         match packet {
             Packet::Text(text) => {
-                let Ok(Subscription { channels }) = serde_json::from_str(&text) else { return };
-                choice.replace(channels.iter().filter_map(|key| ChannelKey::parse(key)).collect());
+                let Ok(Subscription { channels, traced }) = serde_json::from_str(&text) else { return };
+                *lock(&viewer.traced) = parse(&traced);
+                choice.replace(parse(&channels));
             }
-            Packet::Ping(_) | Packet::Pong(_) => {}
+            Packet::Pong(_) => {
+                viewer.round_trip.finish();
+            }
+            Packet::Ping(_) => {}
             Packet::Binary(_) | Packet::Close(_) => return,
         }
     }
+}
+
+/// Where the time went between the measurement of a value and its arrival at the viewer, in milliseconds.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Trace {
+    device: DeviceId,
+    samples: u64,
+    #[serde(flatten)]
+    journey: Option<Journey>,
+    in_api: Option<f64>,
+    to_viewer: Option<f64>,
+}
+
+fn trace<'a>(viewer: &Viewer, changes: &'a HashMap<ChannelKey, Change>) -> HashMap<&'a ChannelKey, Trace> {
+    if changes.is_empty() {
+        return HashMap::new();
+    }
+    let traced = lock(&viewer.traced);
+    if traced.is_empty() {
+        return HashMap::new();
+    }
+    let to_viewer = viewer.round_trip.one_way_ms();
+    let chosen = traced.iter().filter_map(|key| changes.get_key_value(key));
+    let traces = chosen.map(|(key, Change { newest: Reading { device, samples, journey, received_at, .. }, .. })| {
+        let in_api = journey.and_then(|_| received_at.map(|at| at.elapsed().as_secs_f64() * 1000.0));
+        (key, Trace { device: *device, samples: *samples, journey: *journey, in_api, to_viewer })
+    });
+    traces.collect()
 }
 
 #[derive(Default, Serialize)]
@@ -106,6 +144,8 @@ struct LiveMessage<'a> {
     ages: HashMap<&'a ChannelKey, u128>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     peaks: HashMap<&'a ChannelKey, Vec<(f64, &'a Value)>>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    traces: HashMap<&'a ChannelKey, Trace>,
     #[serde(rename = "treeChanged", skip_serializing_if = "std::ops::Not::not")]
     has_changed_tree: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,8 +154,8 @@ struct LiveMessage<'a> {
     systems: Option<&'a RawValue>,
 }
 
-fn milliseconds(nanoseconds: i64) -> f64 {
-    (nanoseconds / 1000) as f64 / 1000.0
+async fn send(sink: &mut SplitSink<WebSocket, Packet>, packet: Packet) -> bool {
+    matches!(time::timeout(SILENCE, sink.send(packet)).await, Ok(Ok(())))
 }
 
 async fn send_changes(app: &App, viewer: &Viewer, sink: &mut SplitSink<WebSocket, Packet>) {
@@ -124,14 +164,18 @@ async fn send_changes(app: &App, viewer: &Viewer, sink: &mut SplitSink<WebSocket
     events_changed.mark_changed();
     let mut sent_at: Option<Instant> = None;
     loop {
+        let is_traced = !lock(&viewer.traced).is_empty();
+        if is_traced && viewer.round_trip.start() && !send(sink, Packet::Ping(Bytes::new())).await {
+            return;
+        }
         let changes = viewer.take_changes();
         let mut message = LiveMessage { has_changed_tree: take_change(&mut tree_changed), ..LiveMessage::default() };
         for (key, change) in &changes {
             message.values.insert(key, &change.newest.value);
             message.times.insert(key, milliseconds(change.newest.time));
-            let age = change.newest.received_at.elapsed();
-            if age >= HEARTBEAT {
-                message.ages.insert(key, age.as_millis());
+            let age_ms = change.newest.age_ms();
+            if age_ms >= HEARTBEAT.as_millis() || change.newest.journey.is_none() {
+                message.ages.insert(key, age_ms);
             }
             if !change.peaks.is_empty() {
                 message.peaks.insert(key, change.peaks.iter().map(|peak| (milliseconds(peak.time), &peak.value)).collect());
@@ -140,11 +184,12 @@ async fn send_changes(app: &App, viewer: &Viewer, sink: &mut SplitSink<WebSocket
         let snapshot = if take_change(&mut events_changed) { lock(&app.events).snapshot().ok() } else { None };
         message.events = snapshot.as_deref().map(|snapshot| &*snapshot.events);
         message.systems = snapshot.as_deref().map(|snapshot| &*snapshot.systems);
+        message.traces = trace(viewer, &changes);
 
         let is_heartbeat = sent_at.is_none_or(|sent_at| sent_at.elapsed() >= HEARTBEAT);
         if is_heartbeat || !changes.is_empty() || message.has_changed_tree || snapshot.is_some() {
             let Ok(json) = serde_json::to_string(&message) else { return };
-            if !matches!(time::timeout(SILENCE, sink.send(Packet::Text(json.into()))).await, Ok(Ok(()))) {
+            if !send(sink, Packet::Text(json.into())).await {
                 return;
             }
             sent_at = Some(Instant::now());
@@ -172,29 +217,4 @@ async fn wait_for(changed: &mut watch::Receiver<()>) -> Result<(), watch::error:
     changed.changed().await?;
     changed.mark_changed();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_pages_of_praxis_are_accepted() {
-        let check = |origin: Option<&'static str>, forwarded: Option<&'static str>| {
-            let mut headers = HeaderMap::new();
-            headers.insert(header::HOST, "api:8000".parse().unwrap());
-            for (name, value) in [("origin", origin), ("x-forwarded-host", forwarded)] {
-                if let Some(value) = value {
-                    headers.insert(name, value.parse().unwrap());
-                }
-            }
-            is_own_page(&headers)
-        };
-        assert!(check(Some("http://API:8000"), None));
-        assert!(check(Some("https://praxis.example.com"), Some("praxis.example.com")));
-        for origin in [None, Some("null"), Some("https://evil.example"), Some("https://"), Some("")] {
-            assert!(!check(origin, Some("praxis.example.com")), "{origin:?}");
-        }
-        assert!(!check(Some("https://"), Some("")));
-    }
 }

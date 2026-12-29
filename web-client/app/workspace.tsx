@@ -1,61 +1,89 @@
 import { Dynamic } from "@solidjs/web";
-import { createMemo, createSignal, onCleanup, Show, untrack, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, type Component } from "solid-js";
+import { ContainedPage } from "@/components/contained";
 import { PageFrame } from "@/components/page-frame";
-import { ErrorMessage } from "@/components/ui/error-message";
-import { LoadError } from "@/components/ui/load-error";
-import { Loading } from "@/components/ui/loading";
+import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
 import { loadNode } from "@/features/nodes/api";
 import type { LeafType, StoredNode } from "@/features/nodes/node";
-import { onNodesRefresh, refreshNodes } from "@/features/nodes/nodes";
-import type { Result } from "@/lib/result";
+import { loadedNodes, onNodesRefresh, refreshNodes } from "@/features/nodes/nodes";
+import { failure, success, type Result } from "@/lib/result";
+import { currentPath } from "@/lib/router";
+import { parseItemPath } from "@/lib/routes";
 
 type View = Component<{ node: StoredNode }>;
-const Empty: View = () => <PageFrame />;
-
 const VIEWS: Record<LeafType<"Workspaces">, () => Promise<View>> = {
   SCHEMATIC: () => import("@/features/schematic/schematic-workspace").then((m) => m.SchematicWorkspace),
   GRID: () => import("@/features/grid/grid-workspace").then((m) => m.GridWorkspace),
-  TABLE: async () => Empty,
+  TABLE: async () => () => (
+    <PageFrame>
+      <ErrorMessage text="Table workspaces are unavailable. Create a grid or schematic in Explorer." />
+    </PageFrame>
+  ),
 };
+
+const NOT_FOUND = failure("Workspace not found", 404);
 
 async function loadWorkspace(id: string): Promise<Result<{ readonly node: StoredNode; readonly View: View }>> {
   void VIEWS.SCHEMATIC();
   const node = await loadNode(id);
   if (!node.ok) return node;
   const { type, isArchived } = node.value;
-  const View = !isArchived && Object.hasOwn(VIEWS, type) ? await VIEWS[type as keyof typeof VIEWS]() : Empty;
-  return { ok: true, value: { node: node.value, View } };
+  if (isArchived || !Object.hasOwn(VIEWS, type)) return NOT_FOUND;
+  const View = await VIEWS[type as keyof typeof VIEWS]();
+  return success({ node: node.value, View });
 }
 
-export function WorkspacePage(props: { id: string }) {
-  const id = untrack(() => props.id);
-  const [workspace, setWorkspace] = createSignal<Awaited<ReturnType<typeof loadWorkspace>>>();
-  let isLeft = false;
-  const load = async () => {
-    const loaded = await loadWorkspace(id);
-    if (!isLeft) setWorkspace(loaded);
+const HOLD_MS = 300;
+
+export function WorkspacePage() {
+  const id = () => {
+    const item = parseItemPath(currentPath());
+    return item?.tab === "explorer" ? item.id : undefined;
   };
-  void load();
-  const stop = onNodesRefresh(load);
-  onCleanup(() => {
-    isLeft = true;
-    stop();
+  const [workspace, setWorkspace] = createSignal<Awaited<ReturnType<typeof loadWorkspace>>>();
+  createEffect(id, (id) => {
+    if (id === undefined) return;
+    let isLeft = false;
+    let generation = 0;
+    // The last workspace stays until this one is loaded, unless that takes long.
+    const timer = setTimeout(() => setWorkspace(undefined), HOLD_MS);
+    const load = async () => {
+      const request = ++generation;
+      const loaded = await loadWorkspace(id);
+      if (isLeft || request !== generation) return;
+      clearTimeout(timer);
+      setWorkspace(loaded);
+    };
+    void load();
+    const stop = onNodesRefresh(load);
+    return () => {
+      isLeft = true;
+      clearTimeout(timer);
+      stop();
+    };
   });
 
+  // An archived parent also hides its workspaces, even if the child itself has no archive flag.
+  const hidden = () => {
+    const tree = loadedNodes("Workspaces");
+    return tree && !tree.some((node) => node.id === id());
+  };
   const found = createMemo(() => {
     const loaded = workspace();
-    return loaded?.ok ? loaded.value : null;
+    return loaded?.ok && !hidden() ? [loaded.value] : [];
   });
   const problem = createMemo(() => {
+    if (hidden()) return NOT_FOUND;
     const loaded = workspace();
     return loaded && !loaded.ok ? loaded : null;
   });
   return (
-    <Show
-      when={found()}
+    <For
+      each={found()}
+      keyed={({ node }) => node.id}
       fallback={
         <PageFrame>
-          <Show when={problem()} fallback={<Loading label="Loading workspace" />}>
+          <Show when={problem()} fallback={<LoadingState label="Loading workspace" />}>
             {(problem) => (
               <Show
                 when={problem().status === 404 || problem().status === 422}
@@ -68,7 +96,11 @@ export function WorkspacePage(props: { id: string }) {
         </PageFrame>
       }
     >
-      {(found) => <Dynamic component={found().View} node={found().node} />}
-    </Show>
+      {(found) => (
+        <ContainedPage>
+          <Dynamic component={found().View} node={found().node} />
+        </ContainedPage>
+      )}
+    </For>
   );
 }

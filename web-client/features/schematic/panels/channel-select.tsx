@@ -18,7 +18,7 @@ export function ChannelSelect(props: {
       { value: "", label: "None" },
       ...props.channels.filter(isLeaf).map((channel) => ({
         value: channelKey(channel),
-        label: channel.type === "COMMAND" && !channel.hasDevice ? `${channel.name} (no device)` : channel.name,
+        label: channel.type === "COMMAND" && !channel.deviceIds.length ? `${channel.name} (no device)` : channel.name,
         icon: NODE_TYPES[channel.type].icon,
       })),
     ];

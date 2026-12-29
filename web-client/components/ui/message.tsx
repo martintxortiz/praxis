@@ -11,7 +11,7 @@ export interface Message {
   readonly details?: readonly MessageDetail[];
 }
 
-export interface MessageDetail {
+interface MessageDetail {
   readonly names: readonly string[];
   readonly text: string;
 }

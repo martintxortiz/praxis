@@ -11,6 +11,65 @@ export function roundTo(value: number, decimals: number): number {
   return Math.round(value * scale) / scale;
 }
 
+// Reads a typed number or a sum, such as 120+10 or 3*(40-5). Decimals start with a point or a comma.
+export function parseNumber(text: string): number | null {
+  let rest = text.replaceAll(",", ".").replace(/\s/g, "");
+  const take = (pattern: RegExp) => {
+    const found = pattern.exec(rest)?.[0];
+    if (found) rest = rest.slice(found.length);
+    return found;
+  };
+  const factor = (): number => {
+    if (take(/^-/)) return -factor();
+    if (take(/^\+/)) return factor();
+    if (!take(/^\(/)) return Number(take(/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i) ?? NaN);
+    const inside = sum();
+    return take(/^\)/) ? inside : NaN;
+  };
+  const chain = (next: () => number, sign: RegExp, combine: (a: number, sign: string, b: number) => number) => {
+    let total = next();
+    for (let found = take(sign); found; found = take(sign)) total = combine(total, found, next());
+    return total;
+  };
+  const product = () => chain(factor, /^[*/]/, (a, sign, b) => (sign === "*" ? a * b : a / b));
+  const sum = (): number => chain(product, /^[+-]/, (a, sign, b) => (sign === "+" ? a + b : a - b));
+  const total = sum();
+  return rest === "" && Number.isFinite(total) ? total : null;
+}
+
+const TIME_UNITS = [
+  ["d", 86_400],
+  ["h", 3600],
+  ["m", 60],
+  ["s", 1],
+] as const;
+
+// 5400 seconds are 1h 30m.
+export function formatDuration(seconds: number): string {
+  let rest = seconds;
+  const parts = TIME_UNITS.flatMap(([unit, length]) => {
+    const count = Math.floor(rest / length);
+    rest -= count * length;
+    return count > 0 ? [`${count}${unit}`] : [];
+  });
+  return parts.join(" ") || "0s";
+}
+
+const DURATION_AMOUNT = "(\\d+\\.?\\d*|\\.\\d+)";
+const DURATION_PATTERN = new RegExp(`^(?:${DURATION_AMOUNT}d)?(?:${DURATION_AMOUNT}h)?(?:${DURATION_AMOUNT}m(?:in)?)?(?:${DURATION_AMOUNT}s)?$`);
+const LIST_FORMAT = new Intl.ListFormat("en-GB");
+
+// Reads a typed time, such as 45s, 1h 30m or 1.5h, in seconds. A number without a unit is in seconds.
+export function parseDuration(text: string): number | null {
+  const typed = text.toLowerCase().replaceAll(",", ".").replace(/\s/g, "");
+  const counts = DURATION_PATTERN.exec(typed);
+  if (!typed || !counts) return parseNumber(text);
+  return TIME_UNITS.reduce((sum, [, length], index) => sum + Number(counts[index + 1] ?? 0) * length, 0);
+}
+
+export const nextStep = (values: readonly number[], current: number, direction: 1 | -1) =>
+  (direction > 0 ? values.find((other) => other > current) : values.findLast((other) => other < current)) ?? current;
+
 export const randomId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, "0")).join("");
 
 export function toggled<T>(source: ReadonlySet<T>, item: T): Set<T> {
@@ -46,7 +105,7 @@ export function parseJson(text: string | null | undefined): unknown {
 
 export const formatCount = (count: number, word: string) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 
-export const formatList = (texts: readonly string[]) => new Intl.ListFormat("en-GB").format(texts);
+export const formatList = (texts: readonly string[]) => LIST_FORMAT.format(texts);
 
 export const formatDay = (time: string | number, timeZone?: string) =>
   new Date(time).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone });

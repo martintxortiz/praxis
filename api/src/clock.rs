@@ -24,8 +24,8 @@ impl ClockWatch {
         Self { device, furthest_ahead: None, window_start: Instant::now(), recorded_ms: None }
     }
 
-    pub fn add(&mut self, app: &App, measured_at: i64) {
-        let ahead = measured_at.saturating_sub(Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX));
+    pub fn add(&mut self, app: &App, measured_at: i64, received_at: i64) {
+        let ahead = measured_at.saturating_sub(received_at);
         self.furthest_ahead = self.furthest_ahead.max(Some(ahead));
         if self.window_start.elapsed() >= WINDOW {
             self.record(app);

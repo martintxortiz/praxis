@@ -1,7 +1,8 @@
 import { STALE_MS } from "../../channels/live.ts";
-import { telemetry } from "../../channels/telemetry.ts";
+import { shown } from "../../channels/shown.ts";
 import { number, text } from "../model/fields.ts";
 import { LIMITS } from "../model/style.ts";
+import { fixedSpan, isOpen } from "./chart-time.ts";
 import type { Widget } from "./registry.ts";
 
 export const sourceFields = {
@@ -22,4 +23,10 @@ export function sourcesOf(widget: Widget): readonly Source[] {
   return sources.filter(({ channel }) => channel !== "");
 }
 
-export const isStale = (source: Source) => telemetry.isStale(source.channel, staleMs(source));
+// A chart of a time that is over cannot get stale.
+export function hasStaleSource(widget: Widget): boolean {
+  const span = widget.kind === "chart" ? fixedSpan(widget) : null;
+  return (!span || isOpen(span)) && sourcesOf(widget).some(isStale);
+}
+
+export const isStale = (source: Source) => source.channel !== "" && shown.isStale(source.channel, staleMs(source));

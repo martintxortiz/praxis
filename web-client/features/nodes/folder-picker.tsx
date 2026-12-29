@@ -25,11 +25,22 @@ const foldersIn = (folder: RootFolder, excludedIds: readonly string[] = []) =>
 const onlyFolders = (folder: RootFolder, excludedIds?: readonly string[]): TreeNode[] =>
   foldersIn(folder, excludedIds).map((child) => ({ ...child, children: onlyFolders(child, excludedIds) }));
 
+function pathToFolder(folder: RootFolder, targetId: string): string[] | null {
+  if (folder.id === targetId) return [folder.id];
+  for (const child of folder.children) {
+    const found = pathToFolder(child, targetId);
+    if (found) return [folder.id, ...found];
+  }
+  return null;
+}
+
 export function FolderPicker(props: { root: RootFolder; value: string; excludedIds?: readonly string[]; onChange: (id: string) => void }) {
   const [query, setQuery] = createSignal("");
   const [closedIds, setClosedIds] = createSignal<ReadonlySet<string>>(new Set());
   const isSearching = () => query().trim() !== "";
-  const shownRoot = createMemo((): RootFolder => ({ ...props.root, children: searchTree(onlyFolders(props.root, props.excludedIds), query()) }));
+  const folders = createMemo(() => onlyFolders(props.root, props.excludedIds));
+  const shownRoot = createMemo((): RootFolder => ({ ...props.root, children: searchTree(folders(), query()) }));
+  const highlightedIds = createMemo(() => new Set(pathToFolder(shownRoot(), props.value) ?? []));
   const hasMatches = () => shownRoot().children.length > 0 || props.root.name.toLowerCase().includes(query().trim().toLowerCase());
 
   const isFolderOpen = (id: string) => isSearching() || !closedIds().has(id);
@@ -62,7 +73,7 @@ export function FolderPicker(props: { root: RootFolder; value: string; excludedI
   const Folder = (row: { folder: RootFolder; depth: number; index: number; count: number }) => {
     const isOpen = () => isFolderOpen(row.folder.id);
     const isSelected = () => row.folder.id === props.value;
-    const isHighlighted = () => hasFolder(row.folder, props.value);
+    const isHighlighted = () => highlightedIds().has(row.folder.id);
     const hasChildren = () => row.folder.children.length > 0;
     const indent = () => treeIndent(row.depth, 4);
     return (

@@ -29,6 +29,7 @@ from praxis_device.rules import (
 
 logger = logging.getLogger(__name__)
 
+type DataType = float | int | bool | str
 type Value = float | bool | str | None
 
 MAX_SENT_TIMES = 100_000
@@ -70,7 +71,7 @@ class Device:
         if not re.fullmatch(DEVICE_ID, str(device_id)):
             raise ValueError(f"{device_id!r} is not a device ID, which has 10 digits")
         self._on_connection_lost = on_connection_lost
-        self._types: dict[str, type] = {}
+        self._types: dict[str, type[DataType]] = {}
         self._definitions: dict[str, dict[str, object]] = {}
         self._new_channels: dict[str, dict[str, object]] = {}
         self._defined_at = -1
@@ -80,7 +81,7 @@ class Device:
         self._messages = 0
         self._sent_at: deque[float] = deque(maxlen=MAX_SENT_TIMES)
         self._last_time = 0
-        self._commands: dict[str, tuple[type, Callable[[Any], object]]] = {}
+        self._commands: dict[str, tuple[type[DataType], Callable[[Any], object]]] = {}
         self._outbox: deque[str] = deque()
         self._waiting: list[Command] = []
         self._workers: list[threading.Thread] = []
@@ -155,7 +156,7 @@ class Device:
         _check_text(text, MAX_EVENT_TEXT_LENGTH)
         self._define(name, bool, {"type": "bool", "event": {"system": system, "level": level, "text": text}})
 
-    def _define(self, name: str, data_type: type, definition: dict[str, object]) -> None:
+    def _define(self, name: str, data_type: type[DataType], definition: dict[str, object]) -> None:
         with self._changed:
             self._check_new(name, data_type)
             self._types[name] = data_type
@@ -177,7 +178,7 @@ class Device:
             self._outbox.append(self._announcement())
             self._changed.notify_all()
 
-    def _check_new(self, name: str, data_type: type) -> None:
+    def _check_new(self, name: str, data_type: type[DataType]) -> None:
         if not re.fullmatch(CHANNEL_KEY, name):
             raise ValueError(f"{name!r} can only contain letters, numbers and underscores, and at most 128 of them")
         if data_type not in (float, int, bool, str):
@@ -244,8 +245,10 @@ class Device:
     def _add_frame(self, time_ns: int, values: dict[str, Value], channels: dict[str, dict[str, object]]) -> None:
         message = json.dumps({"seq": self._buffer.next_seq, "time": time_ns, "values": values, "channels": channels})
         if len(message) > MAX_FRAME_CHARS:
+            value_items = list(values.items())
+            channel_items = list(channels.items())
             for half in (0, 1):
-                self._add_frame(time_ns, dict(list(values.items())[half::2]), dict(list(channels.items())[half::2]))
+                self._add_frame(time_ns, dict(value_items[half::2]), dict(channel_items[half::2]))
             return
         self._buffer.add(message)
 
@@ -270,7 +273,7 @@ class Device:
     def _announcement(self) -> str:
         return json.dumps({"commands": {name: {"type": data_type.__name__} for name, (data_type, _) in self._commands.items()}})
 
-    def _run_commands(self, priorities: tuple[str, ...]) -> None:
+    def _run_commands(self, priorities: Sequence[str]) -> None:
         while True:
             with self._changed:
                 while not (command := self._next_command(priorities)):
@@ -296,15 +299,17 @@ class Device:
             except Exception:
                 logger.exception("on_connection_lost failed, so the hardware may not be in a safe state")
 
-    def _next_command(self, priorities: tuple[str, ...]) -> Command | None:
+    def _next_command(self, priorities: Sequence[str]) -> Command | None:
         if self._closed:
             return None
         self._refuse_late_commands()
-        mine = [command for command in self._waiting if command.priority in priorities]
-        if not mine:
-            return None
-        command = min(mine, key=lambda command: PRIORITIES.index(command.priority))
-        self._waiting.remove(command)
+        command = min(
+            (command for command in self._waiting if command.priority in priorities),
+            key=lambda command: PRIORITIES.index(command.priority),
+            default=None,
+        )
+        if command is not None:
+            self._waiting.remove(command)
         return command
 
     def _refuse_late_commands(self) -> None:
@@ -319,7 +324,7 @@ class Device:
             if name not in self._commands:
                 raise ValueError(f"{name!r} is not a command of this device")
             expected, handler = self._commands[name]
-            if not _has_type(value, expected):
+            if value is None or not _has_type(value, expected):
                 raise TypeError(f"{name} is a {expected.__name__} command, but got {value!r}")
             handler(expected(value))
         except Exception as error:
@@ -399,7 +404,7 @@ class Device:
             while not (frame := self._buffer.next_after(self._sent)):
                 self.push({})
             self._sent, message = frame
-            return message
+            return _stamp(message)
 
     def _read(self, socket: ClientConnection) -> None:
         try:
@@ -430,6 +435,12 @@ class Device:
                 self._changed.notify_all()
 
 
+def _stamp(message: str) -> str:
+    # The API measures the latency with this. A frame that would get too big for the API goes without it.
+    stamped = f'{message[:-1]}, "sent": {time.time_ns()}}}'
+    return stamped if len(stamped) <= MAX_FRAME_CHARS else message
+
+
 def _result(command: Command, error: str | None) -> str:
     return json.dumps({"result": {"id": command.id, "ok": error is None, "error": error}})
 
@@ -446,6 +457,6 @@ def _check_text(text: str, max_length: int) -> None:
         raise ValueError(f"{text[:50]!r} is not valid: a text here has at most {max_length} characters, and no NUL or broken Unicode characters")
 
 
-def _has_type(value: Value, expected: type) -> bool:
+def _has_type(value: Value, expected: type[DataType]) -> bool:
     accepted = (float, int) if expected is float else expected
     return isinstance(value, accepted) and isinstance(value, bool) == (expected is bool)

@@ -4,7 +4,7 @@ import { createSignal, onSettled } from "solid-js";
 import { IconButton } from "@/components/ui/icon-button";
 import { WikisIcon } from "@/components/ui/icons";
 import { OverflowText } from "@/components/ui/overflow-text";
-import { FADE, POPUP } from "@/components/ui/styles";
+import { POPUP } from "@/components/ui/styles";
 import type { ConnectionState } from "@/features/channels/live";
 import { telemetry } from "@/features/channels/telemetry";
 import { cn } from "@/lib/cn";
@@ -30,21 +30,38 @@ export function ConnectionStatus() {
         </span>
       </div>
       <Popover.Portal>
-        <Popover.Content aria-label="Connection" class={cn(POPUP, FADE, "z-50 w-72 max-w-[calc(100vw-1rem)]")}>
-          <dl class="whitespace-nowrap">
-            <Row label={url() || "Connecting..."}>
-              <span class={look().text}>{look().label}</span>
-            </Row>
-            <Row label="Download">
-              <Traffic direction="received" />
-            </Row>
-            <Row label="Upload">
-              <Traffic direction="sent" />
-            </Row>
-          </dl>
+        <Popover.Content aria-label="Connection" class={cn(POPUP, "z-50 w-72 max-w-[calc(100vw-1rem)]")}>
+          <ConnectionDetails url={url()} look={look()} />
         </Popover.Content>
       </Popover.Portal>
     </Popover>
+  );
+}
+
+function ConnectionDetails(props: { url: string; look: { readonly label: string; readonly text: string } }) {
+  const [rates, setRates] = createSignal<{ readonly received: number; readonly sent: number } | null>(null);
+  onSettled(() => {
+    let beforeReceived = telemetry.bytes("received");
+    let beforeSent = telemetry.bytes("sent");
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      const received = telemetry.bytes("received");
+      const sent = telemetry.bytes("sent");
+      setRates({ received: received - beforeReceived, sent: sent - beforeSent });
+      beforeReceived = received;
+      beforeSent = sent;
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+  const formatRate = (rate: number | undefined) => (rate === undefined ? "--" : `${formatBytes(rate)}/s`);
+  return (
+    <dl class="whitespace-nowrap">
+      <Row label={props.url || "Connecting..."}>
+        <span class={props.look.text}>{props.look.label}</span>
+      </Row>
+      <Row label="Download">{formatRate(rates()?.received)}</Row>
+      <Row label="Upload">{formatRate(rates()?.sent)}</Row>
+    </dl>
   );
 }
 
@@ -56,17 +73,3 @@ const Row = (props: { label: string; children: JSX.Element }) => (
     <dd class="shrink-0 text-neutral-400 tabular-nums">{props.children}</dd>
   </div>
 );
-
-function Traffic(props: { direction: "received" | "sent" }) {
-  const [perSecond, setPerSecond] = createSignal<number | null>(null);
-  onSettled(() => {
-    let before = telemetry.bytes(props.direction);
-    const timer = setInterval(() => {
-      const now = telemetry.bytes(props.direction);
-      setPerSecond(now - before);
-      before = now;
-    }, 1000);
-    return () => clearInterval(timer);
-  });
-  return <>{perSecond() === null ? "--" : `${formatBytes(perSecond() ?? 0)}/s`}</>;
-}

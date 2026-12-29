@@ -1,9 +1,14 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, createUniqueId } from "solid-js";
+import { createMemo, createUniqueId, flush, onCleanup, Show } from "solid-js";
 import { ColorField } from "@/components/ui/color-picker";
+import { createDraft } from "@/components/ui/draft";
+import { Icon, type IconShape } from "@/components/ui/icon";
+import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { CheckboxControl, FieldRow, SegmentedControl, type Option } from "@/components/ui/form-controls";
-import { BARE_INPUT, INPUT, INPUT_BOX, PANEL_FIELD } from "@/components/ui/styles";
+import { BARE_INPUT, FOCUS_RING, INPUT, INPUT_BOX, PANEL_FIELD } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
+import { parseNumber } from "@/lib/values";
+import { CLICK_TOLERANCE, trackDrag } from "../canvas/drag";
 
 interface FieldProps<T> {
   readonly label: string;
@@ -11,22 +16,36 @@ interface FieldProps<T> {
   readonly onChange: (value: T) => void;
 }
 
+// Reports a value for each of the values it was given, so that different ones can change together.
+interface EachFieldProps<T> {
+  readonly label: string;
+  readonly values: readonly T[];
+  readonly onChange: (values: readonly T[]) => void;
+}
+
 export const commonValue = <T,>(values: readonly T[]): T | undefined => (values.every((value) => value === values[0]) ? values[0] : undefined);
 
-export function TextRow(props: FieldProps<string> & { placeholder?: string }) {
+export function TextRow(props: EachFieldProps<string> & { placeholder?: string; isLabelField?: boolean }) {
   const id = createUniqueId();
   const value = createMemo(() => commonValue(props.values));
+  let valuesBefore: readonly string[] = [];
   return (
     <FieldRow label={props.label} id={id}>
       <input
         id={id}
+        data-label-field={props.isLabelField ? "" : undefined}
         type="text"
         autocomplete="off"
         value={value() ?? ""}
         placeholder={value() === undefined ? "Mixed" : props.placeholder}
-        onInput={(e) => props.onChange(e.currentTarget.value)}
+        onFocus={() => (valuesBefore = props.values)}
+        onInput={(e) => {
+          const text = e.currentTarget.value;
+          props.onChange(props.values.map(() => text));
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          if (e.key === "Escape") props.onChange(valuesBefore);
+          if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
         }}
         class={cn(PANEL_FIELD, INPUT, "h-7")}
       />
@@ -56,10 +75,16 @@ export const ChoiceRow = <T extends string>(
   </FieldRow>
 );
 
-export function ColorRow(
-  props: Omit<FieldProps<string | null>, "onChange"> & { fallback: string; canClear?: boolean; onChange: (value: string) => void },
-) {
+export function ColorRow(props: {
+  label: string;
+  values: readonly (string | null)[];
+  fallback: string;
+  canClear?: boolean;
+  emptyText?: string;
+  onChange: (values: readonly string[]) => void;
+}) {
   const id = createUniqueId();
+  let valuesBefore: readonly (string | null)[] = [];
   return (
     <FieldRow label={props.label} id={id}>
       <ColorField
@@ -68,58 +93,166 @@ export function ColorRow(
         value={commonValue(props.values)}
         fallback={props.fallback}
         canClear={props.canClear ?? false}
-        onChange={props.onChange}
+        emptyText={props.emptyText}
+        onOpen={() => (valuesBefore = props.values)}
+        onChange={(color) => props.onChange(props.values.map(() => color))}
+        onCancel={() => props.onChange(valuesBefore.map((color) => color ?? ""))}
       />
     </FieldRow>
   );
 }
 
-export function NumberRow(props: FieldProps<number> & { unit?: string; step?: number; fastStep?: number; children?: JSX.Element }) {
+const PIXELS_PER_STEP = 2;
+
+interface NumberRowProps extends EachFieldProps<number> {
+  readonly unit?: string;
+  readonly step?: number;
+  readonly fastStep?: number;
+  readonly surface?: string;
+  // A number that is written in another way, such as a time.
+  readonly format?: (value: number) => string;
+  readonly parse?: (text: string) => number | null;
+  // Where the arrows go when they do not add a step.
+  readonly next?: (value: number, direction: 1 | -1) => number;
+  readonly lead?: JSX.Element;
+  readonly children?: JSX.Element;
+}
+
+// A click edits the number. The arrows and a sideways drag on the row change it, and Shift makes both faster.
+export function NumberRow(props: NumberRowProps) {
   const id = createUniqueId();
-  const [draft, setDraft] = createSignal<string | null>(null);
+  let input: HTMLInputElement | undefined;
+  let isPressed = false;
+  let hasDragged = false;
+  let stopDrag = () => {};
+  onCleanup(() => stopDrag());
+
   const value = createMemo(() => commonValue(props.values));
-  const unit = () => props.unit ?? "px";
+  const unit = () => props.unit ?? (props.format ? "" : "px");
+  const shown = () => {
+    const number = value();
+    return number === undefined ? "" : (props.format?.(number) ?? `${number}`);
+  };
+  const stepFor = (keys: { readonly shiftKey: boolean }) => (keys.shiftKey ? (props.fastStep ?? 4) : (props.step ?? 1));
+  const placeholder = () => (value() === undefined ? "Mixed" : "0");
+  const setAll = (text: string | null) => {
+    const number = (props.parse ?? parseNumber)(text ?? "");
+    return number === null ? props.values : props.values.map(() => number);
+  };
+  const { draft, take, handlers } = createDraft((typed) => props.onChange(setAll(typed)));
+  const text = () => draft() ?? shown();
+
+  const move = (direction: 1 | -1, keys: { readonly shiftKey: boolean }) =>
+    props.onChange(setAll(take()).map((number) => props.next?.(number, direction) ?? number + direction * stepFor(keys)));
 
   const handleKey = (e: KeyboardEvent & { readonly currentTarget: HTMLInputElement }) => {
-    if (e.key === "Enter" || e.key === "Escape") return e.currentTarget.blur();
-    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return handlers.onKeyDown(e);
     e.preventDefault();
-    const change = e.shiftKey ? (props.fastStep ?? 4) : (props.step ?? 1);
-    const typed = draft()?.trim() ? Number(draft()) : NaN;
-    setDraft(null);
-    props.onChange((Number.isFinite(typed) ? typed : props.values[0]) + (e.key === "ArrowUp" ? change : -change));
+    move(e.key === "ArrowUp" ? 1 : -1, e);
   };
 
+  const startDrag = (e: PointerEvent & { readonly currentTarget: HTMLElement }) => {
+    const isOnButton = e.target instanceof Element && e.target.closest("button, [role=radiogroup]");
+    const isTyping = e.target === input && document.activeElement === input;
+    hasDragged = false;
+    isPressed = e.button === 0 && e.pointerType === "mouse" && !isOnButton && !isTyping;
+    if (!isPressed) return;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    flush();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const valuesBefore = props.values;
+    let lastX = e.clientX;
+    let steps = 0;
+    let change = 0;
+    stopDrag = trackDrag(e, {
+      move(pointer) {
+        if (!hasDragged) {
+          const distance = pointer.clientX - e.clientX;
+          if (Math.abs(distance) <= CLICK_TOLERANCE) return;
+          hasDragged = true;
+          lastX += Math.sign(distance) * CLICK_TOLERANCE;
+        }
+        steps += (pointer.clientX - lastX) / PIXELS_PER_STEP;
+        lastX = pointer.clientX;
+        // Only whole steps count, and the rest waits, so that pressing Shift during a drag never makes the number jump.
+        change += Math.trunc(steps) * stepFor(pointer);
+        steps %= 1;
+        props.onChange(valuesBefore.map((number) => number + change));
+      },
+      drop() {
+        stopDrag();
+        if (!hasDragged) input?.focus();
+      },
+      cancel() {
+        stopDrag();
+        props.onChange(valuesBefore);
+      },
+    });
+  };
+
+  // The arrows only show on the field in use, and their room is always there. The arrow keys do the same.
+  const StepButton = (own: { icon: IconShape; label: string; direction: 1 | -1 }) => (
+    <button
+      type="button"
+      tabindex={-1}
+      aria-label={`${own.label} ${props.label.toLowerCase()}`}
+      onClick={(e) => move(own.direction, e)}
+      class={cn(
+        FOCUS_RING,
+        "invisible flex h-7 w-4 shrink-0 cursor-pointer items-center justify-center text-neutral-400 group-focus-within/number:visible group-hover/number:visible hover:text-neutral-100 pointer-coarse:visible",
+      )}
+    >
+      <Icon icon={own.icon} size={12} />
+    </button>
+  );
+
   return (
-    <FieldRow label={props.label} id={id}>
-      <div class="flex min-w-0 items-center gap-1">
-        <div class={cn(PANEL_FIELD, INPUT_BOX, "flex-1 gap-1.5 px-2")}>
-          <input
-            id={id}
-            type="text"
-            role="spinbutton"
-            aria-valuenow={value()}
-            aria-valuetext={value() === undefined ? "Mixed" : `${value()} ${unit()}`}
-            inputmode="decimal"
-            autocomplete="off"
-            value={draft() ?? value() ?? ""}
-            placeholder={value() === undefined ? "Mixed" : "0"}
-            onInput={(e) => {
-              const text = e.currentTarget.value;
-              setDraft(text);
-              if (text.trim() && Number.isFinite(Number(text))) props.onChange(Number(text));
-            }}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={() => setDraft(null)}
-            onKeyDown={handleKey}
-            class={cn(BARE_INPUT, "font-mono placeholder:font-sans")}
-          />
-          <span aria-hidden="true" class="shrink-0 text-xs text-neutral-400 select-none">
-            {unit()}
-          </span>
+    <div
+      class="cursor-ew-resize"
+      onPointerDown={startDrag}
+      onMouseDown={(e) => {
+        if (isPressed) e.preventDefault();
+      }}
+      onClick={(e) => {
+        if (hasDragged) e.preventDefault();
+      }}
+    >
+      <FieldRow label={props.label} id={id}>
+        <div class="flex min-w-0 items-center gap-1">
+          {props.lead}
+          {/* A label, so that a tap beside the number also edits it. */}
+          <label for={id} class={cn(props.surface ?? PANEL_FIELD, INPUT_BOX, "group/number flex-1 cursor-ew-resize")}>
+            <StepButton icon={ChevronLeftIcon} label="Decrease" direction={-1} />
+            {/* The input is as wide as its text, so that the number and its unit are centered together. */}
+            <span class="flex min-w-0 flex-1 items-center justify-center gap-1">
+              <input
+                ref={(element) => (input = element)}
+                id={id}
+                type="text"
+                role="spinbutton"
+                aria-label={props.label}
+                aria-valuenow={value()}
+                aria-valuetext={value() === undefined ? "Mixed" : `${shown()} ${unit()}`}
+                inputmode={props.parse ? "text" : "decimal"}
+                autocomplete="off"
+                value={text()}
+                size={text().length || placeholder().length}
+                placeholder={placeholder()}
+                {...handlers}
+                onKeyDown={handleKey}
+                class={cn(BARE_INPUT, "w-auto! max-w-full cursor-ew-resize text-center font-mono placeholder:font-sans focus:cursor-text")}
+              />
+              <Show when={unit()}>
+                <span aria-hidden="true" class="shrink-0 text-xs text-neutral-400 select-none">
+                  {unit()}
+                </span>
+              </Show>
+            </span>
+            <StepButton icon={ChevronRightIcon} label="Increase" direction={1} />
+          </label>
+          {props.children}
         </div>
-        {props.children}
-      </div>
-    </FieldRow>
+      </FieldRow>
+    </div>
   );
 }

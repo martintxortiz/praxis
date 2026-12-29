@@ -63,3 +63,12 @@ test("the user reads why something stays", () => {
   assert.equal(describeUsed([valve, valve]), "2 channels will stay, because Valve rack still uses them.");
   assert.equal(describeUsed([pump, valve]), "1 device and 1 channel will stay, because connected devices still use them.");
 });
+
+test("archived folders with circular parents do not overflow the stack", () => {
+  const cyclic = readArchive([
+    raw("a", "b", "Channels", "GROUP", { archived: true }),
+    raw("b", "a", "Channels", "GROUP", { archived: true }),
+  ]);
+  assert.deepEqual(idsOf(withContents(cyclic, ["a"])), ["a", "b"]);
+  assert.equal(planRestore(cyclic, ["a"]).length, 2);
+});

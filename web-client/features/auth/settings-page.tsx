@@ -1,26 +1,20 @@
 import type { ComponentProps, JSX } from "@solidjs/web";
-import { createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { createSignal, createUniqueId, For, Match, Show, Switch, untrack } from "solid-js";
 import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
-import { COPY_BLOCKED } from "@/components/tree/tree-view";
 import { createDialog, DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
-import { ErrorMessage } from "@/components/ui/error-message";
 import { FieldRow } from "@/components/ui/form-controls";
 import { IconButton } from "@/components/ui/icon-button";
 import { Icon, type IconShape } from "@/components/ui/icon";
 import { AddAltIcon, CopyIcon, EditIcon, PasswordIcon, TrashCanIcon, UserIcon } from "@/components/ui/icons";
-import { LoadError } from "@/components/ui/load-error";
-import { Loading } from "@/components/ui/loading";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { DIALOG_FIELD, INPUT, LIST_ROW } from "@/components/ui/styles";
-import { showToast } from "@/components/ui/toast";
-import { request, unlessLoggedOut } from "@/features/nodes/api";
+import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
+import { DIALOG_INPUT, LIST_ROW } from "@/components/ui/styles";
+import { copyText, showToast } from "@/components/ui/toast";
+import { loadJson, request } from "@/features/nodes/api";
 import { cn } from "@/lib/cn";
-import { failure, success, type Result } from "@/lib/result";
+import { UNEXPECTED_RESPONSE, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
-
-const FIELD = cn(DIALOG_FIELD, INPUT, "h-7");
-const UNEXPECTED = failure("Unexpected response from the Praxis API.");
 
 function readNames(list: unknown): readonly string[] | null {
   if (!Array.isArray(list)) return null;
@@ -96,12 +90,7 @@ function AccessPage(props: {
   const path = untrack(() => props.path);
   const [list, setList] = createSignal<Result<readonly string[]>>();
   const [dialog, open] = createDialog<Task>();
-  const load = async () => {
-    const result = await unlessLoggedOut(await request(path));
-    if (!result.ok) return void setList(result);
-    const names = readNames(result.value);
-    setList(names ? success(names) : UNEXPECTED);
-  };
+  const load = async () => void setList(await loadJson(path, readNames));
   void load();
 
   const run = async ({ method, name }: Task, form: FormData): Promise<Result<string | null>> => {
@@ -111,59 +100,55 @@ function AccessPage(props: {
     await load();
     if (!result.ok) return result;
     if (result.value === null) return success(null);
-    return isRecord(result.value) && isText(result.value.key) ? success(result.value.key) : UNEXPECTED;
+    return isRecord(result.value) && isText(result.value.key) ? success(result.value.key) : UNEXPECTED_RESPONSE;
   };
 
-  const names = createMemo(() => {
+  const names = () => {
     const loaded = list();
     return loaded?.ok ? loaded.value : null;
-  });
-  const problem = createMemo(() => {
+  };
+  const problem = () => {
     const loaded = list();
     return loaded && !loaded.ok ? loaded : null;
-  });
+  };
   return (
     <PageFrame>
-      <Show
-        when={names()}
-        fallback={
-          <Show when={problem()} fallback={<Loading label={`Loading ${props.title}`} />}>
-            {(problem) => (
-              <Show when={problem().status === 403} fallback={<LoadError what={props.title} text={problem().error} onRetry={load} />}>
-                <ErrorMessage text={problem().error} />
-              </Show>
-            )}
-          </Show>
-        }
-      >
-        {(names) => (
-          <PageSection title={props.title} actions={<PageButton icon={AddAltIcon} label={props.add.title} onClick={() => open(props.add)} />}>
-            <ScrollArea class="-mx-px p-px">
-              <ul class="flex flex-col gap-px">
-                <For each={names()} fallback={<li class="px-2 text-[13px] text-neutral-400">No {props.title} yet</li>}>
-                  {(name) => (
-                    <li class={LIST_ROW}>
-                      <Icon icon={props.icon} class="text-neutral-400" />
-                      <OverflowText class="flex-1">{name}</OverflowText>
-                      <div class="flex shrink-0">
-                        <Show when={props.edit?.(name)}>
-                          {(task) => <IconButton icon={EditIcon} label={task().title} onClick={() => open(task())} />}
-                        </Show>
-                        <IconButton
-                          icon={TrashCanIcon}
-                          label={props.remove(name).title}
-                          disabled={path === "/users" && name === "admin"}
-                          onClick={() => open(props.remove(name))}
-                        />
-                      </div>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </ScrollArea>
-          </PageSection>
-        )}
-      </Show>
+      <Switch fallback={<LoadingState label={`Loading ${props.title}`} />}>
+        <Match when={problem()}>
+          {(problem) =>
+            problem().status === 403 ? <ErrorMessage text={problem().error} /> : <LoadError what={props.title} text={problem().error} onRetry={load} />
+          }
+        </Match>
+        <Match when={names()}>
+          {(names) => (
+            <PageSection title={props.title} actions={<PageButton icon={AddAltIcon} label={props.add.title} onClick={() => open(props.add)} />}>
+              <ScrollArea class="-mx-px p-px">
+                <ul class="flex flex-col gap-px">
+                  <For each={names()} fallback={<li class="px-2 text-[13px] text-neutral-400">No {props.title} yet</li>}>
+                    {(name) => (
+                      <li class={LIST_ROW}>
+                        <Icon icon={props.icon} class="text-neutral-400" />
+                        <OverflowText class="flex-1">{name}</OverflowText>
+                        <div class="flex shrink-0">
+                          <Show when={props.edit?.(name)}>
+                            {(task) => <IconButton icon={EditIcon} label={task().title} onClick={() => open(task())} />}
+                          </Show>
+                          <IconButton
+                            icon={TrashCanIcon}
+                            label={props.remove(name).title}
+                            disabled={path === "/users" && name === "admin"}
+                            onClick={() => open(props.remove(name))}
+                          />
+                        </div>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </ScrollArea>
+            </PageSection>
+          )}
+        </Match>
+      </Switch>
       <Show when={dialog()} keyed>
         {(dialog) => <TaskDialog isOpen={dialog.isOpen()} onClose={dialog.close} task={dialog.content} run={run} />}
       </Show>
@@ -185,11 +170,14 @@ function TaskDialog(props: DialogProps & { task: Task; run: (task: Task, form: F
     const form = new FormData(e.currentTarget);
     setError(null);
     setPending(true);
-    const result = await props.run(props.task, form);
-    setPending(false);
-    if (!result.ok) setError(result.error);
-    else if (result.value === null) props.onClose();
-    else setNewKey(result.value);
+    try {
+      const result = await props.run(props.task, form);
+      if (!result.ok) setError(result.error);
+      else if (result.value === null) props.onClose();
+      else setNewKey(result.value);
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
@@ -211,12 +199,7 @@ function TaskDialog(props: DialogProps & { task: Task; run: (task: Task, form: F
 
 function NewKey(props: { value: string }) {
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.value);
-      showToast({ type: "success", text: "Key copied." });
-    } catch {
-      showToast(COPY_BLOCKED);
-    }
+    if (await copyText(props.value)) showToast({ type: "success", text: "Key copied." });
   };
   return (
     <div class="flex flex-col gap-2 pt-2">
@@ -224,7 +207,7 @@ function NewKey(props: { value: string }) {
         Set it as <span class="font-mono">PRAXIS_API_KEY</span> on the computer that connects the devices. Praxis does not show it again.
       </Text>
       <div class="flex gap-1 pl-2">
-        <input readonly aria-label="Key" value={props.value} onFocus={(e) => e.currentTarget.select()} class={cn(FIELD, "font-mono")} />
+        <input readonly aria-label="Key" value={props.value} onFocus={(e) => e.currentTarget.select()} class={cn(DIALOG_INPUT, "font-mono")} />
         <IconButton icon={CopyIcon} label="Copy" onClick={() => void copy()} class="hover:bg-surface-control" />
       </div>
     </div>
@@ -237,7 +220,7 @@ function Field(props: Omit<ComponentProps<"input">, "class" | "id"> & { label: s
   const id = createUniqueId();
   return (
     <FieldRow label={props.label} id={id} isRequired>
-      <input {...props} id={id} required spellcheck="false" class={FIELD} />
+      <input {...props} id={id} required spellcheck="false" class={DIALOG_INPUT} />
     </FieldRow>
   );
 }

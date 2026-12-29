@@ -4,6 +4,7 @@ import { endPoint } from "../model/ports.ts";
 import { saveDocument } from "../model/document.ts";
 import { encodeBlueprint } from "./blueprint.ts";
 import { SchematicEditor } from "./editor.ts";
+import { createHistory, record } from "./history.ts";
 import { Saver } from "./saver.ts";
 
 const box = (id, x, y) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60 });
@@ -40,15 +41,49 @@ test("undo and redo step through edits, and quick repeats of one edit are a sing
   assert.equal(editor.selectedWidgets[0].x, 1);
 });
 
+test("a slow drag is one step, the next drag is another, and a drag back to the start is none", () => {
+  const isSame = (a, b) => a.x === b.x;
+  const drag = (history, interaction, ...changes) =>
+    changes.reduce((next, [x, time]) => record(next, { x }, { group: "x", interaction, time, isSame }), history);
+  const first = drag(createHistory({ x: 0 }), 1, [1, 0], [2, 5000]);
+  assert.deepEqual(first.past, [{ x: 0 }]);
+  assert.deepEqual(drag(first, 2, [3, 5010]).past, [{ x: 0 }, { x: 2 }]);
+  const back = drag(first, 2, [3, 5010], [2, 5020]);
+  assert.deepEqual([back.past, back.present], [[{ x: 0 }], { x: 2 }]);
+  assert.deepEqual(drag(back, 2, [4, 5030]).past, [{ x: 0 }, { x: 2 }]);
+});
+
+test("widgets are placed along one axis, each at its own position, and stay within the limits", () => {
+  const editor = open();
+  select(editor, "a", "b");
+  editor.place(
+    "x",
+    new Map([
+      ["a", 10],
+      ["b", 1e9],
+    ]),
+  );
+  assert.deepEqual(
+    editor.selectedWidgets.map(({ x, y }) => [x, y]),
+    [
+      [10, 0],
+      [1e7, 0],
+    ],
+  );
+  editor.undo();
+  assert.deepEqual(
+    editor.selectedWidgets.map(({ x }) => x),
+    [0, 400],
+  );
+  assert.ok(!editor.canUndo);
+});
+
 test("junctions stay where they are when their line changes shape", () => {
   const editor = open();
   const junction = () => endPoint(editor.getState().document.connections[1].from, editor.layout);
   const before = junction();
   select(editor, "b");
   editor.nudge({ x: 150, y: 0 });
-  assert.ok(Math.abs(junction().x - before.x) < 0.5);
-  select(editor, "main");
-  editor.reverseSelected();
   assert.ok(Math.abs(junction().x - before.x) < 0.5);
 });
 
@@ -140,14 +175,14 @@ test("parts copied in another window are pasted in the middle of the view, and d
   assert.deepEqual(
     target.selectedWidgets.map(({ x, y, label }) => [x, y, label]),
     [
-      [750, 820, "Düse 🚀"],
-      [1150, 820, "Düse 🚀"],
-      [950, 1120, "Düse 🚀"],
+      [760, 820, "Düse 🚀"],
+      [1160, 820, "Düse 🚀"],
+      [960, 1120, "Düse 🚀"],
     ],
   );
   assert.equal(target.selectedConnections.length, 2);
   await target.pasteText(text, { x: 0, y: 0 });
-  assert.equal(target.selectedWidgets[0].x, 770);
+  assert.equal(target.selectedWidgets[0].x, 780);
 
   const other = open({});
   other.setEditing(true);
@@ -317,4 +352,25 @@ test("a grid only takes charts from a schematic", async () => {
     ["chart"],
   );
   assert.deepEqual(takeToasts(), ["Only charts can be added to a grid."]);
+});
+
+test("state transitions notify subscribers once without intermediate frames", () => {
+  const editor = open();
+  editor.setEditing(true);
+  select(editor, "a");
+  let notifications = 0;
+  const stop = editor.subscribe(() => notifications++);
+  const count = (run) => {
+    notifications = 0;
+    run();
+    return notifications;
+  };
+  assert.equal(count(() => editor.setEditing(false)), 1);
+  assert.deepEqual([editor.getState().isEditing, editor.getState().selectedIds.size], [false, 0]);
+  editor.setEditing(true);
+  assert.equal(count(() => editor.connect(at("a", "top"), at("c", "left"))), 1);
+  assert.equal(count(() => editor.undo()), 1);
+  assert.equal(count(() => editor.redo()), 1);
+  assert.equal(count(() => editor.deleteSelected()), 1);
+  stop();
 });

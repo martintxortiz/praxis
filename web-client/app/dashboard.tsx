@@ -1,13 +1,16 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, Errored, lazy, Loading, Show } from "solid-js";
+import { createMemo, lazy, Loading, Show } from "solid-js";
+import { Contained, ContainedPage } from "@/components/contained";
 import { PageFrame } from "@/components/page-frame";
-import { ErrorMessage } from "@/components/ui/error-message";
+import { ShortcutsDialog } from "@/components/shortcuts";
+import { buildTree } from "@/components/tree/tree";
+import { TreeView } from "@/components/tree/tree-view";
+import { ErrorMessage } from "@/components/ui/status";
 import { BUTTON } from "@/components/ui/styles";
 import { Toaster } from "@/components/ui/toast";
 import { SETTINGS_PAGES, SettingsPanel } from "@/features/auth/settings-panel";
 import { EventBar } from "@/features/events/event-bar";
 import { NodeTree } from "@/features/nodes/node-tree";
-import { RunTree } from "@/features/runs/run-tree";
 import { Header } from "@/features/shell/header";
 import { Sidebar } from "@/features/shell/sidebar";
 import { announceTelemetryProblems } from "@/features/shell/telemetry-toasts";
@@ -18,11 +21,16 @@ import { WorkspacePage } from "./workspace";
 
 const ToastGallery = import.meta.env.DEV ? lazy(() => import("./toast-gallery").then((m) => ({ default: m.Gallery }))) : PageFrame;
 
+// One page shows every workspace, so that it can keep the last one until the next is loaded.
+const Workspaces = () => <WorkspacePage />;
+const Empty = () => <PageFrame />;
+const NO_RUNS = buildTree([]);
+
 function pageAt(path: string): (() => JSX.Element) | null {
   const item = parseItemPath(path);
-  if (item?.tab === "explorer") return () => <WorkspacePage id={item.id} />;
+  if (item?.tab === "explorer") return Workspaces;
   if (item?.tab === "settings") return SETTINGS_PAGES.find(({ id }) => id === item.id)?.page ?? null;
-  if (path === HOME || item?.tab === "channels" || item?.tab === "devices") return () => <PageFrame />;
+  if (path === HOME || item?.tab === "channels" || item?.tab === "devices") return Empty;
   if (import.meta.env.DEV && path === TOAST_TEST) {
     return () => (
       <PageFrame>
@@ -52,29 +60,24 @@ export function Dashboard() {
               panels={{
                 explorer: () => <NodeTree treeName="Workspaces" />,
                 channels: () => <NodeTree treeName="Channels" />,
-                runs: () => <RunTree />,
+                runs: () => <TreeView label="Runs" tree={NO_RUNS} />,
                 devices: () => <NodeTree treeName="Devices" />,
                 settings: () => <SettingsPanel />,
               }}
             />
-            <div id="content" tabindex={-1} class="flex min-h-0 min-w-0 flex-1 outline-none">
+            <div
+              id="content"
+              tabindex={-1}
+              class="flex min-h-0 min-w-0 flex-1 outline-none has-data-[side=right]:min-w-[min(516px,calc(100%-216px))]"
+            >
               <Show when={page()} keyed>
-                {(render) => (
-                  <Contained
-                    fallback={(retry) => (
-                      <PageFrame>
-                        <ErrorMessage text="This page stopped working because of an error" onRetry={retry} />
-                      </PageFrame>
-                    )}
-                  >
-                    {render()}
-                  </Contained>
-                )}
+                {(render) => <ContainedPage>{render()}</ContainedPage>}
               </Show>
             </div>
           </div>
           <EventBar />
         </div>
+        <ShortcutsDialog />
         <Toaster />
       </Show>
     </Contained>
@@ -83,22 +86,6 @@ export function Dashboard() {
 
 export const FullPage = (props: { text: string; onRetry?: () => void }) => (
   <main class="flex h-screen">
-    <ErrorMessage text={props.text} onRetry={props.onRetry} />
+    <ErrorMessage text={props.text} onRetry={props.onRetry} isHeading />
   </main>
 );
-
-function Contained(props: { fallback: (retry: () => void) => JSX.Element; children: JSX.Element }) {
-  const [attempt, setAttempt] = createSignal(1);
-  return (
-    <Show when={attempt()} keyed>
-      <Errored
-        fallback={(error) => {
-          console.error(error());
-          return props.fallback(() => setAttempt((count) => count + 1));
-        }}
-      >
-        {props.children}
-      </Errored>
-    </Show>
-  );
-}

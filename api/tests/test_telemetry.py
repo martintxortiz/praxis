@@ -4,6 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
+import psycopg
 from psycopg.errors import UniqueViolation
 from server import START, DeviceTestCase, setUpModule  # noqa: F401
 from websockets.exceptions import ConnectionClosed, InvalidStatus
@@ -374,8 +375,8 @@ class TelemetryTests(DeviceTestCase):
         self.send(device, 0, {})
         self.wait_for_ack(device, 0)
 
-    def command(self, name: str, value) -> httpx.Response:
-        return self.http.post(f"/commands/{name}", json={"value": value}, timeout=10)
+    def command(self, name: str, value, **destination) -> httpx.Response:
+        return self.http.post(f"/commands/{name}", json={"value": value} | destination, timeout=10)
 
     def test_a_command_ends_with_the_result_of_the_device(self) -> None:
         with self.viewer() as viewer, self.device("1000000001") as device, ThreadPoolExecutor() as pool:
@@ -529,13 +530,28 @@ class TelemetryTests(DeviceTestCase):
                 old = {"content": node["content"] | {"devices": ["1000000001"], "description": "Stops everything"}}
                 self.http.patch(f"/nodes/{node['id']}", json=old).raise_for_status()
                 self.assertEqual(devices(), ["1000000001", "1000000002"])
+                both = ["1000000001", "1000000002"]
+                # Several devices have the command, so the request has to name the ones it means.
+                self.assertEqual(self.command("c_abort", True).status_code, 409)
+                self.assertEqual(self.command("c_abort", True, devices=["1000000009"]).status_code, 409)
+                response = pool.submit(self.command, "c_abort", True, devices=["1000000001"])
+                answer(first)
+                self.assertEqual(response.result().json()["devices"], 1)
+
+                # An archived device takes no commands, even while it is connected.
+                nodes = self.http.get("/nodes", params={"type": "DEVICE"}).json()
+                archived = next(n["id"] for n in nodes if n["content"]["key"] == "1000000002")
+                self.http.patch(f"/nodes/{archived}", json={"archived": True}).raise_for_status()
+                self.assertEqual(self.command("c_abort", True, devices=both).status_code, 409)
+                self.http.patch(f"/nodes/{archived}", json={"archived": False}).raise_for_status()
+
                 for ok, outcome in [(True, "succeeded"), (False, "failed")]:
-                    response = pool.submit(self.command, "c_abort", True)
+                    response = pool.submit(self.command, "c_abort", True, devices=both)
                     self.assertEqual(answer(first), answer(second, ok))
                     result = response.result().json()
                     self.assertEqual((result["outcome"], result["devices"], result["confirmed"]), (outcome, 2, 1 + ok))
 
-            response = pool.submit(self.command, "c_abort", True)
+            response = pool.submit(self.command, "c_abort", True, devices=both)
             answer(first)
             result = response.result().json()
             self.assertEqual((result["outcome"], result["devices"], result["confirmed"]), ("failed", 2, 1))
@@ -548,6 +564,36 @@ class TelemetryTests(DeviceTestCase):
             answer(first)
             result = response.result().json()
             self.assertEqual((result["outcome"], result["devices"], result["problems"]), ("succeeded", 1, []))
+
+    def test_an_archived_workspace_sends_no_commands(self) -> None:
+        root = next(n for n in self.http.get("/nodes", params={"tree": "Workspaces"}).json() if n["type"] == "ROOT")
+        folder = self.http.post("/nodes", json={"name": "f", "type": "GROUP", "parent_id": root["id"]}).json()
+        page = self.http.post("/nodes", json={"name": "p", "type": "SCHEMATIC", "parent_id": folder["id"]}).json()
+        with self.device("2000000025") as device, ThreadPoolExecutor() as pool:
+            self.announce(device, c_page="bool")
+            response = pool.submit(self.command, "c_page", True, workspace_id=page["id"])
+            sent = json.loads(device.recv(timeout=5))["command"]
+            device.send(json.dumps({"result": {"id": sent["id"], "ok": True, "error": None}}))
+            self.assertEqual(response.result().json()["outcome"], "succeeded")
+            # The workspace is closed with its folder. A tab that still shows it cannot send.
+            self.http.patch(f"/nodes/{folder['id']}", json={"archived": True}).raise_for_status()
+            self.assertEqual(self.command("c_page", True, workspace_id=page["id"]).status_code, 409)
+
+    def test_a_channel_key_has_one_definition(self) -> None:
+        root = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["type"] == "ROOT")
+        node = {"name": "c_twice", "type": "COMMAND", "parent_id": root["id"], "content": {"key": "c_twice", "type": "bool"}}
+        self.http.post("/nodes", json=node).raise_for_status()
+        self.assertEqual(self.http.post("/nodes", json=node | {"type": "DATA"}).status_code, 409)
+        # An older database can already hold two definitions. Neither one is sent.
+        with psycopg.connect(self.database_url, autocommit=True) as database:
+            database.execute(
+                "INSERT INTO node (id, created_at, updated_at, name, type, content, parent_id) "
+                "SELECT gen_random_uuid(), now(), now(), name, type, content, parent_id FROM node WHERE name = 'c_twice'"
+            )
+        self.http.post("/nodes", json={"name": "g", "type": "GROUP", "parent_id": root["id"]}).raise_for_status()
+        refused = self.command("c_twice", True)
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("two definitions", refused.json()["detail"])
 
     def test_channels_get_their_type_from_the_device(self) -> None:
         def types() -> dict:
@@ -678,6 +724,35 @@ class TelemetryTests(DeviceTestCase):
             self.assertLessEqual(events[0][0], 3, "one for each device and batch, and not for each gap")
         with self.viewer() as viewer:
             self.wait_for_event(viewer, lambda event: event["text"] == "The clock of Device 2000000023 is off by more than 1 second")
+
+    def test_a_traced_channel_shows_where_the_time_went(self) -> None:
+        with self.viewer("journey_a") as viewer, self.viewer("journey_a") as other, self.device("2000000031") as device:
+            viewer.send(json.dumps({"channels": ["journey_a"], "traced": ["journey_a"]}))
+            seq = 0
+
+            def trace(late_ms: int = 0) -> dict:
+                nonlocal seq
+                sent = time.time_ns() + (3000 - late_ms) * 10**6
+                times = [sent - 60 * 10**6, sent - 50 * 10**6]
+                device.send(json.dumps({"seq": seq, "sent": sent, "times": times, "columns": {"journey_a": [1, 2]}}))
+                seq += 1
+                while not (traces := json.loads(viewer.recv(timeout=5)).get("traces")):
+                    pass
+                return traces["journey_a"]
+
+            self.wait_until(lambda: None not in trace().values())
+            on_time, late = trace(), trace(late_ms=200)
+            self.assertEqual((on_time["device"], on_time["inDevice"], late["samples"]), (2000000031, 50, seq * 2))
+            self.assertAlmostEqual(on_time["clock"], 3000, delta=50)
+            self.assertAlmostEqual(late["toApi"] - on_time["toApi"], 200, delta=50)
+            for part in ("toApi", "inApi", "toViewer"):
+                self.assertTrue(0 <= on_time[part] < 100, on_time)
+            self.assertNotIn("traces", json.loads(other.recv(timeout=5)))
+            other.send(json.dumps({"channels": ["journey_a"], "traced": ["journey_a"]}))
+            while not (traces := json.loads(other.recv(timeout=5)).get("traces")):
+                pass
+            # The last reading waited for this viewer, so its times say nothing about the latency.
+            self.assertEqual((traces["journey_a"]["samples"], traces["journey_a"]["inApi"]), (seq * 2, None))
 
     def test_a_silent_device_is_disconnected(self) -> None:
         with self.device("2000000010") as device:

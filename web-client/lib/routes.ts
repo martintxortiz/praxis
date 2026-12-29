@@ -24,7 +24,7 @@ export function parseItemPath(path: string): { readonly tab: SidebarTab; readonl
   return null;
 }
 
-export function decodeSegment(segment: string): string {
+function decodeSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {

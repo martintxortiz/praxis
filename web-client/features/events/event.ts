@@ -51,7 +51,7 @@ export const inOrder = <T extends LiveEvent>(events: readonly T[]): T[] =>
     (a, b) => Number(isActive(b)) - Number(isActive(a)) || (isActive(a) ? LEVELS.indexOf(b.level) - LEVELS.indexOf(a.level) : 0) || b.start - a.start,
   );
 
-export type RepeatedEvent = LiveEvent & { readonly firstStart: number };
+type RepeatedEvent = LiveEvent & { readonly firstStart: number };
 
 export const grouped = (events: readonly LiveEvent[]): RepeatedEvent[] =>
   [...Map.groupBy(events, ({ device, level, text }) => JSON.stringify([device, level, text])).values()].map((same) => ({

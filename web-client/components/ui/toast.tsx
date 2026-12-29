@@ -5,7 +5,7 @@ import { createDialog, MessageDialog } from "./dialog";
 import { IconButton } from "./icon-button";
 import { CloseIcon } from "./icons";
 import { MessageIcon, MessageText, plainText, type Message } from "./message";
-import { BUTTON, FADE, FOCUS_RING } from "./styles";
+import { BUTTON, FOCUS_RING } from "./styles";
 
 export interface ToastOptions extends Message {
   readonly action?: { readonly label: string; readonly run: () => void };
@@ -28,6 +28,18 @@ export function showToast(options: ToastOptions) {
 
 export const closeToast = (id?: string) => void setToasts((current) => (id === undefined ? [] : current.filter((toast) => toast.id !== id)));
 
+export const COPY_BLOCKED: ToastOptions = { type: "error", text: "Couldn’t copy, because the browser blocked access to the clipboard." };
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    showToast(COPY_BLOCKED);
+    return false;
+  }
+}
+
 export function Toaster() {
   let region: HTMLElement | undefined;
   const [details, showDetails] = createDialog<Message>();
@@ -48,7 +60,8 @@ export function Toaster() {
           data-kb-top-layer=""
           aria-label="Notifications"
           tabindex={-1}
-          class="fixed right-3 bottom-3 z-60 flex w-90 max-w-[calc(100vw-1.5rem)] flex-col gap-2 outline-none"
+          style={{ bottom: "anchor(--timeline-toggle top, 0px)" }}
+          class="fixed right-3 bottom-0 z-60 mb-3 flex w-90 max-w-[calc(100vw-1.5rem)] flex-col gap-2 outline-none"
         >
           <For each={toasts().slice(-MAX_VISIBLE)} keyed={(toast) => toast.id}>
             {(toast) => <ToastItem toast={toast()} isRead={isRead} onShowDetails={showDetails} />}
@@ -89,7 +102,6 @@ function ToastItem(props: { toast: Toast; isRead: () => boolean; onShowDetails: 
       class={cn(
         "flex items-start gap-1 rounded-[2px] bg-surface-dialog p-1 pl-2.5 text-[13px] text-neutral-100 shadow-lg shadow-black/40 select-none",
         FOCUS_RING,
-        FADE,
       )}
     >
       <div class="flex min-w-0 flex-1 items-start gap-2 py-1 leading-5">

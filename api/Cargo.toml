@@ -10,7 +10,7 @@ publish = false
 axum = { version = "0.8", features = ["macros", "ws"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 dotenvy = "0.15"
-futures-util = { version = "0.3", features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 password-auth = "2"
 rand = "0.10"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -30,6 +30,13 @@ expect_used = "deny"
 indexing_slicing = "deny"
 panic = "deny"
 unwrap_used = "deny"
+
+# A login in a debug build takes 0.05 seconds with these, and 0.4 seconds without.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

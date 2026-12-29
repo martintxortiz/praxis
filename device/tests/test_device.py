@@ -14,6 +14,8 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import ServerConnection, serve
 
 from praxis_device import Device
+from praxis_device.device import _stamp
+from praxis_device.rules import MAX_FRAME_CHARS
 
 NOWHERE = "ws://127.0.0.1:9"
 
@@ -154,6 +156,13 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(len({part["time"] for part in parts}), 1)
         self.assertEqual({name: value for part in parts for name, value in part["values"].items()}, values)
         self.assertEqual({name for part in parts for name in part["channels"]}, set(values))
+
+    def test_a_frame_says_when_it_was_sent_unless_it_gets_too_big(self) -> None:
+        with patch("time.time_ns", return_value=5):
+            self.assertEqual(json.loads(_stamp('{"seq": 1, "values": {}}')), {"seq": 1, "values": {}, "sent": 5})
+            biggest = '{"text": "' + "x" * (MAX_FRAME_CHARS - 12) + '"}'
+            self.assertEqual(len(biggest), MAX_FRAME_CHARS)
+            self.assertEqual(_stamp(biggest), biggest)
 
     def test_a_batch_keeps_the_time_of_every_reading(self) -> None:
         device = Device(2000000001, NOWHERE)

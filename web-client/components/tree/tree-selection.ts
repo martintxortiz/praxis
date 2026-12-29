@@ -29,12 +29,15 @@ export function createTreeSelection(visible: () => readonly TreeNode[]) {
     select,
     selectRange,
     clear: () => void setSelection(NOTHING),
-    clickWithKeys(id: string, e: MouseEvent): boolean {
+    clickWithKeys(id: string, e: MouseEvent, openId?: string): boolean {
       const isAdding = e.ctrlKey || e.metaKey;
       if (!isAdding && !e.shiftKey) return false;
       e.preventDefault();
       if (e.shiftKey) selectRange(id, isAdding);
-      else select(toggled(selection().ids, id), id);
+      else {
+        const { ids } = selection();
+        select(toggled(ids.size === 0 && openId ? new Set([openId]) : ids, id), id);
+      }
       return true;
     },
   };

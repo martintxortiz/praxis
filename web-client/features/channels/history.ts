@@ -1,36 +1,80 @@
 import { clamp, isFiniteNumber, isRecord } from "../../lib/values.ts";
+import { timeline } from "../timeline/timeline.ts";
+import { isValue } from "./live.ts";
+import type { Needed } from "./span-loader.ts";
 import { telemetry, type TelemetryValue } from "./telemetry.ts";
+import { channelTypes } from "./units.ts";
 
-const STEPS = 400;
-const DELAY_MS = 200;
+export const STEPS = 400;
+const MIN_STEP_MS = 1;
+export const DELAY_MS = 200;
 const CLOCK_SMOOTHING = 0.05;
-const CLOCK_JUMP_MS = 1000;
+export const CLOCK_JUMP_MS = 1000;
 
 const OLD_MS = 1000;
 
 const TIMEOUT_MS = 30_000;
 
-type Sample = readonly [time: number, value: number | null];
+export type Sample<T extends TelemetryValue = number | null> = readonly [time: number, value: T];
+
+export interface TimeSpan {
+  readonly start: number;
+  readonly end: number;
+}
 
 export class ChannelHistory {
-  readonly range: number;
-  readonly step: number;
+  range: number;
   times: number[] = [];
   values: (number | null)[] = [];
+  // It is zero until the recorded samples are loaded.
   version = 0;
   private clockOffset: number | null = null;
+  private stoppedAt: number | null = null;
 
   constructor(range: number) {
     this.range = range;
-    this.step = range / STEPS;
   }
 
-  now() {
-    return Date.now() + (this.clockOffset ?? 0) - DELAY_MS;
+  get step() {
+    return this.range / STEPS;
+  }
+
+  now(time = Date.now()) {
+    return this.stoppedAt ?? time + (this.clockOffset ?? 0) - DELAY_MS;
   }
 
   get hasClock() {
-    return this.clockOffset !== null;
+    return this.stoppedAt !== null || this.clockOffset !== null;
+  }
+
+  stoppedCopy(span: TimeSpan): ChannelHistory {
+    const copy = new ChannelHistory(this.range);
+    copy.times = [...this.times];
+    copy.values = [...this.values];
+    copy.stopAt(span);
+    return copy;
+  }
+
+  stopAt({ start, end }: TimeSpan) {
+    this.range = end - start;
+    this.stoppedAt = end;
+  }
+
+  hasSamplesIn({ start, end }: TimeSpan) {
+    return this.times.length > 0 && this.times[0] <= end && this.times[this.times.length - 1] >= start;
+  }
+
+  // Thinning out keeps the peaks, so these are exact.
+  extremes({ start, end }: TimeSpan = { start: this.now() - this.range, end: this.now() }): readonly [lowest: number, highest: number] | null {
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (let i = 0; i < this.values.length; i++) {
+      const value = this.values[i];
+      if (value === null || this.times[i] < start || this.times[i] > end) continue;
+      if (value < lowest) lowest = value;
+      if (value > highest) highest = value;
+    }
+    return lowest <= highest ? [lowest, highest] : null;
   }
 
   addPeaks(peaks: readonly Sample[]) {
@@ -45,7 +89,10 @@ export class ChannelHistory {
   }
 
   private append(time: number, value: number) {
-    while (this.times.length > 0 && this.times[this.times.length - 1] >= time) this.remove(this.times.length - 1);
+    while (this.times.length > 0 && this.times[this.times.length - 1] >= time) {
+      this.times.pop();
+      this.values.pop();
+    }
     this.times.push(time);
     this.values.push(value);
     this.thinOut();
@@ -57,9 +104,9 @@ export class ChannelHistory {
     this.values.push(null);
   }
 
-  merge(recorded: readonly Sample[]) {
+  merge(recorded: readonly Sample[], end = Infinity) {
     const last = recorded.at(-1)?.[0] ?? -Infinity;
-    const newer = this.times.flatMap((time, i): Sample[] => (time > last ? [[time, this.values[i]]] : []));
+    const newer = this.times.flatMap((time, i): Sample[] => (time > last && time <= end ? [[time, this.values[i]]] : []));
     const samples = [...recorded, ...newer];
     this.times = samples.map(([time]) => time);
     this.values = samples.map(([, value]) => value);
@@ -93,20 +140,44 @@ export class ChannelHistory {
 
 const numberOf = (value: TelemetryValue | undefined) => (typeof value === "boolean" ? Number(value) : isFiniteNumber(value) ? value : null);
 
-export const readSamples = (raw: unknown): Sample[] =>
+const readRecorded = <T extends TelemetryValue>(raw: unknown, read: (value: TelemetryValue) => T): Sample<T>[] =>
   (Array.isArray(raw) ? raw : [])
-    .flatMap((sample): Sample[] => {
+    .flatMap((sample): Sample<T>[] => {
       const time = isRecord(sample) && typeof sample.time === "string" ? Date.parse(sample.time) : NaN;
-      return Number.isFinite(time) ? [[time, numberOf(sample.value)]] : [];
+      return Number.isFinite(time) ? [[time, read(isValue(sample.value) ? sample.value : null)]] : [];
     })
     .reverse();
 
-async function fetchSamples(channel: string, range: number): Promise<Sample[]> {
-  const start = new Date(Date.now() - range).toISOString();
-  const query = new URLSearchParams({ start, step: `${range / 1000 / STEPS}`, limit: "10000" });
-  const response = await fetch(`/api/v1/channels/${encodeURIComponent(channel)}/history?${query}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+export const readSamples = (raw: unknown): Sample[] => readRecorded(raw, numberOf);
+
+interface HistoryQuery {
+  readonly start?: number;
+  readonly end?: number;
+  readonly step?: number;
+  readonly limit?: number;
+}
+
+async function fetchHistory(channel: string, { start, end, step, limit = 10_000 }: HistoryQuery, signal: AbortSignal): Promise<unknown> {
+  const query = new URLSearchParams({ limit: `${limit}` });
+  if (start !== undefined) query.set("start", new Date(start).toISOString());
+  if (end !== undefined) query.set("end", new Date(end).toISOString());
+  if (step !== undefined) query.set("step", `${Math.max(MIN_STEP_MS, step) / 1000}`);
+  const response = await fetch(`/api/v1/channels/${encodeURIComponent(channel)}/history?${query}`, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+  });
   if (!response.ok) throw new Error(`History request failed (${response.status})`);
-  return readSamples(await response.json());
+  return response.json();
+}
+
+// The values as they were recorded, oldest first, with the last one before the start. Texts have no steps, so only the newest 10000 of them come.
+export async function fetchValues(channel: string, { start, end, step }: Required<Omit<HistoryQuery, "limit">>, signal: AbortSignal) {
+  const type = channelTypes.get(channel);
+  const read = (value: TelemetryValue) => (type === "bool" && typeof value === "number" ? value !== 0 : value);
+  const parts = await Promise.all([
+    fetchHistory(channel, { end: start, limit: 1 }, signal),
+    fetchHistory(channel, type === "str" ? { start, end } : { start, end, step }, signal),
+  ]);
+  return parts.flatMap((part) => readRecorded(part, read));
 }
 
 interface Shared {
@@ -116,20 +187,31 @@ interface Shared {
 }
 const shared = new Map<string, Shared>();
 const failureListeners = new Set<() => void>();
+export const notifyFailure = () => {
+  for (const listener of failureListeners) listener();
+};
 const keyOf = (channel: string, range: number) => `${channel} ${range}`;
+
+const isPageHidden = () => typeof document !== "undefined" && document.hidden;
 
 function start(channel: string, range: number): Shared {
   const history = new ChannelHistory(range);
   const listeners = new Set<() => void>();
+  let notifiedAt = 0;
+  let loadController: AbortController | null = null;
   const notify = () => {
+    notifiedAt = performance.now();
     for (const listener of listeners) listener();
   };
   const load = async () => {
     if (telemetry.state() !== "connected") return;
-    const recorded = await fetchSamples(channel, range).catch(() => null);
+    loadController?.abort();
+    const controller = (loadController = new AbortController());
+    const recorded = await fetchHistory(channel, { start: Date.now() - range, step: history.step }, controller.signal).then(readSamples, () => null);
+    if (controller.signal.aborted) return;
     history.merge(recorded ?? []);
-    notify();
-    if (!recorded) for (const listener of failureListeners) listener();
+    if (timeline.isLive && !isPageHidden()) notify();
+    if (!recorded) notifyFailure();
   };
   const stopValues = telemetry.subscribe(channel, () => {
     const value = numberOf(telemetry.latest(channel));
@@ -140,21 +222,30 @@ function start(channel: string, range: number): Shared {
       if (telemetry.isStale(channel, OLD_MS)) history.addPeaks([[time, value]]);
       else history.add(time, value);
     }
-    notify();
+    if (timeline.isLive && !isPageHidden()) notify();
   }, Infinity);
   const stopState = telemetry.onStateChange(load);
   void load();
-  const timer = setInterval(
-    () => {
-      history.forgetOld();
-      notify();
-    },
-    clamp(range / 1000, 16, 1000),
-  );
+  // Charts of the same range move at the same moment, so many of them need one redraw. A chart that just got a value was drawn already.
+  const every = clamp(range / 1000, 16, 1000);
+  let timer: ReturnType<typeof setTimeout>;
+  const schedule = () => {
+    const delay = every - (performance.now() % every);
+    timer = setTimeout(move, delay < 1 ? delay + every : delay);
+  };
+  const move = () => {
+    schedule();
+    history.forgetOld();
+    if (!timeline.isLive || isPageHidden()) return;
+    if (performance.now() - notifiedAt >= every - 1) notify();
+  };
+  schedule();
   const stop = () => {
+    loadController?.abort();
+    loadController = null;
     stopValues();
     stopState();
-    clearInterval(timer);
+    clearTimeout(timer);
   };
   return { history, listeners, stop };
 }
@@ -171,6 +262,15 @@ export const channelHistory = {
       entry.stop();
       shared.delete(key);
     };
+  },
+  async loadInto(history: ChannelHistory, channel: string, { start, end, step }: Needed, signal: AbortSignal): Promise<void> {
+    const recorded = await fetchHistory(channel, { start, end, step }, signal).then(readSamples, () => null);
+    if (signal.aborted) return;
+    if (recorded) history.merge(recorded, end);
+    else {
+      history.version++;
+      notifyFailure();
+    }
   },
   onFailure(listener: () => void): () => void {
     failureListeners.add(listener);

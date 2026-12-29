@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from simulator._validate import require_name, require_nonnegative, require_positive
 from simulator.fluid import Fluid
 
 
@@ -16,14 +17,11 @@ class Valve:
     position: float = field(default=0.0)
 
     def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("Valve name must be non-empty.")
-        if not math.isfinite(self.orifice_diameter_m) or self.orifice_diameter_m <= 0.0:
-            raise ValueError("Orifice diameter must be positive and finite.")
+        require_name(self.name, "Valve name")
+        require_positive(self.orifice_diameter_m, "Orifice diameter")
         if not math.isfinite(self.discharge_coefficient) or not (0.0 < self.discharge_coefficient <= 1.0):
             raise ValueError("Discharge coefficient must be in (0, 1].")
-        if not math.isfinite(self.stroke_time_s) or self.stroke_time_s < 0.0:
-            raise ValueError("Stroke time must be nonnegative and finite.")
+        require_nonnegative(self.stroke_time_s, "Stroke time")
         if not math.isfinite(self.position) or not (0.0 <= self.position <= 1.0):
             raise ValueError("Valve position must be in [0, 1].")
         self._full_area_m2 = math.pi * (self.orifice_diameter_m * 0.5) ** 2
@@ -32,8 +30,7 @@ class Valve:
         self.commanded_open = opened
 
     def step(self, delta_seconds: float) -> None:
-        if not math.isfinite(delta_seconds) or delta_seconds < 0.0:
-            raise ValueError("Time step must be nonnegative and finite.")
+        require_nonnegative(delta_seconds, "Time step")
         target = 1.0 if self.commanded_open else 0.0
         if self.stroke_time_s == 0.0:
             self.position = target

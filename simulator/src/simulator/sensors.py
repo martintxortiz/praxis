@@ -4,6 +4,8 @@ import math
 import random
 from dataclasses import dataclass, field
 
+from simulator._validate import require_nonnegative, require_positive
+
 
 @dataclass
 class SensorChannel:
@@ -14,10 +16,8 @@ class SensorChannel:
     _offset: float = field(default=0.0, init=False)
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.amplitude) or self.amplitude < 0.0:
-            raise ValueError("Noise amplitude must be nonnegative and finite.")
-        if not math.isfinite(self.correlation_time_s) or self.correlation_time_s <= 0.0:
-            raise ValueError("Correlation time must be positive and finite.")
+        require_nonnegative(self.amplitude, "Noise amplitude")
+        require_positive(self.correlation_time_s, "Correlation time")
 
     def sample(self, true_value: float, delta_seconds: float, rng: random.Random) -> float:
         if self.amplitude > 0.0 and delta_seconds > 0.0:

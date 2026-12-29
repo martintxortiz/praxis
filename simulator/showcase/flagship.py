@@ -12,8 +12,10 @@ from functools import partial
 
 from praxis_device import Device
 
+from .switches import SwitchBank
+
 DEVICE_ID = int(os.getenv("DEVICE_ID", "2295639744"))
-INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://localhost:8000/api/v1/ws/ingest")
+INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest")
 SAMPLE_INTERVAL_S = 0.1
 
 UNITS: dict[str, str] = {
@@ -73,38 +75,53 @@ SWITCHES: list[str] = [
 class FlagshipDAQ:
     def __init__(self, seed: int = 42) -> None:
         self.rng = random.Random(seed)
-        self.switches: dict[str, bool] = {s: False for s in SWITCHES}
-        self._overrides: dict[str, bool] = {}
+        self._switches = SwitchBank(SWITCHES)
+        self.switches: dict[str, bool] = self._switches.values
 
     def set_switch(self, name: str, value: bool) -> None:
-        if name in self.switches:
-            self._overrides[name] = value
-            self.switches[name] = value
-
-    def _sw(self, name: str, default: bool) -> bool:
-        val = self._overrides.get(name, default)
-        self.switches[name] = val
-        return val
+        self._switches.set(name, value)
 
     def _gauss(self, sigma: float) -> float:
         return self.rng.gauss(0.0, sigma)
 
+    def _manifold_pressure(
+        self,
+        mv_p: float,
+        open_t: float,
+        pre_base: float,
+        pre_slope: float,
+        open_base: float,
+        open_amp: float,
+        open_tau: float,
+        open_sigma: float,
+        close_base: float,
+        close_amp: float,
+        close_freq: float,
+    ) -> float:
+        if mv_p < open_t:
+            return pre_base + pre_slope * mv_p + self._gauss(0.05)
+        if mv_p < 62.0:
+            return open_base + open_amp * math.exp(-(mv_p - open_t) / open_tau) + self._gauss(open_sigma)
+        dt_close = mv_p - 62.0
+        return close_base + close_amp * math.exp(-dt_close / 1.1) * math.cos(dt_close * close_freq) + self._gauss(0.08)
+
     def read(self, t: float) -> dict[str, float | bool]:
         p = t % 360.0
         u = min(1.0, p / 180.0)
+        sw = self._switches.read
 
-        n2_main = self._sw("sf_v_n2_main", True)
-        ch4_press = self._sw("sf_v_ch4_press", (p % 19.0) < 3.5)
-        lox_press = self._sw("sf_v_lox_press", True)
-        ch4_vent = self._sw("sf_v_ch4_vent", False)
-        lox_vent = self._sw("sf_v_lox_vent", False)
-        ch4_dump = self._sw("sf_v_ch4_dump", False)
-        lox_dump = self._sw("sf_v_lox_dump", False)
-        ch4_main = self._sw("sf_v_ch4_main", (p % 72.0) >= 24.0 and (p % 72.0) < 62.0)
-        lox_main = self._sw("sf_v_lox_main", (p % 72.0) >= 23.4 and (p % 72.0) < 62.0)
-        ch4_purge = self._sw("sf_v_ch4_purge", not ch4_main)
-        lox_purge = self._sw("sf_v_lox_purge", not lox_main)
-        purge_auto = self._sw("sf_v_purge_auto", True)
+        n2_main = sw("sf_v_n2_main", True)
+        sw("sf_v_ch4_press", (p % 19.0) < 3.5)
+        sw("sf_v_lox_press", True)
+        sw("sf_v_ch4_vent", False)
+        sw("sf_v_lox_vent", False)
+        sw("sf_v_ch4_dump", False)
+        sw("sf_v_lox_dump", False)
+        ch4_main = sw("sf_v_ch4_main", (p % 72.0) >= 24.0 and (p % 72.0) < 62.0)
+        lox_main = sw("sf_v_lox_main", (p % 72.0) >= 23.4 and (p % 72.0) < 62.0)
+        ch4_purge = sw("sf_v_ch4_purge", not ch4_main)
+        sw("sf_v_lox_purge", not lox_main)
+        sw("sf_v_purge_auto", True)
 
         n2_a = 186.4 - 9.2 * u + self._gauss(0.06)
         n2_b = n2_a - 0.72 + self._gauss(0.05)
@@ -126,23 +143,8 @@ class FlagshipDAQ:
         vent_bp = 1.6 + 1.8 * u + self._gauss(0.04)
 
         mv_p = p % 72.0
-        if mv_p < 24.0:
-            ch4_man = 12.4 + 0.04 * mv_p + self._gauss(0.05)
-        elif mv_p < 62.0:
-            dt_open = mv_p - 24.0
-            ch4_man = 28.6 + 4.4 * math.exp(-dt_open / 3.8) + self._gauss(0.09)
-        else:
-            dt_close = mv_p - 62.0
-            ch4_man = 12.8 + 5.5 * math.exp(-dt_close / 1.1) * math.cos(dt_close * 9.0) + self._gauss(0.08)
-
-        if mv_p < 23.4:
-            lox_man = 11.8 + 0.035 * mv_p + self._gauss(0.05)
-        elif mv_p < 62.0:
-            dt_open = mv_p - 23.4
-            lox_man = 27.9 + 3.9 * math.exp(-dt_open / 3.2) + self._gauss(0.10)
-        else:
-            dt_close = mv_p - 62.0
-            lox_man = 12.1 + 4.8 * math.exp(-dt_close / 1.1) * math.cos(dt_close * 8.5) + self._gauss(0.08)
+        ch4_man = self._manifold_pressure(mv_p, 24.0, 12.4, 0.04, 28.6, 4.4, 3.8, 0.09, 12.8, 5.5, 9.0)
+        lox_man = self._manifold_pressure(mv_p, 23.4, 11.8, 0.035, 27.9, 3.9, 3.2, 0.10, 12.1, 4.8, 8.5)
 
         inj_dp = (6.4 + 1.1 * math.exp(-max(0.0, mv_p - 24.0) / 4.0) + self._gauss(0.08)) if ch4_main else (0.55 + self._gauss(0.03))
 
@@ -151,9 +153,9 @@ class FlagshipDAQ:
         tt_lox_tank = -182.9 + 0.22 * math.sin(p * 0.06) + self._gauss(0.12)
         tt_ln2 = -195.8 + self._gauss(0.08)
 
-        ch4_lvl = max(35.0, min(86.0, 52.0 + 30.0 * u))
-        lox_lvl = max(35.0, min(84.0, 48.0 + 30.0 * u))
-        n2_lvl = max(55.0, 89.0 - 16.0 * u)
+        ch4_lvl = 52.0 + 30.0 * u
+        lox_lvl = 48.0 + 30.0 * u
+        n2_lvl = 89.0 - 16.0 * u
 
         th_rise = 92.0 * u
         tt_throat_a = 304.0 + th_rise + self._gauss(0.45)
@@ -174,18 +176,7 @@ class FlagshipDAQ:
         feed_hf = 1.78 + self._gauss(0.16) + spike * 0.85
 
         return {
-            "sf_v_n2_main_state": n2_main,
-            "sf_v_ch4_press_state": ch4_press,
-            "sf_v_lox_press_state": lox_press,
-            "sf_v_ch4_vent_state": ch4_vent,
-            "sf_v_lox_vent_state": lox_vent,
-            "sf_v_ch4_dump_state": ch4_dump,
-            "sf_v_lox_dump_state": lox_dump,
-            "sf_v_ch4_main_state": ch4_main,
-            "sf_v_lox_main_state": lox_main,
-            "sf_v_ch4_purge_state": ch4_purge,
-            "sf_v_lox_purge_state": lox_purge,
-            "sf_v_purge_auto_state": purge_auto,
+            **self._switches.states(),
             "sf_pt101_n2_a": round(n2_a, 2),
             "sf_pt102_n2_b": round(n2_b, 2),
             "sf_pt103_reg_out": round(reg_out, 2),

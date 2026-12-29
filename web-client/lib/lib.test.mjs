@@ -5,7 +5,7 @@ import { canvasColors } from "../features/schematic/model/style.ts";
 import { alphaOf, hexToHsva, hsvaToHex, normalizeHexColor } from "./color.ts";
 import { itemPath, parseItemPath, SETTINGS } from "./routes.ts";
 import { parseTheme } from "./theme.ts";
-import { formatBytes } from "./values.ts";
+import { formatBytes, formatDuration, nextStep, parseDuration, parseNumber } from "./values.ts";
 
 test("colours are normalised, and invalid ones are rejected", () => {
   assert.equal(normalizeHexColor(" F0A "), "#ff00aa");
@@ -30,6 +30,13 @@ test("page addresses lead back to their tab and item", () => {
 
 test("sizes are shown in the largest unit that fits", () => {
   assert.deepEqual([0, 999, 1000, 12_345_678, 5e13].map(formatBytes), ["0 B", "999 B", "1.0 KB", "12.3 MB", "50000.0 GB"]);
+});
+
+test("number fields read numbers and sums, and nothing else", () => {
+  const read = { 12: 12, " -3,5 ": -3.5, ".5": 0.5, "1e3": 1000, "120+10": 130, "10-2-3": 5, "3*(40-5)": 105, "100/4+2*3": 31, "2*-3": -6 };
+  for (const [text, value] of Object.entries(read)) assert.equal(parseNumber(text), value, text);
+  for (const invalid of ["", " ", "abc", "1/0", "0/0", "2+", "(2", "2)", "1 px", "2**3", "Infinity"])
+    assert.equal(parseNumber(invalid), null, invalid);
 });
 
 async function openPage(t, path, failing, saved = {}) {
@@ -161,4 +168,23 @@ test("theme selection updates storage, the document attribute, and the canvas pa
   assert.equal(dataset.theme, "high-contrast");
   assert.deepEqual(seen, ["high-contrast", "default", "high-contrast"]);
   stop();
+});
+
+test("a typed time can have hours, minutes and seconds, and is written the same way", () => {
+  const read = { "45s": 45, 90: 90, "1h 30m": 5400, "1.5h": 5400, "1,5H": 5400, "10 min": 600, "2h5s": 7205, "10*60": 600, "1d 6h": 108_000 };
+  for (const [text, seconds] of Object.entries(read)) assert.equal(parseDuration(text), seconds, text);
+  for (const invalid of ["", " ", "m", "5x", "30m 1h", "1:30", "abc"]) assert.equal(parseDuration(invalid), null, invalid);
+  assert.deepEqual([30, 60, 900, 3600, 5400, 86_399, 108_000].map(formatDuration), ["30s", "1m", "15m", "1h", "1h 30m", "23h 59m 59s", "1d 6h"]);
+});
+
+test("stepping through presets picks the next value and stops at the ends", () => {
+  const steps = [10, 30, 60];
+  assert.deepEqual(
+    [5, 10, 25, 60, 90].map((value) => nextStep(steps, value, 1)),
+    [10, 30, 30, 60, 90],
+  );
+  assert.deepEqual(
+    [5, 10, 25, 60, 90].map((value) => nextStep(steps, value, -1)),
+    [5, 10, 10, 30, 60],
+  );
 });

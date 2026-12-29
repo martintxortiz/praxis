@@ -1,6 +1,6 @@
 import { clamp, roundTo } from "../../../lib/values.ts";
 import { definitionOf, rectOf, type Widget } from "../widgets/registry.ts";
-import { isTap, type Connection, type ConnectionEnd, type TapEnd, type WidgetEnd } from "./connection.ts";
+import { isTap, sameEnd, type Connection, type ConnectionEnd, type TapEnd, type WidgetEnd } from "./connection.ts";
 import {
   LENGTH,
   OUTWARD,
@@ -40,12 +40,12 @@ export const portRadius = (widget: Widget): number =>
 
 export function widgetEnd(widget: Widget, side: Side, t: number | undefined): WidgetEnd {
   if (t === undefined) return { widgetId: widget.id, side };
-  const rounded = clamp(roundTo(t, 4), 0.01, 0.99);
+  const rounded = clamp(roundTo(t, 6), 0.001, 0.999);
   const isDefault = Math.abs(rounded - defaultPortT(widget, side)) < 1e-4;
   return isDefault ? { widgetId: widget.id, side } : { widgetId: widget.id, side, t: rounded };
 }
 
-export function pointOnSide(rect: Rect, side: Side, t: number, cornerRadius = 0): Point {
+function pointOnSide(rect: Rect, side: Side, t: number, cornerRadius = 0): Point {
   const axis = axisAlong(side),
     cross = otherAxis(axis);
   const length = rect[LENGTH[axis]];
@@ -54,11 +54,30 @@ export function pointOnSide(rect: Rect, side: Side, t: number, cornerRadius = 0)
   const intoCorner = Math.max(0, radius - along, along - (length - radius));
   const inset = radius - Math.sqrt(Math.max(0, radius ** 2 - intoCorner ** 2));
   const isStart = side === "top" || side === "left";
-  return pointOn(axis, rect[axis] + along, isStart ? rect[cross] + inset : rect[cross] + rect[LENGTH[cross]] - inset);
+  return pointOn(axis, roundTo(rect[axis] + along, 2), roundTo(isStart ? rect[cross] + inset : rect[cross] + rect[LENGTH[cross]] - inset, 2));
 }
 
-const portPoint = ({ widget, rect }: PlacedWidget, { side, t = defaultPortT(widget, side) }: WidgetEnd) =>
-  pointOnSide(rect, side, t, portRadius(widget));
+export function portPoint({ widget, rect }: PlacedWidget, { side, t = defaultPortT(widget, side) }: Pick<WidgetEnd, "side" | "t">): Point {
+  const point = pointOnSide(rect, side, t, portRadius(widget));
+  const inset = definitionOf(widget.kind).portInset?.(widget, side) ?? 0;
+  return { x: point.x - OUTWARD[side].x * inset, y: point.y - OUTWARD[side].y * inset };
+}
+
+export const pipeSides = (widget: Widget): readonly Side[] => definitionOf(widget.kind).pipeSides?.(widget) ?? SIDES;
+
+// Where the pipes of a widget cross. It is the middle, unless the widget says otherwise.
+export const flowOf = (widget: Widget): Point => ({ x: defaultPortT(widget, "top"), y: defaultPortT(widget, "left") });
+
+// The point of a widget that lies on the grid. Symbols anchor their pipe crossing, cards anchor their left edge and
+// pipe center, and boxes or charts anchor their top-left corner so every edge sits on a grid line.
+export function anchorOf({ widget, rect }: PlacedWidget): Point {
+  if (widget.kind === "symbol") {
+    const flow = flowOf(widget);
+    return { x: roundTo(rect.x + rect.width * flow.x, 3), y: roundTo(rect.y + rect.height * flow.y, 3) };
+  }
+  if ("fitsGrid" in widget) return { x: rect.x, y: roundTo(rect.y + rect.height / 2, 3) };
+  return { x: rect.x, y: rect.y };
+}
 
 export interface RouteEnd {
   readonly point: Point;
@@ -95,12 +114,11 @@ export const endPoint = (end: ConnectionEnd, layout: Layout): Point | null => at
 export const endsOf = (connections: readonly Connection[]): ConnectionEnd[] => connections.flatMap(({ from, to }) => [from, to]);
 
 export function widgetPorts(placed: PlacedWidget, connections: readonly Connection[]): { end: WidgetEnd; point: Point }[] {
-  const ends: WidgetEnd[] = SIDES.map((side) => ({ widgetId: placed.widget.id, side }));
+  const ends: WidgetEnd[] = pipeSides(placed.widget).map((side) => ({ widgetId: placed.widget.id, side }));
   for (const connection of connections) {
     for (const end of [connection.from, connection.to]) {
-      if (isTap(end) || end.widgetId !== placed.widget.id || end.t === undefined) continue;
-      const { side, t } = end;
-      if (!ends.some((known) => known.side === side && known.t !== undefined && Math.abs(known.t - t) < 1e-3)) ends.push(end);
+      if (isTap(end) || end.widgetId !== placed.widget.id) continue;
+      if (!ends.some((known) => sameEnd(known, end))) ends.push(end);
     }
   }
   return ends.map((end) => ({ end, point: portPoint(placed, end) }));

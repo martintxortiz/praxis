@@ -3,7 +3,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from simulator.fluid import AMBIENT_PRESSURE_PA, PA_TO_BAR, STANDARD_GRAVITY_M_S2, Fluid
+from simulator._validate import require_finite, require_name, require_nonnegative, require_positive
+from simulator.fluid import STANDARD_GRAVITY_M_S2, Fluid
 
 
 @dataclass
@@ -15,36 +16,15 @@ class Line:
     minor_loss_k: float = 1.0
     elevation_change_m: float = 0.0
     mass_flow_kg_s: float = field(default=0.0, init=False)
-    inlet_pressure_pa: float = field(default=AMBIENT_PRESSURE_PA, init=False)
-    outlet_pressure_pa: float = field(default=AMBIENT_PRESSURE_PA, init=False)
-    pressure_drop_pa: float = field(default=0.0, init=False)
 
     def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("Line name must be non-empty.")
-        if not math.isfinite(self.inner_diameter_m) or self.inner_diameter_m <= 0.0:
-            raise ValueError("Inner diameter must be positive and finite.")
-        if not math.isfinite(self.length_m) or self.length_m < 0.0:
-            raise ValueError("Line length must be nonnegative and finite.")
-        if not math.isfinite(self.roughness_m) or self.roughness_m < 0.0:
-            raise ValueError("Line roughness must be nonnegative and finite.")
-        if not math.isfinite(self.minor_loss_k) or self.minor_loss_k < 0.0:
-            raise ValueError("Minor loss coefficient must be nonnegative and finite.")
-        if not math.isfinite(self.elevation_change_m):
-            raise ValueError("Elevation change must be finite.")
+        require_name(self.name, "Line name")
+        require_positive(self.inner_diameter_m, "Inner diameter")
+        require_nonnegative(self.length_m, "Line length")
+        require_nonnegative(self.roughness_m, "Line roughness")
+        require_nonnegative(self.minor_loss_k, "Minor loss coefficient")
+        require_finite(self.elevation_change_m, "Elevation change")
         self._area_m2 = math.pi * (self.inner_diameter_m * 0.5) ** 2
-
-    @property
-    def area_m2(self) -> float:
-        return self._area_m2
-
-    @property
-    def inlet_pressure_bar(self) -> float:
-        return self.inlet_pressure_pa * PA_TO_BAR
-
-    @property
-    def outlet_pressure_bar(self) -> float:
-        return self.outlet_pressure_pa * PA_TO_BAR
 
     def hydrostatic_head_pa(self, fluid: Fluid) -> float:
         return fluid.density_kg_m3 * STANDARD_GRAVITY_M_S2 * self.elevation_change_m
@@ -62,9 +42,3 @@ class Line:
         f_darcy = self.friction_factor(fluid, reference_mass_flow_kg_s)
         total_k = f_darcy * (self.length_m / self.inner_diameter_m) + self.minor_loss_k
         return total_k / (2.0 * fluid.density_kg_m3 * self._area_m2 * self._area_m2)
-
-    def record_state(self, inlet_pressure_pa: float, outlet_pressure_pa: float, mass_flow_kg_s: float) -> None:
-        self.inlet_pressure_pa = inlet_pressure_pa
-        self.outlet_pressure_pa = outlet_pressure_pa
-        self.mass_flow_kg_s = mass_flow_kg_s
-        self.pressure_drop_pa = inlet_pressure_pa - outlet_pressure_pa

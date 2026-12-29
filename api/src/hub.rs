@@ -5,13 +5,15 @@ use std::{
     time::Instant,
 };
 
+use chrono::Utc;
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::{
+    journey::{Journey, RoundTrip},
     lock,
-    protocol::{ChannelKey, CommandResult, Commands, DeviceId, Frame, Value},
+    protocol::{ChannelKey, CommandResult, Commands, DeviceId, Frame, Value, sample_time},
     rules::{DataType, NodeType},
 };
 
@@ -33,6 +35,7 @@ pub struct DeviceLink {
     pub session: String,
     pub outbox: mpsc::Sender<Outgoing>,
     pub stored: watch::Sender<Option<i64>>,
+    pub round_trip: RoundTrip,
     received: Mutex<(u64, Instant)>,
     pending: Mutex<Option<Pending>>,
 }
@@ -44,6 +47,7 @@ impl DeviceLink {
             session,
             outbox,
             stored: watch::Sender::new(None),
+            round_trip: RoundTrip::default(),
             received: Mutex::new((0, Instant::now())),
             pending: Mutex::new(Some(HashMap::new())),
         }
@@ -92,7 +96,25 @@ impl DeviceLink {
 pub struct Reading {
     pub value: Value,
     pub time: i64,
-    pub received_at: Instant,
+    /// Present for live readings received during this run. Seeded and backfilled readings use `time` for age.
+    pub received_at: Option<Instant>,
+    pub device: DeviceId,
+    /// How many samples the channel had, up to this one.
+    pub samples: u64,
+    /// A reading from before a viewer chose its channel has none, because it waited for that viewer.
+    pub journey: Option<Journey>,
+}
+
+impl Reading {
+    pub fn age_ms(&self) -> u128 {
+        match self.received_at {
+            Some(received_at) => received_at.elapsed().as_millis(),
+            None => {
+                let elapsed = Utc::now().signed_duration_since(sample_time(self.time)).num_milliseconds();
+                u128::try_from(elapsed.max(0)).unwrap_or(0)
+            }
+        }
+    }
 }
 
 pub struct Change {
@@ -130,16 +152,24 @@ impl Change {
 pub struct Viewer {
     changes: Mutex<HashMap<ChannelKey, Change>>,
     pub has_changes: Notify,
+    pub traced: Mutex<HashSet<ChannelKey>>,
+    pub round_trip: RoundTrip,
 }
 
 impl Viewer {
-    fn add(&self, key: &ChannelKey, reading: &Reading) {
-        match lock(&self.changes).entry(key.clone()) {
-            Entry::Occupied(mut change) => change.get_mut().add(reading.clone()),
-            Entry::Vacant(entry) => {
-                entry.insert(Change::new(reading.clone()));
-            }
+    fn add_readings(&self, key: &ChannelKey, readings: &[Reading]) {
+        let Some((first, rest)) = readings.split_first() else { return };
+        let mut changes = lock(&self.changes);
+        let change = if let Some(change) = changes.get_mut(key) {
+            change.add(first.clone());
+            change
+        } else {
+            changes.entry(key.clone()).or_insert_with(|| Change::new(first.clone()))
+        };
+        for reading in rest {
+            change.add(reading.clone());
         }
+        drop(changes);
         self.has_changes.notify_one();
     }
 
@@ -150,19 +180,21 @@ impl Viewer {
 
 #[derive(Default)]
 struct Channel {
-    latest: Option<(Reading, Arc<DeviceLink>)>,
+    latest: Option<Reading>,
+    owner: Option<Arc<DeviceLink>>,
     data_type: Option<DataType>,
+    samples: u64,
     viewers: Vec<Arc<Viewer>>,
 }
 
 impl Channel {
     fn other_owner(&self, link: &DeviceLink) -> Option<DeviceId> {
-        let (_, owner) = self.latest.as_ref()?;
+        let owner = self.owner.as_ref()?;
         (owner.device != link.device && owner.is_open()).then_some(owner.device)
     }
 
     fn is_unused(&self) -> bool {
-        self.viewers.is_empty() && self.latest.is_none() && self.data_type.is_none()
+        self.viewers.is_empty() && self.latest.is_none() && self.owner.is_none() && self.data_type.is_none()
     }
 }
 
@@ -179,10 +211,18 @@ pub struct Hub {
 }
 
 impl Hub {
+    pub fn seed(&mut self, key: ChannelKey, device: DeviceId, time: i64, value: Value) {
+        let channel = self.channels.entry(key).or_default();
+        if channel.latest.is_none() {
+            channel.latest = Some(Reading { value, time, received_at: None, device, samples: 0, journey: None });
+        }
+    }
+
     pub fn accept(
         &mut self,
         link: &Arc<DeviceLink>,
         frame: &mut Frame,
+        journey: Journey,
         is_live: bool,
         reported: &mut HashSet<ChannelKey>,
     ) -> Option<String> {
@@ -209,11 +249,7 @@ impl Hub {
 
         let received_at = Instant::now();
         frame.values.retain(|key, values| {
-            let channel = match self.channels.get_mut(key) {
-                Some(channel) => channel,
-                None if is_live => self.channels.entry(key.clone()).or_default(),
-                None => return true,
-            };
+            let channel = self.channels.entry(key.clone()).or_default();
             if is_live && let Some(owner) = channel.other_owner(link) {
                 report(key, is_taken(owner));
                 return false;
@@ -225,13 +261,57 @@ impl Hub {
                 return false;
             }
             if is_live {
-                for (time, value) in frame.times.iter().zip(values) {
-                    let reading = Reading { value: value.clone(), time: *time, received_at };
-                    for viewer in &channel.viewers {
-                        viewer.add(key, &reading);
+                let count = frame.times.len().min(values.len());
+                if count > 0 {
+                    if channel.viewers.is_empty() {
+                        channel.samples = channel.samples.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+                        if let Some((time, value)) = frame.times.last().zip(values.last()) {
+                            channel.latest = Some(Reading {
+                                value: value.clone(),
+                                time: *time,
+                                received_at: Some(received_at),
+                                device: link.device,
+                                samples: channel.samples,
+                                journey: Some(journey),
+                            });
+                        }
+                    } else {
+                        let readings: Vec<Reading> = frame
+                            .times
+                            .iter()
+                            .zip(values)
+                            .map(|(time, value)| {
+                                channel.samples = channel.samples.saturating_add(1);
+                                Reading {
+                                    value: value.clone(),
+                                    time: *time,
+                                    received_at: Some(received_at),
+                                    device: link.device,
+                                    samples: channel.samples,
+                                    journey: Some(journey),
+                                }
+                            })
+                            .collect();
+                        for viewer in &channel.viewers {
+                            viewer.add_readings(key, &readings);
+                        }
+                        channel.latest = readings.into_iter().last();
                     }
-                    channel.latest = Some((reading, Arc::clone(link)));
+                    if !channel.owner.as_ref().is_some_and(|owner| Arc::ptr_eq(owner, link)) {
+                        channel.owner = Some(Arc::clone(link));
+                    }
                 }
+            } else if let Some((time, value)) = frame.times.last().zip(values.last())
+                && channel.latest.as_ref().is_none_or(|latest| *time > latest.time)
+            {
+                channel.latest = Some(Reading {
+                    value: value.clone(),
+                    time: *time,
+                    received_at: None,
+                    device: link.device,
+                    samples: channel.samples,
+                    journey: None,
+                });
             }
             true
         });
@@ -253,7 +333,7 @@ impl Hub {
         for key in after {
             let channel = self.channels.entry(key.clone()).or_default();
             channel.viewers.push(Arc::clone(viewer));
-            let latest = || channel.latest.as_ref().map(|(reading, _)| Change::new(reading.clone()));
+            let latest = || channel.latest.as_ref().map(|reading| Change::new(Reading { journey: None, ..reading.clone() }));
             if let Some(change) = waiting.remove(key).or_else(latest) {
                 changes.insert(key.clone(), change);
             }
@@ -264,7 +344,13 @@ impl Hub {
 
     pub fn forget_values(&mut self, is_deleted: impl Fn(DeviceId, &ChannelKey) -> bool) {
         self.channels.retain(|key, channel| {
-            channel.latest.take_if(|(_, link)| !link.is_open() && is_deleted(link.device, key));
+            let is_open = channel.owner.as_ref().is_some_and(|link| link.is_open());
+            if !is_open {
+                channel.latest.take_if(|reading| is_deleted(reading.device, key));
+                if channel.latest.is_none() {
+                    channel.owner = None;
+                }
+            }
             !channel.is_unused()
         });
     }
@@ -272,7 +358,7 @@ impl Hub {
     pub fn forget_channels(&mut self, keys: &[String]) {
         for key in keys {
             if let Some(channel) = self.channels.get_mut(key.as_str()) {
-                (channel.latest, channel.data_type) = (None, None);
+                (channel.latest, channel.owner, channel.data_type) = (None, None, None);
                 if channel.is_unused() {
                     self.channels.remove(key.as_str());
                 }
@@ -284,7 +370,7 @@ impl Hub {
         if node_type == NodeType::Device {
             return DeviceId::parse(key).filter(|device| self.connections.get(device).is_some_and(|count| *count > 0));
         }
-        let sender = self.channels.get(key).and_then(|channel| channel.latest.as_ref()).map(|(_, link)| link).filter(|link| link.is_open());
+        let sender = self.channels.get(key).and_then(|channel| channel.owner.as_ref()).filter(|link| link.is_open());
         let taker = || self.commandable.values().find(|other| other.commands.contains_key(key)).map(|other| &other.link);
         sender.or_else(taker).map(|link| link.device)
     }
@@ -326,7 +412,9 @@ mod tests {
 
     #[test]
     fn a_viewer_gets_the_lowest_and_highest_value_in_between() {
-        let reading = |time: i64, value: Value| Reading { value, time, received_at: Instant::now() };
+        let device = DeviceId::parse("1000000001").unwrap();
+        let reading =
+            |time: i64, value: Value| Reading { value, time, received_at: Some(Instant::now()), device, samples: 0, journey: None };
         let mut change = Change::new(reading(0, Value::Number(5.0)));
         for (time, value) in [(1, 9.0), (2, 4.0), (3, 1.0), (4, 8.0), (5, 6.0)] {
             change.add(reading(time, Value::Number(value)));
@@ -347,13 +435,16 @@ mod tests {
         hub.show(&viewer, &HashSet::new(), &one);
         for (seq, value) in [(0, 1.0), (1, 9.0), (2, 1.0)] {
             let values = HashMap::from([(key.clone(), vec![Value::Number(value)])]);
-            hub.accept(&link, &mut Frame { seq, times: vec![seq], values, channels: HashMap::new() }, true, &mut HashSet::new());
+            let mut frame = Frame { seq, sent: None, times: vec![seq], values, channels: HashMap::new() };
+            hub.accept(&link, &mut frame, Journey::default(), true, &mut HashSet::new());
         }
         hub.show(&viewer, &one, &two);
         let changes = viewer.take_changes();
         assert!(changes[&key].peaks.iter().any(|peak| peak.value == Value::Number(9.0)));
+        assert_eq!((changes[&key].newest.samples, changes[&key].newest.journey), (3, Some(Journey::default())));
         hub.show(&viewer, &two, &one);
-        assert_eq!(viewer.take_changes()[&key].newest.value, Value::Number(1.0));
+        let shown_again = viewer.take_changes();
+        assert_eq!((&shown_again[&key].newest.value, shown_again[&key].newest.journey), (&Value::Number(1.0), None));
     }
 
     #[test]
@@ -364,5 +455,40 @@ mod tests {
         link.close();
         assert!(result.try_recv().is_err());
         assert!(link.expect_result(Uuid::nil()).is_none());
+    }
+
+    #[test]
+    fn live_batches_track_sample_counts_without_viewers_and_keep_peaks_with_viewers() {
+        let (outbox, _outgoing) = mpsc::channel(1);
+        let link = Arc::new(DeviceLink::new(DeviceId::parse("1000000001").unwrap(), String::new(), outbox));
+        let (mut hub, viewer) = (Hub::default(), Arc::new(Viewer::default()));
+        let key = ChannelKey::parse("p_lox").unwrap();
+
+        let mut frame = Frame {
+            seq: 1,
+            sent: None,
+            times: vec![10, 20, 30],
+            values: HashMap::from([(key.clone(), vec![Value::Number(1.0), Value::Number(9.0), Value::Number(3.0)])]),
+            channels: HashMap::new(),
+        };
+        assert_eq!(hub.accept(&link, &mut frame, Journey::default(), true, &mut HashSet::new()), None);
+
+        let watched = HashSet::from([key.clone()]);
+        hub.show(&viewer, &HashSet::new(), &watched);
+        let initial = viewer.take_changes();
+        assert_eq!((&initial[&key].newest.value, initial[&key].newest.samples), (&Value::Number(3.0), 3));
+
+        let mut batch = Frame {
+            seq: 2,
+            sent: None,
+            times: vec![40, 50, 60, 70],
+            values: HashMap::from([(key.clone(), vec![Value::Number(2.0), Value::Number(12.0), Value::Number(0.5), Value::Number(5.0)])]),
+            channels: HashMap::new(),
+        };
+        assert_eq!(hub.accept(&link, &mut batch, Journey::default(), true, &mut HashSet::new()), None);
+        let changes = viewer.take_changes();
+        let peaks: Vec<Value> = changes[&key].peaks.iter().map(|peak| peak.value.clone()).collect();
+        assert_eq!(peaks, [Value::Number(12.0), Value::Number(0.5)]);
+        assert_eq!((&changes[&key].newest.value, changes[&key].newest.samples), (&Value::Number(5.0), 7));
     }
 }

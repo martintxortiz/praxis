@@ -154,14 +154,12 @@ class KegSimulation:
         lox_pressure_bar: float = config.LOX_PRESSURE_BAR,
         etoh_pressure_bar: float = config.ETOH_PRESSURE_BAR,
     ) -> None:
-        times = (config.PRESSURE_RESPONSE_SECONDS, config.DEMO_RESPONSE_SECONDS)
-        if any(not math.isfinite(t) or t <= 0 for t in times):
+        if not math.isfinite(config.PRESSURE_RESPONSE_SECONDS) or config.PRESSURE_RESPONSE_SECONDS <= 0:
             raise ValueError("Response times must be positive and finite.")
         values = (config.N2_GAUGE_BAR, config.MAIN_DRAIN_LITERS_S, config.DEMO_CHAMBER_BAR, config.DEMO_THRUST_N)
         if any(not math.isfinite(v) or v < 0 for v in values):
             raise ValueError("Simulated pressure, drain rate and thrust must be nonnegative and finite.")
         self.nitrogen = NitrogenSupply()
-        self._response = 0.0
         self.lox = Tank(
             LOX,
             capacity_liters=config.CAPACITY_LITERS,
@@ -182,27 +180,10 @@ class KegSimulation:
         )
 
     @property
-    def engine_fraction(self) -> float:
-        if config.MAIN_DRAIN_LITERS_S == 0:
-            return 0.0
-        return min(self.lox.main_fraction, self.etoh.main_fraction)
-
-    @property
     def engine_demo_active(self) -> bool:
-        return self.engine_fraction > 0
-
-    @property
-    def chamber_pressure_bar(self) -> float:
-        return config.DEMO_CHAMBER_BAR * min(self._response, self.engine_fraction)
-
-    @property
-    def thrust_n(self) -> float:
-        if config.DEMO_CHAMBER_BAR == 0:
-            return 0.0
-        return config.DEMO_THRUST_N * self.chamber_pressure_bar / config.DEMO_CHAMBER_BAR
+        return config.MAIN_DRAIN_LITERS_S > 0 and self.lox.main_fraction > 0 and self.etoh.main_fraction > 0
 
     def close_valves(self) -> None:
-        self._response = 0.0
         self.nitrogen.set_outlet(False)
         self.lox.close_valves()
         self.etoh.close_valves()
@@ -214,7 +195,4 @@ class KegSimulation:
             step = min(0.05, seconds)
             self.lox.advance(step)
             self.etoh.advance(step)
-            target = self.engine_fraction
-            gain = -math.expm1(-step / config.DEMO_RESPONSE_SECONDS)
-            self._response = min(target, self._response + gain * (target - self._response))
             seconds -= step

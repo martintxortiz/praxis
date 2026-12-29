@@ -17,3 +17,4 @@ export function errorMessage(data: unknown): string | null {
 }
 
 export const CONNECTION_LOST = failure("Couldn’t reach the server.");
+export const UNEXPECTED_RESPONSE = failure("Unexpected response from the Praxis API.");

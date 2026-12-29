@@ -21,8 +21,8 @@ function rowColors(look: RowLook): string {
   if (look.dropAt === "inside") return "bg-accent/15 text-white ring-1 ring-inset ring-accent/70";
   if (look.isSelected) return "bg-accent/35 text-white hover:bg-accent/45";
   if (look.isActive) return "bg-surface-active text-white hover:bg-surface-hover";
-  if (look.isMenuOpen) return cn("bg-surface-hover hover:bg-surface-hover", isHighlighted(look) ? "text-white" : "text-neutral-200");
-  return cn("hover:bg-surface-hover", isHighlighted(look) ? "text-white" : "text-neutral-400 hover:text-neutral-200");
+  if (look.isMenuOpen) return cn("bg-surface-hover", look.leadsToActive ? "text-white" : "text-neutral-200");
+  return cn("hover:bg-surface-hover", look.leadsToActive ? "text-white" : "text-neutral-400 hover:text-neutral-200");
 }
 
 export const rowClass = (look: RowLook) => cn(TREE_ROW, look.isMenuOpen && "outline-1 -outline-offset-1 outline-accent/70", rowColors(look));

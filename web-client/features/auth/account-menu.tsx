@@ -7,10 +7,10 @@ import { MENU, MenuItem, MenuSeparator } from "@/components/ui/menu";
 import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { showToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
-import { createStored } from "@/lib/follow";
+import { follow } from "@/lib/follow";
 import { CONNECTION_LOST } from "@/lib/result";
 import { LOGIN } from "@/lib/routes";
-import { THEME_KEY, THEME_LABELS, THEMES, parseTheme, setTheme } from "@/lib/theme";
+import { THEME_LABELS, THEMES, parseTheme, readTheme, setTheme, subscribeTheme } from "@/lib/theme";
 
 async function logOut() {
   const response = await fetch("/api/v1/logout", { method: "POST" }).catch(() => null);
@@ -19,7 +19,7 @@ async function logOut() {
 }
 
 export function AccountMenu() {
-  const theme = createStored(THEME_KEY, parseTheme);
+  const theme = follow(subscribeTheme, readTheme);
 
   return (
     <DropdownMenu placement="bottom-end" gutter={4}>

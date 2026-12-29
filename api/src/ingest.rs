@@ -5,6 +5,7 @@ use std::{
 };
 
 use axum::{
+    body::Bytes,
     extract::{
         State,
         ws::{CloseFrame, Message as Packet, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code},
@@ -12,15 +13,13 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::Response,
 };
+use chrono::Utc;
 use futures_util::{
     SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
 };
 use serde::{Deserialize, Serialize};
-use tokio::{
-    sync::{mpsc, watch},
-    time,
-};
+use tokio::{sync::mpsc, time};
 
 use crate::{
     App, SILENCE, Shared,
@@ -29,6 +28,7 @@ use crate::{
     commands,
     http::{ApiError, ApiResult, Path, Query},
     hub::{DeviceLink, Outgoing},
+    journey::Transit,
     lock,
     protocol::{self, ChannelKey, DeviceId, Frame, Message},
     rules::{Level, MAX_FRAME_CHARS},
@@ -37,6 +37,7 @@ use crate::{
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WAITING_MESSAGES: usize = 64;
 const MAX_PROBLEM_LENGTH: usize = 500;
+const PING_CHECK: Duration = Duration::from_millis(200);
 
 #[derive(Deserialize)]
 pub struct IngestQuery {
@@ -94,12 +95,13 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
         link: &link,
         live_from: query.live_from,
         clock: ClockWatch::new(device),
+        transit: Transit::new(),
         reported: HashSet::new(),
         skips_storing: false,
     };
     let problem = tokio::select! {
         ended = session.receive(&mut stream) => ended.err(),
-        () = send(&mut sink, link.stored.subscribe(), outgoing) => None,
+        () = send(&mut sink, &link, outgoing) => None,
         () = app.auth.until_refused(|access| access.has_key(&key)) => Some("has a key that was replaced or removed"),
     };
     session.clock.stop(&app);
@@ -111,13 +113,16 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
     }
 }
 
-async fn send(sink: &mut SplitSink<WebSocket, Packet>, mut stored: watch::Receiver<Option<i64>>, mut outgoing: mpsc::Receiver<Outgoing>) {
+async fn send(sink: &mut SplitSink<WebSocket, Packet>, link: &DeviceLink, mut outgoing: mpsc::Receiver<Outgoing>) {
     #[derive(Serialize)]
     #[serde(rename_all = "lowercase")]
     enum Answer {
         Ack(i64),
         Error(String),
     }
+    let mut stored = link.stored.subscribe();
+    let mut ping_check = time::interval(PING_CHECK);
+    ping_check.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     loop {
         let answer = tokio::select! {
             biased;
@@ -129,11 +134,16 @@ async fn send(sink: &mut SplitSink<WebSocket, Packet>, mut stored: watch::Receiv
                     continue;
                 }
             },
+            _ = ping_check.tick() => {
+                if link.round_trip.start() && sink.send(Packet::Ping(Bytes::new())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             Ok(()) = stored.changed() => match *stored.borrow_and_update() {
                 Some(seq) => serde_json::to_string(&Answer::Ack(seq)),
                 None => continue,
             },
-            else => return,
         };
         let Ok(answer) = answer else { continue };
         if sink.send(Packet::Text(answer.into())).await.is_err() {
@@ -147,6 +157,7 @@ struct Session<'a> {
     link: &'a Arc<DeviceLink>,
     live_from: i64,
     clock: ClockWatch,
+    transit: Transit,
     reported: HashSet<ChannelKey>,
     skips_storing: bool,
 }
@@ -159,7 +170,12 @@ impl Session<'_> {
                     match stream.next().await {
                         Some(Ok(Packet::Text(text))) => return Ok(Some(text)),
                         Some(Ok(Packet::Binary(_))) => return Err("sent a binary message instead of text"),
-                        Some(Ok(Packet::Ping(_) | Packet::Pong(_))) => {}
+                        Some(Ok(Packet::Pong(_))) => {
+                            if let Some(round_trip) = self.link.round_trip.finish() {
+                                self.transit.add_round_trip(round_trip);
+                            }
+                        }
+                        Some(Ok(Packet::Ping(_))) => {}
                         Some(Ok(Packet::Close(_)) | Err(_)) | None => return Ok(None),
                     }
                 }
@@ -171,6 +187,7 @@ impl Session<'_> {
     }
 
     async fn handle(&mut self, text: &str) -> Result<(), &'static str> {
+        let received_at = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
         let device = self.link.device;
         if text.len() > MAX_FRAME_CHARS && text.chars().count() > MAX_FRAME_CHARS {
             tracing::error!("Device {device} sent a frame of {} bytes, which is too big", text.len());
@@ -178,7 +195,7 @@ impl Session<'_> {
             return Ok(());
         }
         match Message::parse(text) {
-            Ok(Message::Frame(frame)) => return self.handle_frame(frame).await,
+            Ok(Message::Frame(frame)) => return self.handle_frame(frame, received_at).await,
             Ok(Message::Commands(commands)) => {
                 lock(&self.app.hub).accept_commands(self.link, commands.clone());
                 self.skips_storing |= !self.app.recorder.try_add_commands(self.link, commands);
@@ -193,10 +210,11 @@ impl Session<'_> {
         Ok(())
     }
 
-    async fn handle_frame(&mut self, mut frame: Frame) -> Result<(), &'static str> {
+    async fn handle_frame(&mut self, mut frame: Frame, received_at: i64) -> Result<(), &'static str> {
         let device = self.link.device;
         let is_live = frame.seq >= self.live_from;
-        let refusal = lock(&self.app.hub).accept(self.link, &mut frame, is_live, &mut self.reported);
+        let journey = self.transit.add(frame.end(), frame.sent, received_at);
+        let refusal = lock(&self.app.hub).accept(self.link, &mut frame, journey, is_live, &mut self.reported);
         let catalog = self.app.catalog.get();
         if let Some(refusal) = refusal {
             tracing::error!("Device {device} sent values that are not stored: {refusal}");
@@ -213,7 +231,7 @@ impl Session<'_> {
             self.app.recorder.add(self.link, frame).await;
             return Ok(());
         }
-        self.clock.add(self.app, frame.end());
+        self.clock.add(self.app, frame.end(), received_at);
         self.skips_storing = self.skips_storing || !self.app.recorder.try_add(self.link, frame);
         if self.skips_storing && self.app.recorder.has_caught_up() {
             return Err("has to resend what could not be stored");

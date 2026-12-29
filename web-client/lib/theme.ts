@@ -11,7 +11,9 @@ export const THEME_LABELS: Record<Theme, string> = {
 
 export const parseTheme = (raw: unknown): Theme => (THEMES.includes(raw as Theme) ? (raw as Theme) : "default");
 
-export const readTheme = (): Theme => parseTheme(readStored(THEME_KEY));
+// The canvases read the theme thousands of times per second, so it is only read from the storage when it changes.
+let current = parseTheme(readStored(THEME_KEY));
+export const readTheme = (): Theme => current;
 
 export function applyTheme(theme: Theme) {
   if (typeof document === "undefined") return;
@@ -20,6 +22,7 @@ export function applyTheme(theme: Theme) {
 }
 
 export function setTheme(theme: Theme) {
+  current = theme;
   applyTheme(theme);
   writeStored(THEME_KEY, theme === "default" ? null : theme);
 }
@@ -27,5 +30,10 @@ export function setTheme(theme: Theme) {
 export const subscribeTheme = (listener: () => void) => subscribeStored(THEME_KEY, listener);
 
 if (typeof window !== "undefined") {
-  subscribeTheme(() => applyTheme(readTheme()));
+  subscribeTheme(() => {
+    const next = parseTheme(readStored(THEME_KEY));
+    if (next === current) return;
+    current = next;
+    applyTheme(current);
+  });
 }

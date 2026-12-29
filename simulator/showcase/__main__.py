@@ -13,7 +13,7 @@ from praxis_device import Device
 from .model import SIGNALS, SWITCHES, Showcase
 
 DEVICE_ID = int(os.getenv("DEVICE_ID", "2295639744"))
-INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://localhost:8000/api/v1/ws/ingest")
+INGEST_URL = os.getenv("PRAXIS_INGEST_URL", "ws://127.0.0.1:8000/api/v1/ws/ingest")
 SAMPLE_INTERVAL_S = 0.5
 
 EVENTS: dict[str, tuple[str, str, str]] = {

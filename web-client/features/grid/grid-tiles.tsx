@@ -6,7 +6,6 @@ import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-j
 import { ariaPressed, createReadingsTick, Readings } from "@/features/schematic/canvas/canvas-contents";
 import { EditMenu } from "@/features/schematic/canvas/canvas-menu";
 import { createEnableEditDialog } from "@/features/schematic/canvas/enable-edit-dialog";
-import { EditingFrame } from "@/features/schematic/canvas/schematic-canvas";
 import { editorState } from "@/features/schematic/editor-state";
 import type { Widget } from "@/features/schematic/widgets/registry";
 import { toggled } from "@/lib/values";
@@ -74,12 +73,16 @@ export function GridTiles(props: { view: GridView }) {
       createWatermarkComponent: () => ({ element: createEmpty(), init() {} }),
     });
     api.layout(container.clientWidth, container.clientHeight);
-    api.onDidDrop((event) => view.drop(event, ask));
-    view.attach(api);
-    const unmount = view.mount(area, ask);
-    const stopWatching = editor.subscribe(() => lock());
-    const lock = () => api.updateOptions({ locked: !editor.getState().isEditing });
-    lock();
+    const unmount = view.mount(api, area, ask);
+    let locked: boolean | undefined;
+    const syncLock = () => {
+      const next = !editor.getState().isEditing;
+      if (next === locked) return;
+      locked = next;
+      api.updateOptions({ locked });
+    };
+    const stopWatching = editor.subscribe(syncLock);
+    syncLock();
     return () => {
       stopWatching();
       unmount();
@@ -114,12 +117,12 @@ export function GridTiles(props: { view: GridView }) {
         <For each={slots()}>
           {({ id, element }) => (
             <Portal mount={element}>
-              <Tile id={id} view={view} />
+              <Tile id={id} view={view} isEditing={isEditing()} />
             </Portal>
           )}
         </For>
         <Show when={isEditing()}>
-          <EditingFrame />
+          <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 ring-[1.5px] ring-inset ring-accent" />
         </Show>
       </ContextMenu.Trigger>
       <EditMenu editor={editor} onPaste={() => void view.paste()} />
@@ -128,16 +131,16 @@ export function GridTiles(props: { view: GridView }) {
   );
 }
 
-function Tile(props: { id: string; view: GridView }) {
+function Tile(props: { id: string; view: GridView; isEditing: boolean }) {
   const id = untrack(() => props.id);
   const view = untrack(() => props.view);
   let canvas: HTMLCanvasElement | undefined;
   const widget = editorState(view.editor, ({ document }) => document.widgets.find((other) => other.id === id));
   const isSelected = editorState(view.editor, ({ selectedIds }) => selectedIds.has(id));
-  const title = createMemo(() => {
+  const title = () => {
     const current = widget();
     return current && tileTitle(current);
-  });
+  };
   onSettled(() => (canvas ? view.mountTile(id, canvas) : undefined));
 
   return (
@@ -148,12 +151,16 @@ function Tile(props: { id: string; view: GridView }) {
         aria-label={title()}
         onMouseMove={({ offsetX: x, offsetY: y }) => view.movePointer(id, { x, y })}
         onMouseLeave={() => view.movePointer(id, null)}
+        onMouseDown={(e) => view.startDrag(id, e)}
+        onDblClick={() => view.doubleClick()}
         onClick={({ target, currentTarget, offsetX: x, offsetY: y }) => {
-          if (target === currentTarget) view.press(id, { x, y });
+          if (target === currentTarget) view.click(id, { x, y });
         }}
         class="absolute inset-0 h-full w-full"
       >
-        <Show when={widget()}>{(widget) => <TileContents view={view} widget={widget()} isSelected={isSelected()} />}</Show>
+        <Show when={widget()}>
+          {(widget) => <TileContents view={view} widget={widget()} isEditing={props.isEditing} isSelected={isSelected()} />}
+        </Show>
       </canvas>
       <Show when={isSelected()}>
         <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-accent" />
@@ -162,11 +169,10 @@ function Tile(props: { id: string; view: GridView }) {
   );
 }
 
-function TileContents(props: { view: GridView; widget: Widget; isSelected: boolean }) {
+function TileContents(props: { view: GridView; widget: Widget; isEditing: boolean; isSelected: boolean }) {
   const view = untrack(() => props.view);
-  const isEditing = editorState(view.editor, (state) => state.isEditing);
   return (
-    <Show when={isEditing()} fallback={<TileControls view={view} widget={props.widget} />}>
+    <Show when={props.isEditing} fallback={<TileControls view={view} widget={props.widget} />}>
       <button type="button" aria-pressed={ariaPressed(props.isSelected)} onFocus={() => view.editor.select(new Set([props.widget.id]))}>
         Edit {tileTitle(props.widget)}
       </button>
@@ -190,7 +196,7 @@ function TileControls(props: { view: GridView; widget: Widget }) {
             aria-pressed={ariaPressed(control().isOn)}
             onFocus={() => view.showFocus(props.widget.id, control().rect)}
             onBlur={() => view.showFocus(props.widget.id, null)}
-            onClick={() => view.press(props.widget.id, { x: control().rect.x + 1, y: control().rect.y + 1 })}
+            onClick={() => view.pressControl(props.widget.id, control())}
           >
             {control().label}
           </button>

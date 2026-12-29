@@ -1,6 +1,12 @@
 import { LEAF_TYPES } from "../../lib/rules.ts";
 import { formatCount, formatList, isRecord, isText } from "../../lib/values.ts";
-import type { NodeType, TreeName } from "./node.ts";
+import { TREE_NAMES, type NodeType, type TreeName } from "./node.ts";
+
+const ARCHIVE_TYPES: Readonly<Record<TreeName, readonly NodeType[]>> = {
+  Workspaces: [...LEAF_TYPES.Workspaces, "GROUP"],
+  Channels: [...LEAF_TYPES.Channels, "GROUP"],
+  Devices: [...LEAF_TYPES.Devices, "GROUP"],
+};
 
 export interface ArchivedNode {
   readonly id: string;
@@ -21,8 +27,8 @@ export function readArchive(raw: unknown): ArchivedNode[] | null {
   for (const item of raw) {
     if (!isRecord(item)) return null;
     const { id, parent_id: parentId, folders, name, key, archived, updated_at: updatedAt, used_by: usedBy } = item;
-    const tree = (Object.keys(LEAF_TYPES) as TreeName[]).find((other) => other === item.tree);
-    const type = tree && ([...LEAF_TYPES[tree], "GROUP"] as const).find((other) => other === item.type);
+    const tree = TREE_NAMES.find((other) => other === item.tree);
+    const type = tree && ARCHIVE_TYPES[tree].find((other) => other === item.type);
     if (!isText(id) || !isText(parentId) || !type || typeof name !== "string" || !isText(updatedAt)) return null;
     if (!Array.isArray(folders) || !folders.every((folder) => typeof folder === "string")) return null;
     nodes.push({
@@ -35,22 +41,30 @@ export function readArchive(raw: unknown): ArchivedNode[] | null {
   return nodes;
 }
 
-export function withContents(nodes: readonly ArchivedNode[], ids: readonly string[]): ArchivedNode[] {
+function ancestorsOf(byId: ReadonlyMap<string, ArchivedNode>, startId: string): ArchivedNode[] {
+  const path: ArchivedNode[] = [];
+  const seen = new Set<string>();
+  for (let current = byId.get(startId); current && !seen.has(current.id); current = byId.get(current.parentId)) {
+    seen.add(current.id);
+    path.push(current);
+  }
+  return path;
+}
+
+export function withContents(
+  nodes: readonly ArchivedNode[],
+  ids: readonly string[],
+  byId: ReadonlyMap<string, ArchivedNode> = new Map(nodes.map((node) => [node.id, node])),
+): ArchivedNode[] {
   const chosen = new Set(ids);
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  const isChosen = (node: ArchivedNode | undefined): boolean =>
-    node !== undefined && (chosen.has(node.id) || chosen.has(node.tree) || isChosen(byId.get(node.parentId)));
-  return nodes.filter(isChosen);
+  return nodes.filter((node) => ancestorsOf(byId, node.id).some((ancestor) => chosen.has(ancestor.id) || chosen.has(ancestor.tree)));
 }
 
 export function planRestore(nodes: readonly ArchivedNode[], ids: readonly string[]) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const restored = withContents(nodes, ids);
+  const restored = withContents(nodes, ids, byId);
   const restoredIds = new Set(restored.map(({ id }) => id));
-  const visibleParent = (parentId: string): string => {
-    const parent = byId.get(parentId);
-    return parent ? visibleParent(parent.parentId) : parentId;
-  };
+  const visibleParent = (parentId: string) => ancestorsOf(byId, parentId).at(-1)?.parentId ?? parentId;
   return restored.flatMap(({ id, parentId, isArchived }) => {
     const staysHidden = byId.has(parentId) && !restoredIds.has(parentId);
     if (!isArchived && !staysHidden) return [];
@@ -65,11 +79,11 @@ interface DeletePlan {
 
 export function planDelete(nodes: readonly ArchivedNode[], ids: readonly string[]): DeletePlan {
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const chosen = withContents(nodes, ids);
+  const chosen = withContents(nodes, ids, byId);
   const used = chosen.filter((node) => node.usedBy !== null);
   const staying = new Set<string>();
   for (const node of used) {
-    for (let next: ArchivedNode | undefined = node; next && !staying.has(next.id); next = byId.get(next.parentId)) staying.add(next.id);
+    for (const ancestor of ancestorsOf(byId, node.id)) staying.add(ancestor.id);
   }
   return { deleted: chosen.filter(({ id }) => !staying.has(id)), used };
 }

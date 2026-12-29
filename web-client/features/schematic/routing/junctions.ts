@@ -39,7 +39,30 @@ export function anchorJunctions(connections: readonly Connection[], routes: Rout
   );
 }
 
-export function moveAnchors(anchors: JunctionAnchors, by: Point): JunctionAnchors {
-  const move = (anchor: Anchor | undefined) => (anchor?.follows ? { ...anchor, point: translate(anchor.point, by) } : anchor);
+export function anchorAligned(
+  connections: readonly Connection[],
+  routes: Routes,
+  isRounded: (connection: Connection) => boolean,
+  round: (point: Point) => Point,
+): JunctionAnchors {
+  const anchorAt = (end: ConnectionEnd, rounded: boolean): Anchor | undefined => {
+    const line = isTap(end) ? routes.get(end.connectionId) : undefined;
+    const point = isTap(end) && line ? pointAlongLine(line, end.t)?.point : undefined;
+    return line && point ? { point: rounded ? round(point) : point, follows: false, line: rounded ? [] : line } : undefined;
+  };
+  return new Map(
+    connections
+      .filter(({ from, to }) => isTap(from) || isTap(to))
+      .map((connection) => {
+        const rounded = isRounded(connection);
+        return [connection.id, { from: anchorAt(connection.from, rounded), to: anchorAt(connection.to, rounded) }];
+      }),
+  );
+}
+
+export function mapAnchors(anchors: JunctionAnchors, follow: (point: Point) => Point): JunctionAnchors {
+  const move = (anchor: Anchor | undefined) => (anchor?.follows ? { ...anchor, point: follow(anchor.point) } : anchor);
   return new Map([...anchors].map(([id, { from, to }]) => [id, { from: move(from), to: move(to) }]));
 }
+
+export const moveAnchors = (anchors: JunctionAnchors, by: Point) => mapAnchors(anchors, (point) => translate(point, by));

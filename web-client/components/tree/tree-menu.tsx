@@ -13,7 +13,7 @@ import {
   ShareIcon,
   TrashCanIcon,
 } from "@/components/ui/icons";
-import { MENU, MenuItem, MenuPopup, MenuSeparator, isMac } from "@/components/ui/menu";
+import { MENU, MenuItem, MenuPopup, MenuSeparator, formatShortcut } from "@/components/ui/menu";
 import { POPUP_ICON, POPUP_ITEM } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 import type { TreeNode } from "./tree";
@@ -32,6 +32,8 @@ export type CopiedField = "name" | "path" | "id";
 
 export function TreeMenu(props: {
   nodes: readonly TreeNode[];
+  // The pressed folder when it cannot be selected, so a new item still goes into it.
+  folderId?: string;
   actions: TreeActions;
   onCopy: (nodes: readonly TreeNode[], field: CopiedField) => void;
 }) {
@@ -44,7 +46,7 @@ export function TreeMenu(props: {
     <MenuPopup class="min-w-50">
       <Show
         when={props.nodes.length > 0}
-        fallback={<MenuItem icon={AddAltIcon} label="New item" disabled={!onCreate} onSelect={() => onCreate?.()} />}
+        fallback={<MenuItem icon={AddAltIcon} label="New item" disabled={!onCreate} onSelect={() => onCreate?.(props.folderId)} />}
       >
         <Show when={onCreate && single()}>
           {(node) => (
@@ -62,7 +64,7 @@ export function TreeMenu(props: {
           <MenuItem icon={FolderAddIcon} label={`Group${count()}`} onSelect={() => onGroup?.(props.nodes)} />
         </Show>
         <Show when={onArchive}>
-          <MenuItem icon={BoxIcon} label={`Archive${count()}`} onSelect={() => onArchive?.(props.nodes)} />
+          <MenuItem icon={BoxIcon} label={`Archive${count()}`} shortcut="Del" onSelect={() => onArchive?.(props.nodes)} />
           <MenuSeparator />
         </Show>
         <Show when={onRestore}>
@@ -84,7 +86,7 @@ export function TreeMenu(props: {
               <MenuItem
                 icon={CopyIcon}
                 label={`Name${plural()}`}
-                shortcut={isMac() ? "⌘C" : "Ctrl+C"}
+                shortcut={formatShortcut("Ctrl+C")}
                 onSelect={() => props.onCopy(props.nodes, "name")}
               />
               <MenuItem icon={CopyIcon} label={`Path${plural()}`} onSelect={() => props.onCopy(props.nodes, "path")} />

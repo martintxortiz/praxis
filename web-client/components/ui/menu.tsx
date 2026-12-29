@@ -3,11 +3,15 @@ import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
 import { cn } from "@/lib/cn";
 import { Icon, type IconShape } from "./icon";
-import { FADE, POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
+import { POPUP, POPUP_ICON, POPUP_ITEM } from "./styles";
 
-export const isMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+export const isMac = () => IS_MAC;
 
-export const MENU = cn(POPUP, FADE, "z-50 w-max");
+export const formatShortcut = (keys: string) =>
+  IS_MAC ? keys.replaceAll("Ctrl+Shift+", "⇧⌘").replaceAll("Ctrl+", "⌘").replaceAll("Shift+", "⇧").replaceAll("Alt+", "⌥") : keys;
+
+export const MENU = cn(POPUP, "z-50 w-max");
 
 const isInMenu = (element: Element | null) => Boolean(element?.closest("[role=menu]"));
 let focusedBeforeMenu: Element | null = null;

@@ -1,38 +1,45 @@
+import { canTurn } from "../editing/arrange.ts";
 import type { SchematicEditor } from "../editing/editor.ts";
-import { symbolOf } from "../widgets/symbol.ts";
+import type { Axis } from "../model/geometry.ts";
+import { snapToGrid } from "../model/steps.ts";
 import type { CanvasView } from "./canvas-view.ts";
 
 type Action = () => void;
 
 const TEXT_FIELDS = 'input, textarea, select, [contenteditable="true"]';
 const POPUPS = '[role="dialog"], [role="menu"], [role="menuitem"]';
-const IGNORED_BY_PASTING = `${TEXT_FIELDS}, ${POPUPS}`;
-const IGNORED_BY_EDITING = `${TEXT_FIELDS}, ${POPUPS}, [data-tree-row]`;
+const IGNORED = `${TEXT_FIELDS}, ${POPUPS}`;
+// A row in a tree, slider, or resize separator handles its own arrow keys and spacebar.
+const IGNORED_BY_EDITING = `${IGNORED}, [data-tree-row], [role="slider"], [role="separator"]`;
 const IGNORED_BY_ESCAPE = `${TEXT_FIELDS}, ${POPUPS}, [role="listbox"], [role="option"]`;
-const IGNORED_BY_SPACE = `${TEXT_FIELDS}, ${POPUPS}, button, a, [role="button"]`;
+const IGNORED_BY_SPACE = `${TEXT_FIELDS}, ${POPUPS}, button, a, [role="button"], [role="slider"], [role="separator"]`;
 
-const NUDGE: Record<string, readonly [number, number]> = {
-  ArrowLeft: [-1, 0],
-  ArrowRight: [1, 0],
-  ArrowUp: [0, -1],
-  ArrowDown: [0, 1],
+const NUDGE: Record<string, readonly [Axis, number]> = {
+  ArrowLeft: ["x", -1],
+  ArrowRight: ["x", 1],
+  ArrowUp: ["y", -1],
+  ArrowDown: ["y", 1],
 };
-const FAST_NUDGE = 10;
+const FAST_NUDGE = { steps: 5, pixels: 10 };
 
 export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefined {
   if (e.defaultPrevented) return undefined;
   if (e.code === "Space") return isIn(e, IGNORED_BY_SPACE) ? undefined : () => view.setSpaceHeld(true);
   if (view.isDragging && e.code !== "Escape") return undefined;
   const shared = editorShortcut(view.editor, e);
-  if (shared || isIn(e, IGNORED_BY_EDITING)) return shared;
-  return zoomShortcut(view, e) ?? (view.editor.getState().isEditing ? widgetShortcut(view, e) : undefined);
+  if (shared || isIn(e, IGNORED)) return shared;
+  const isForWidgets = view.editor.getState().isEditing && !isIn(e, IGNORED_BY_EDITING);
+  if (isForWidgets && e.key.toLowerCase() === "g" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) return snapToGrid.toggle;
+  return zoomShortcut(view, e) ?? (isForWidgets ? widgetShortcut(view, e) : undefined);
 }
 
 export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Action | undefined {
   if (e.defaultPrevented) return undefined;
   if (e.code === "Escape") return isIn(e, IGNORED_BY_ESCAPE) ? undefined : () => editor.select(new Set());
-  if (isIn(e, IGNORED_BY_EDITING) || !editor.getState().isEditing) return undefined;
+  if (isIn(e, IGNORED)) return undefined;
   const key = e.key.toLowerCase();
+  if (key === "e" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) return () => editor.toggleEditing();
+  if (!editor.getState().isEditing || isIn(e, IGNORED_BY_EDITING)) return undefined;
   if (hasCommandKey(e) && key === "a") return () => editor.selectAll();
   if (hasCommandKey(e) && key === "z") return () => (e.shiftKey ? editor.redo() : editor.undo());
   if (hasCommandKey(e) && key === "y" && !e.shiftKey) return () => editor.redo();
@@ -48,7 +55,7 @@ export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Actio
 
 const isIn = (e: KeyboardEvent, selector: string) => e.target instanceof Element && e.target.closest(selector) !== null;
 
-export const acceptsPaste = () => !document.activeElement?.closest(IGNORED_BY_PASTING);
+export const acceptsPaste = () => !document.activeElement?.closest(IGNORED);
 
 const hasCommandKey = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.altKey;
 
@@ -70,12 +77,14 @@ function widgetShortcut(view: CanvasView, e: KeyboardEvent): Action | undefined 
   if (hasCommandKey(e)) {
     if (e.code === "BracketRight" || "]}".includes(e.key)) return () => editor.reorderSelected(e.shiftKey ? "front" : "forward");
     if (e.code === "BracketLeft" || "[{".includes(e.key)) return () => editor.reorderSelected(e.shiftKey ? "back" : "backward");
-  } else if (e.key.toLowerCase() === "r" && !e.altKey) {
-    const isSymbol = editor.selectedWidgets.some((w) => w.kind === "symbol" && symbolOf(w));
-    return isSymbol ? () => editor.rotateSelected(e.shiftKey ? -90 : 90) : undefined;
+  } else if (!e.altKey && canTurn(editor.selectedWidgets)) {
+    const key = e.key.toLowerCase();
+    if (key === "r") return () => editor.turnSelected(e.shiftKey ? "counterclockwise" : "clockwise");
+    if (key === "h" && e.shiftKey) return () => editor.turnSelected("flipHorizontal");
+    if (key === "v" && e.shiftKey) return () => editor.turnSelected("flipVertical");
   }
   if (!Object.hasOwn(NUDGE, e.key)) return undefined;
-  const [x, y] = NUDGE[e.key];
-  const step = e.shiftKey ? FAST_NUDGE : 1;
-  return () => view.nudge({ x: x * step, y: y * step });
+  const [axis, direction] = NUDGE[e.key];
+  const step = e.shiftKey ? (snapToGrid.isOn() ? FAST_NUDGE.steps : FAST_NUDGE.pixels) : 1;
+  return () => view.nudge(axis, direction * step);
 }

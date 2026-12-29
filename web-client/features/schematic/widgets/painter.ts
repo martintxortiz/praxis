@@ -1,8 +1,10 @@
 import { rectsIntersect, type Point, type Rect } from "../model/geometry.ts";
 import { CORNER_RADIUS, canvasColors } from "../model/style.ts";
+import type { ChartTime } from "./chart-time.ts";
 import { fontMetrics, fontOf, textWidth, truncate } from "../model/text.ts";
 
 const MIN_TEXT_PX = 2.5;
+const FOCUS = { width: 1.5, color: "#6b9bff" };
 
 type TextAlign = "left" | "center" | "right";
 
@@ -11,12 +13,14 @@ export class Painter {
   readonly scale: number;
   readonly view: Rect;
   readonly pointer: Point | null;
+  readonly chartTime: ChartTime;
 
-  constructor(ctx: CanvasRenderingContext2D, scale: number, view: Rect, pointer: Point | null = null) {
+  constructor(ctx: CanvasRenderingContext2D, scale: number, view: Rect, pointer: Point | null, chartTime: ChartTime) {
     this.ctx = ctx;
     this.scale = scale;
     this.view = view;
     this.pointer = pointer;
+    this.chartTime = chartTime;
   }
 
   isVisible(rect: Rect) {
@@ -46,6 +50,10 @@ export class Painter {
     this.ctx.strokeStyle = color;
     this.ctx.lineWidth = width;
     this.ctx.stroke();
+  }
+
+  focusRing(rect: Rect) {
+    this.strokeRect(rect, 0, FOCUS.width / this.scale, FOCUS.color);
   }
 
   polygon(points: readonly Point[], color: string) {

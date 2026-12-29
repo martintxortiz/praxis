@@ -1,10 +1,14 @@
+import { roundTo } from "../../../lib/values.ts";
 import { connectionTest, isTap, type Connection } from "../model/connection.ts";
+import { moveWidgets, type SchematicDocument } from "../model/document.ts";
 import { axisOf, otherAxis, rectsIntersect, translate, unionRects, type Axis, type Point, type Rect } from "../model/geometry.ts";
-import { defaultPortT, type Layout, type Routes } from "../model/ports.ts";
-import type { Widget } from "../widgets/registry.ts";
+import { anchorOf, flowOf, placeWidgets, type Layout, type Routes } from "../model/ports.ts";
+import { STEP, toStep } from "../model/steps.ts";
 import { snapMove, type Pipe, type SnapRect } from "./snapping.ts";
 
 export interface MovePlan {
+  // The point that lands on the grid.
+  readonly anchor: Point;
   readonly moving: SnapRect;
   readonly others: readonly SnapRect[];
   readonly points: readonly Point[];
@@ -12,18 +16,25 @@ export interface MovePlan {
 }
 
 const CENTER = { x: 0.5, y: 0.5 };
-const flowOf = (widget: Widget): Point => ({ x: defaultPortT(widget, "top"), y: defaultPortT(widget, "left") });
+const HALF_STEP = { x: STEP / 2, y: STEP / 2 };
 
 export const snapRects = ({ placed }: Layout, visible: Rect, exceptIds: ReadonlySet<string>): SnapRect[] =>
   [...placed.values()]
     .filter(({ widget, rect }) => !exceptIds.has(widget.id) && rectsIntersect(rect, visible))
     .map(({ widget, rect }) => ({ rect, flow: flowOf(widget) }));
 
-export function planMove(layout: Layout, connections: readonly Connection[], ids: ReadonlySet<string>, visible: Rect): MovePlan | null {
+export function planMove(
+  layout: Layout,
+  connections: readonly Connection[],
+  ids: ReadonlySet<string>,
+  visible: Rect,
+  heldId?: string,
+): MovePlan | null {
   const moving = [...layout.placed.values()].filter(({ widget }) => ids.has(widget.id));
   const bounds = unionRects(moving.map(({ rect }) => rect));
   if (!bounds) return null;
   return {
+    anchor: anchorOf(moving.find(({ widget }) => widget.id === heldId) ?? moving[0]),
     moving: { rect: bounds, flow: moving.length === 1 ? flowOf(moving[0].widget) : CENTER },
     others: snapRects(layout, visible, ids),
     points: stillJunctions(connections, layout.routes, ids),
@@ -31,9 +42,29 @@ export function planMove(layout: Layout, connections: readonly Connection[], ids
   };
 }
 
-export const snapPlan = ({ moving, others, points, pipes }: MovePlan, by: Point, reach: Readonly<Record<Axis, number>>, lockedAxis?: Axis) =>
-  snapMove({ ...moving, rect: { ...moving.rect, ...translate(moving.rect, by) } }, others, points, reach, {
+// The step is as long as needed to reach the next grid line, also for a widget that is not on the grid.
+export function stepsFrom(anchor: Point, axis: Axis, count: number): number {
+  const lines = roundTo(anchor[axis] / STEP, 3);
+  return roundTo(((count > 0 ? Math.floor(lines) : Math.ceil(lines)) + count) * STEP - anchor[axis], 2);
+}
+
+// Moves new parts by less than a step, until the first widget is on the grid.
+export function settle(parts: SchematicDocument): SchematicDocument {
+  const [first] = placeWidgets(parts.widgets.slice(0, 1)).values();
+  if (!first) return parts;
+  const { x, y } = anchorOf(first);
+  return moveWidgets(parts, new Set(parts.widgets.map(({ id }) => id)), { x: roundTo(toStep(x) - x, 2), y: roundTo(toStep(y) - y, 2) });
+}
+
+export const snapPlan = (
+  { anchor, moving, others, points, pipes }: MovePlan,
+  by: Point,
+  reach: Readonly<Record<Axis, number>> | "steps",
+  lockedAxis?: Axis,
+) =>
+  snapMove({ ...moving, rect: { ...moving.rect, ...translate(moving.rect, by) } }, others, points, reach === "steps" ? HALF_STEP : reach, {
     lockedAxis,
+    anchor: reach === "steps" ? translate(anchor, by) : undefined,
     pipes: pipes.map((pipe) => ({ ...pipe, end: translate(pipe.end, by) })),
   });
 

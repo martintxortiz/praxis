@@ -1,5 +1,6 @@
 import { normalizeHexColor } from "../../../lib/color.ts";
 import { clamp, isFiniteNumber, isRecord, roundTo } from "../../../lib/values.ts";
+import type { Point } from "./geometry.ts";
 
 export interface Field<T> {
   readonly fallback: T;
@@ -37,15 +38,28 @@ export const color = <T extends string | null>(fallback: T): Field<string | T> =
   },
 });
 
-export const list = <const F extends FieldSet>(fields: F, max: number): Field<readonly ValuesOf<F>[]> => ({
-  fallback: [readFields(fields, {})],
+export const point = (decimals: number): Field<Point | null> => ({
+  fallback: null,
+  read: (raw) =>
+    isRecord(raw) && isFiniteNumber(raw.x) && isFiniteNumber(raw.y) ? { x: roundTo(raw.x, decimals), y: roundTo(raw.y, decimals) } : undefined,
+});
+
+// A list never gets shorter than its fallback.
+export const list = <const F extends FieldSet>(
+  fields: F,
+  max: number,
+  fallback: readonly ValuesOf<F>[] = [readFields(fields, {})],
+): Field<readonly ValuesOf<F>[]> => ({
+  fallback,
   read(raw) {
-    const items = Array.isArray(raw) ? raw.filter(isRecord).slice(0, max) : [];
-    return items.length > 0 ? items.map((item) => readFields(fields, item)) : undefined;
+    if (!Array.isArray(raw)) return undefined;
+    const items = raw.filter(isRecord).slice(0, max);
+    return items.length >= fallback.length ? items.map((item) => readFields(fields, item)) : undefined;
   },
 });
 
-export const isSameValue = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b));
+export const isSameValue = (a: unknown, b: unknown) =>
+  a === b || (typeof a === "object" && a !== null && typeof b === "object" && b !== null && JSON.stringify(a) === JSON.stringify(b));
 
 export function readFields<F extends FieldSet>(fields: F, raw: Readonly<Record<string, unknown>>, current?: ValuesOf<F>): ValuesOf<F> {
   return Object.fromEntries(

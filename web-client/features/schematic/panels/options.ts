@@ -3,7 +3,9 @@ import type { IconPart, IconShape } from "@/components/ui/icon";
 import { TextAlignCenterIcon, TextAlignLeftIcon, TextAlignRightIcon } from "@/components/ui/icons";
 import type { Connection } from "../model/connection";
 import type { ItemPatch } from "../model/document";
-import { SCALES, TIME_RANGES, type ChartCurve, type TimeRange } from "../widgets/chart";
+import type { ChartCurve } from "../widgets/chart";
+import type { TimeWindow } from "../widgets/chart-time";
+import type { Rule } from "../widgets/rules";
 import { LIMITS, SIZE_SCALE, type SizePreset } from "../model/style";
 
 type Options<K extends keyof ItemPatch> = readonly Option<NonNullable<ItemPatch[K]> & string>[];
@@ -47,9 +49,12 @@ export const SIZES: readonly Option<SizePreset>[] = [
 
 export const labelSizeFor = (preset: SizePreset, medium: number) => Math.max(LIMITS.labelSize[0], Math.round(medium * SIZE_SCALE[preset]));
 
-export const RANGES: readonly Option<TimeRange>[] = (Object.keys(TIME_RANGES) as TimeRange[]).map((value) => ({ value, label: value }));
+export const TIME_WINDOWS: readonly Option<TimeWindow["timeWindow"]>[] = [
+  { value: "sliding", label: "Sliding" },
+  { value: "fixed", label: "Fixed" },
+];
 
-export const VALUE_SCALES: readonly Option<(typeof SCALES)[number]>[] = [
+export const VALUE_SCALES: Options<"valueScale"> = [
   { value: "auto", label: "Auto" },
   { value: "fixed", label: "Fixed" },
 ];
@@ -58,6 +63,17 @@ export const CURVES: readonly Option<ChartCurve["curve"]>[] = [
   { value: "linear", label: "Straight lines", icon: icon(outline("M2 12L6 5L10 10L14 4")) },
   { value: "smooth", label: "Smooth curve", icon: icon(outline("M2 12C5 12 5 4 8 4S11 12 14 12")) },
   { value: "step", label: "Steps", icon: icon(outline("M2 12H6V4H10V9H14")) },
+];
+
+export const RULE_TESTS: readonly Option<Rule["test"]>[] = [
+  { value: "above", label: "Above", shortLabel: ">" },
+  { value: "below", label: "Below", shortLabel: "<" },
+  { value: "equal", label: "Equal", shortLabel: "=" },
+];
+
+export const SWITCH_STATES: readonly Option<string>[] = [
+  { value: "TRUE", label: "TRUE" },
+  { value: "FALSE", label: "FALSE" },
 ];
 
 export const ACTUATIONS: Options<"actuation"> = [

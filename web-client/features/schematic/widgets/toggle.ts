@@ -1,10 +1,11 @@
 import { text } from "../model/fields.ts";
 import type { Rect } from "../model/geometry.ts";
-import { canvasColors, type SizePreset } from "../model/style.ts";
+import { canvasColors } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
-import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } from "./card.ts";
+import { cardMetrics, cardWidth, drawCard, gridHeight, keepAboveMinimum, scaled, textColorsOn, titledCardFields, type TitledCardShape } from "./card.ts";
 import { commandFields, reportedState } from "./command.ts";
 import { defineWidget } from "./definition.ts";
+import { activeRule, rulesField } from "./rules.ts";
 
 export const toggleWidget = defineWidget({
   kind: "toggle",
@@ -15,25 +16,27 @@ export const toggleWidget = defineWidget({
     ...commandFields,
     leftLabel: text("ENABLED"),
     rightLabel: text("DISABLED"),
+    ...rulesField,
   },
-  initial: { label: "Toggle" },
+  initial: { label: "Toggle", fitsGrid: true },
 
   contentSize(w) {
-    const m = toggleMetrics(w.size);
+    const m = toggleMetrics(w);
+    const { height } = minSizeOf(w);
     const optionWidth = Math.ceil(Math.max(textWidth(w.leftLabel, m.optionSize), textWidth(w.rightLabel, m.optionSize)));
     const track = Math.max(m.minHalfWidth, optionWidth + m.optionPad * 2) * 2;
-    if (!w.showLabel) return { width: track, height: m.trackHeight };
+    if (!w.showLabel) return { width: cardWidth(w, track), height };
     const title = Math.ceil(textWidth(w.label, m.titleSize)) + 2;
-    return { width: Math.max(track, title) + m.padX * 2, height: m.titledHeight };
+    return { width: cardWidth(w, Math.max(track, title) + m.padX * 2), height };
   },
 
   minSize: minSizeOf,
-  afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf(after)),
+  afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf),
 
   draw(painter, w, rect) {
     const colors = canvasColors();
     drawCard(painter, w, rect);
-    const m = toggleMetrics(w.size);
+    const m = toggleMetrics(w);
     const { track, left, right } = toggleLayout(w, rect);
     if (w.showLabel) {
       painter.text(w.label, { x: track.x, y: rect.y + m.padY, width: track.width, size: m.titleSize, color: colors.title });
@@ -43,17 +46,19 @@ export const toggleWidget = defineWidget({
     const radius = Math.min(w.borderRadius, track.height / 2);
     if (w.showLabel) painter.fillRect(track, radius, colors.track);
     const state = reportedState(w);
+    // A rule colors the half that is on, because that half shows the state.
+    const activeColor = activeRule(w)?.fillColor;
     for (const [value, half, label] of [
       [true, left, w.leftLabel],
       [false, right, w.rightLabel],
     ] as const) {
-      if (value === state) painter.fillRect(half, radius, colors.toggleActive);
+      if (value === state) painter.fillRect(half, radius, activeColor ?? colors.toggleActive);
       painter.text(label, {
         x: half.x + m.optionPad / 2,
         y: half.y + (half.height - m.optionSize) / 2,
         width: Math.max(0, half.width - m.optionPad),
         size: m.optionSize,
-        color: value === state ? colors.text : colors.muted,
+        color: value !== state ? colors.muted : activeColor ? textColorsOn(activeColor).text : colors.text,
         align: "center",
       });
     }
@@ -69,12 +74,7 @@ export const toggleWidget = defineWidget({
   },
 });
 
-interface ToggleShape {
-  readonly size: SizePreset;
-  readonly showLabel: boolean;
-}
-
-function toggleMetrics(size: SizePreset) {
+function toggleMetrics({ size, fitsGrid }: TitledCardShape) {
   const { titleSize, titleHeight } = cardMetrics(size);
   const padX = scaled(7, size, 4);
   const padY = scaled(6, size, 4);
@@ -84,25 +84,25 @@ function toggleMetrics(size: SizePreset) {
     padX,
     padY,
     gap,
-    trackHeight,
     titleSize,
     titleHeight,
     optionSize: scaled(13, size, 8),
     optionPad: scaled(7, size, 4),
     minHalfWidth: scaled(36, size, 28),
-    titledHeight: padY * 2 + titleHeight + gap + trackHeight,
+    compactHeight: fitsGrid ? gridHeight({ size }) : trackHeight,
+    titledHeight: fitsGrid ? gridHeight({ size, showLabel: true }) : padY * 2 + titleHeight + gap + trackHeight,
   };
 }
 
-function minSizeOf({ size, showLabel }: ToggleShape) {
-  const m = toggleMetrics(size);
-  return showLabel ? { width: m.minHalfWidth * 2 + m.padX * 2, height: m.titledHeight } : { width: m.minHalfWidth * 2, height: m.trackHeight };
+function minSizeOf(w: TitledCardShape) {
+  const m = toggleMetrics(w);
+  return w.showLabel ? { width: m.minHalfWidth * 2 + m.padX * 2, height: m.titledHeight } : { width: m.minHalfWidth * 2, height: m.compactHeight };
 }
 
-function toggleLayout({ size, showLabel }: ToggleShape, rect: Rect) {
-  const m = toggleMetrics(size);
+function toggleLayout(w: TitledCardShape, rect: Rect) {
+  const m = toggleMetrics(w);
   const top = m.padY + m.titleHeight + m.gap;
-  const track = showLabel
+  const track = w.showLabel
     ? { x: rect.x + m.padX, y: rect.y + top, width: Math.max(0, rect.width - m.padX * 2), height: Math.max(0, rect.height - top - m.padY) }
     : rect;
   const left = { ...track, width: track.width / 2 };

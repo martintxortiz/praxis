@@ -13,9 +13,10 @@ import {
   type Point,
   type Rect,
 } from "../model/geometry.ts";
+import { STEP, toStep } from "../model/steps.ts";
 import { SCREEN } from "../model/style.ts";
 import { STUB, TOUCH, simplify } from "../routing/router.ts";
-import { mergeGuides, routeStops, type Guide, type Stop } from "./snapping.ts";
+import { mergeGuides, rectStops, routeStops, type Guide, type Stop } from "./snapping.ts";
 
 export interface Segment {
   readonly index: number;
@@ -52,7 +53,7 @@ export function segmentAt(route: readonly Point[], point: Point, scale: number, 
   return lowestBy(segments, distanceTo, SCREEN.hitTolerance / scale + strokeWidth / 2) ?? null;
 }
 
-function moveSegment(route: readonly Point[], index: number, axis: Axis, position: number): Point[] {
+function moveSegment(route: readonly Point[], index: number, axis: Axis, position: number, round: (position: number) => number): Point[] {
   const a = route[index],
     b = route[index + 1];
   const isFirst = index === 0,
@@ -66,7 +67,7 @@ function moveSegment(route: readonly Point[], index: number, axis: Axis, positio
   const direction = otherAxis(axis);
   const stub = (from: Point, to: Point): Point => ({
     ...from,
-    [direction]: Math.round(from[direction] + Math.sign(to[direction] - from[direction]) * stubLength),
+    [direction]: round(from[direction] + Math.sign(to[direction] - from[direction]) * stubLength),
   });
   const before = isFirst ? [a, stub(a, b), moved(stub(a, b))] : [...route.slice(0, index), moved(a)];
   const after = isLast ? [moved(stub(b, a)), stub(b, a), b] : [moved(b), ...route.slice(index + 2)];
@@ -83,39 +84,35 @@ export function dragSegment(
   route: readonly Point[],
   index: number,
   target: number,
-  reach: number,
+  snapping: number | "steps",
   { widgetRects, visibleRects, otherRoutes }: SegmentSurroundings,
 ): { waypoints: Point[]; guides: Guide[] } {
+  const isOnSteps = snapping === "steps";
+  const reach = isOnSteps ? STEP / 2 : snapping;
+  const round = isOnSteps ? toStep : Math.round;
   const cross = axisOf(route[index], route[index + 1]);
   const axis = otherAxis(cross);
   const start = route[0],
     end = route[route.length - 1];
+  const isEnd = index === 0 || index === route.length - 2;
   const stops: Stop[] = [
     ...route.flatMap((p, i) => (i === index || i === index + 1 ? [] : [{ position: p[axis], anchors: [p[cross]] }])),
-    ...(index === 0 || index === route.length - 2 ? [{ position: route[index][axis], anchors: [route[index][cross], route[index + 1][cross]] }] : []),
-    ...visibleRects.flatMap((r) => {
-      const from = r[cross],
-        to = r[cross] + r[LENGTH[cross]];
-      return [
-        { position: r[axis], anchors: [from, to] },
-        { position: r[axis] + r[LENGTH[axis]] / 2, anchors: [(from + to) / 2] },
-        { position: r[axis] + r[LENGTH[axis]], anchors: [from, to] },
-      ];
-    }),
+    ...(isEnd ? [{ position: route[index][axis], anchors: [route[index][cross], route[index + 1][cross]] }] : []),
+    ...visibleRects.flatMap((rect) => rectStops({ rect, flow: { x: 0.5, y: 0.5 } }, axis)),
     ...routeStops(otherRoutes, axis),
   ];
 
   const closestStop = (among: readonly Stop[], to: number) =>
     reach > 0 ? lowestBy(among, ({ position }) => Math.abs(position - to), reach)?.position : undefined;
-  const isEnd = index === 0 || index === route.length - 2;
   const straight = [route[index - 1], route[index + 2], ...(isEnd ? [route[index]] : [])]
     .filter((p) => p !== undefined)
     .map((p): Stop => ({ position: p[axis], anchors: [] }));
   const straighten = (position: number) => closestStop(straight, position) ?? position;
   const isLinedUp = (position: number) => reach > 0 && stops.some((stop) => Math.abs(stop.position - position) <= 0.25);
 
-  const position = roundTo(straighten(closestStop(stops, target) ?? Math.round(target)), 2);
-  const waypoints = moveSegment(route, index, axis, position);
+  // On the grid, only a line that is nearly straight comes before the grid.
+  const position = roundTo(straighten((isOnSteps ? undefined : closestStop(stops, target)) ?? round(target)), 2);
+  const waypoints = moveSegment(route, index, axis, position, round);
   if (!crossesWidgets([start, ...waypoints, end], route, widgetRects)) {
     return { waypoints, guides: isLinedUp(position) ? alignmentGuide([start, ...waypoints, end], axis, position, stops) : [] };
   }
@@ -123,7 +120,7 @@ export function dragSegment(
   const edges = (gap: number) => widgetRects.flatMap((r) => [Math.round(r[axis] - gap), Math.round(r[axis] + r[LENGTH[axis]] + gap)]);
   for (const candidates of [[route[index][axis], ...edges(CLEARANCE)], edges(1)]) {
     for (const candidate of candidates.map(straighten).sort((a, b) => Math.abs(a - target) - Math.abs(b - target))) {
-      const detour = moveSegment(route, index, axis, candidate);
+      const detour = moveSegment(route, index, axis, candidate, round);
       if (crossesWidgets([start, ...detour, end], route, widgetRects)) continue;
       return { waypoints: detour, guides: isLinedUp(candidate) ? alignmentGuide([start, ...detour, end], axis, candidate, stops) : [] };
     }

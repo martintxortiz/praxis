@@ -148,7 +148,7 @@ class KegTests(unittest.TestCase):
         keg.etoh.set_valve(True)
         lox = TankSensors(keg.lox, seed=10)
         etoh = TankSensors(keg.etoh, seed=20)
-        pressures = set()
+        pressures: set[float] = set()
         for _ in range(1200):
             keg.advance(0.05)
             lox.advance(0.05)

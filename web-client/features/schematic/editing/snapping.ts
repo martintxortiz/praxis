@@ -1,5 +1,6 @@
 import { clamp, lowestBy } from "../../../lib/values.ts";
 import { AXES, LENGTH, otherAxis, translate, type Axis, type Point, type Rect, type Size } from "../model/geometry.ts";
+import { STEP, toStep, upToStep } from "../model/steps.ts";
 import { LIMITS } from "../model/style.ts";
 
 export interface Guide {
@@ -38,7 +39,7 @@ function snapOffset(positions: readonly number[], stops: readonly Stop[], reach:
   return lowestBy(offsets, Math.abs, reach);
 }
 
-function rectStops({ rect, flow }: SnapRect, axis: Axis): [Stop, Stop, Stop] {
+export function rectStops({ rect, flow }: SnapRect, axis: Axis): [Stop, Stop, Stop] {
   const cross = otherAxis(axis);
   const start = rect[axis],
     length = rect[LENGTH[axis]];
@@ -65,19 +66,21 @@ export interface Pipe {
   readonly stop: Stop;
 }
 
+// With an anchor, the anchor lands on the grid. Only a pipe that is nearly straight comes before the grid.
 export function snapMove(
   moving: SnapRect,
   others: readonly SnapRect[],
   points: readonly Point[],
   reach: Readonly<Record<Axis, number>>,
-  { lockedAxis, pipes = [] }: { readonly lockedAxis?: Axis; readonly pipes?: readonly Pipe[] } = {},
+  { lockedAxis, pipes = [], anchor }: { readonly lockedAxis?: Axis; readonly pipes?: readonly Pipe[]; readonly anchor?: Point } = {},
 ): { offset: Point; guides: Guide[] } {
   const offset = { x: 0, y: 0 };
   const targets = AXES.filter((axis) => axis !== lockedAxis).map((axis) => {
     const stops = others.map((other) => rectStops(other, axis));
     return {
       axis,
-      edges: stops.flatMap(([start, , end]) => [start, end]),
+      // On the grid, edges line up all the time, so only the lines through the pipes are worth a guide.
+      edges: anchor ? [] : stops.flatMap(([start, , end]) => [start, end]),
       flows: [...stops.map(([, flow]) => flow), ...points.map((p) => ({ position: p[axis], anchors: [p[otherAxis(axis)]] }))],
       pipes: pipes.filter((pipe) => pipe.axis === axis),
     };
@@ -89,13 +92,16 @@ export function snapMove(
       Math.abs,
       reach[axis],
     );
-    const toOthers = [snapOffset([start.position, end.position], edges, reach[axis]), snapOffset([flow.position], flows, reach[axis])];
     offset[axis] =
       toStraight ??
-      lowestBy(
-        toOthers.filter((found) => found !== undefined),
-        Math.abs,
-      ) ??
+      (anchor
+        ? toStep(anchor[axis]) - anchor[axis]
+        : lowestBy(
+            [snapOffset([start.position, end.position], edges, reach[axis]), snapOffset([flow.position], flows, reach[axis])].filter(
+              (found) => found !== undefined,
+            ),
+            Math.abs,
+          )) ??
       0;
   }
 
@@ -120,6 +126,8 @@ interface ResizeOptions {
   readonly min: Size;
   readonly fromCenter: boolean;
   readonly keepAspect: boolean;
+  // Gives the closest size on the grid.
+  readonly fit?: (size: Size) => Size;
   readonly others: readonly SnapRect[];
   readonly reach: number;
 }
@@ -127,7 +135,7 @@ interface ResizeOptions {
 const MAX_SIZE = LIMITS.widgetSize[1];
 
 export function resizeRect(origin: Rect, handle: ResizeHandle, by: Point, options: ResizeOptions): { rect: Rect; guides: Guide[] } {
-  const { min, fromCenter, keepAspect, others, reach } = options;
+  const { min, fromCenter, keepAspect, fit, others, reach } = options;
   const growth = fromCenter ? 2 : 1;
   const isAllowed = (length: number, axis: Axis) => length >= min[LENGTH[axis]] - 1e-6 && length <= MAX_SIZE + 1e-6;
   const limit = (length: number, axis: Axis) => clamp(Math.round(length), min[LENGTH[axis]], MAX_SIZE);
@@ -158,6 +166,11 @@ export function resizeRect(origin: Rect, handle: ResizeHandle, by: Point, option
     size = { width: resized("x"), height: resized("y") };
   }
 
+  if (fit) {
+    const fitted = fit(size);
+    size = keepAspect ? fitted : { width: handle.x === 0 ? size.width : fitted.width, height: handle.y === 0 ? size.height : fitted.height };
+  }
+
   const draggedEdge = (rect: Rect, axis: Axis) => (handle[axis] < 0 ? rect[axis] : rect[axis] + rect[LENGTH[axis]]);
   const targets = { x: others.flatMap((o) => rectStops(o, "x")), y: others.flatMap((o) => rectStops(o, "y")) };
   let closest = Infinity;
@@ -186,6 +199,12 @@ export function resizeRect(origin: Rect, handle: ResizeHandle, by: Point, option
   });
   const { x, y, width, height } = place({ width: Math.round(size.width), height: Math.round(size.height) });
   return { rect: { x: Math.round(x), y: Math.round(y), width, height }, guides };
+}
+
+// The closest size in whole grid steps so every edge sits on a grid line.
+export function fitToSteps({ width, height }: Size, min: Size): Size {
+  const fit = (length: number, lowest: number) => clamp(toStep(length, STEP), upToStep(lowest, STEP), MAX_SIZE);
+  return { width: fit(width, min.width), height: fit(height, min.height) };
 }
 
 export function routeStops(routes: readonly (readonly Point[])[], axis: Axis): Stop[] {

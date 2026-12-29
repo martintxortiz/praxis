@@ -1,14 +1,11 @@
-import { clamp, isFiniteNumber, isRecord, roundTo, uniqueById } from "../../../lib/values.ts";
-import { choice, flag, readFields, savedFields, text, type Field, type ValuesOf } from "../model/fields.ts";
-import { centerOf, type Point, type Size } from "../model/geometry.ts";
+import { clamp, isRecord, roundTo, uniqueById } from "../../../lib/values.ts";
+import { choice, flag, point, readFields, savedFields, text, type Field, type ValuesOf } from "../model/fields.ts";
+import { LENGTH, centerOf, type Axis, type Point, type Size } from "../model/geometry.ts";
+import { HALF_STEP, STEP, upToStep } from "../model/steps.ts";
 import { parseSvg, type SvgDrawing } from "./svg.ts";
 
 export const SYMBOL_ALIGNMENTS = ["axis", "cardinal", "corner", "none"] as const;
 
-const optionalPoint: Field<Point | null> = {
-  fallback: null,
-  read: (raw) => (isRecord(raw) && isFiniteNumber(raw.x) && isFiniteNumber(raw.y) ? { x: roundTo(raw.x, 2), y: roundTo(raw.y, 2) } : undefined),
-};
 const interactiveState: Field<"valve" | null> = { fallback: null, read: (raw) => (raw === "valve" ? raw : undefined) };
 
 const symbolFields = {
@@ -16,7 +13,7 @@ const symbolFields = {
   folder: text(),
   svg: text(),
   alignment: choice(SYMBOL_ALIGNMENTS, "axis"),
-  flowOrigin: optionalPoint,
+  flowOrigin: point(2),
   circularPorts: flag(false),
   interactiveState,
 };
@@ -26,11 +23,12 @@ export interface SchematicSymbol extends ValuesOf<typeof symbolFields> {
   readonly drawing: SvgDrawing;
   readonly size: Size;
   readonly flow: Point;
+  readonly scale: number;
   readonly defaultStrokeWidth: number;
   readonly previewViewBox: string;
 }
 
-const REFERENCE_SIZE = 40;
+export const REFERENCE_SIZE = 40;
 const MIN_SIZE = 16;
 const MAX_SIZE = 64;
 const roundUpToEven = (length: number) => Math.max(MIN_SIZE, Math.ceil((length - 1e-6) / 2) * 2);
@@ -64,9 +62,32 @@ export function readSymbol(raw: unknown): SchematicSymbol | null {
       x: fraction(origin.x - bounds.x, bounds.width, size.width),
       y: fraction(origin.y - bounds.y, bounds.height, size.height),
     },
+    scale,
     defaultStrokeWidth: roundTo(drawing.strokeWidth * scale, 2),
     previewViewBox: [roundTo(center.x - preview / 2, 2), roundTo(center.y - preview / 2, 2), preview, preview].join(" "),
   };
+}
+
+interface SymbolFrame extends Size {
+  // Where the pipes of the symbol cross, as a fraction of its size.
+  readonly flow: Point;
+}
+
+// The frame of a symbol on the grid. Its pipes cross on a grid line, and each side is whole steps away from there.
+// The middle of an odd length lies between two grid lines, so there the sides are whole half steps away.
+export function stepFrame({ drawing, flowOrigin, scale }: SchematicSymbol, length: number): SymbolFrame {
+  const { bounds } = drawing;
+  const origin = flowOrigin ?? centerOf(bounds);
+  const unit = length % STEP === 0 ? HALF_STEP : HALF_STEP / 2;
+  const reach = (distance: number) => Math.max(unit, upToStep((distance * scale * length) / REFERENCE_SIZE, unit));
+  const along = (axis: Axis) => {
+    const before = reach(origin[axis] - bounds[axis]);
+    const total = upToStep(before + reach(bounds[axis] + bounds[LENGTH[axis]] - origin[axis]), HALF_STEP);
+    return { total, flow: before / total };
+  };
+  const x = along("x"),
+    y = along("y");
+  return { width: x.total, height: y.total, flow: { x: x.flow, y: y.flow } };
 }
 
 export const saveSymbol = (symbol: SchematicSymbol) => ({ id: symbol.id, ...savedFields(symbolFields, symbol) });

@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from simulator._validate import require_name, require_positive
 from simulator.fluid import AMBIENT_PRESSURE_PA, BAR_TO_PA, PA_TO_BAR, Fluid
 from simulator.line import Line
 from simulator.tank import Tank
@@ -14,25 +15,14 @@ class PressureSource:
     name: str
     fluid: Fluid
     pressure_bar: float
-    temperature_k: float | None = None
 
     def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("Source name must be non-empty.")
-        if not math.isfinite(self.pressure_bar) or self.pressure_bar <= 0.0:
-            raise ValueError("Source pressure must be positive and finite.")
-        if self.temperature_k is not None and (
-            not math.isfinite(self.temperature_k) or self.temperature_k <= 0.0
-        ):
-            raise ValueError("Source temperature must be positive and finite.")
+        require_name(self.name, "Source name")
+        require_positive(self.pressure_bar, "Source pressure")
 
     @property
     def pressure_pa(self) -> float:
         return self.pressure_bar * BAR_TO_PA
-
-    @property
-    def fluid_temperature_k(self) -> float:
-        return self.temperature_k if self.temperature_k is not None else self.fluid.temperature_k
 
 
 @dataclass
@@ -43,8 +33,6 @@ class TankBranch:
     vent_valve: Valve | None = None
     drain_valve: Valve | None = None
     has_check_valve: bool = False
-    vent_flow_kg_s: float = field(default=0.0, init=False)
-    drain_flow_kg_s: float = field(default=0.0, init=False)
 
     def fill_flow_kg_s(self, manifold_pressure_pa: float, fluid: Fluid) -> float:
         flow = _signed_branch_flow(manifold_pressure_pa, self.tank.pressure_pa, self.fill_line, self.fill_valve, fluid)
@@ -88,8 +76,7 @@ class ManifoldNetwork:
     def __post_init__(self) -> None:
         if not self.branches:
             raise ValueError("ManifoldNetwork requires at least one TankBranch.")
-        if not math.isfinite(self.max_substep_s) or self.max_substep_s <= 0.0:
-            raise ValueError("max_substep_s must be positive and finite.")
+        require_positive(self.max_substep_s, "max_substep_s")
         self.manifold_pressure_pa = self.branches[0].tank.ambient_pressure_pa
 
     @property
@@ -109,51 +96,40 @@ class ManifoldNetwork:
     def _step_once(self, dt: float) -> None:
         self.main_valve.step(dt)
         for branch in self.branches:
-            branch.fill_valve.step(dt)
-            if branch.vent_valve is not None:
-                branch.vent_valve.step(dt)
-            if branch.drain_valve is not None:
-                branch.drain_valve.step(dt)
+            for valve in (branch.fill_valve, branch.vent_valve, branch.drain_valve):
+                if valve is not None:
+                    valve.step(dt)
 
         p_manifold, main_flow, branch_flows = self._solve_manifold()
         self.manifold_pressure_pa = p_manifold
-        self.main_line.record_state(self.source.pressure_pa, p_manifold, main_flow)
+        self.main_line.mass_flow_kg_s = main_flow
 
         for branch, raw_flow in zip(self.branches, branch_flows, strict=True):
-            actual_flow = self._apply_branch_flow(branch, p_manifold, raw_flow, dt)
-            branch.fill_line.record_state(p_manifold, branch.tank.pressure_pa, actual_flow)
-
+            branch.fill_line.mass_flow_kg_s = self._apply_branch_flow(branch, p_manifold, raw_flow, dt)
             if branch.vent_valve is not None:
-                branch.vent_flow_kg_s = branch.tank.vent(branch.vent_valve, dt)
-            else:
-                branch.vent_flow_kg_s = 0.0
+                branch.tank.vent(branch.vent_valve, dt)
             if branch.drain_valve is not None:
-                branch.drain_flow_kg_s = branch.tank.drain(branch.drain_valve, dt)
-
+                branch.tank.drain(branch.drain_valve, dt)
             branch.tank.relax_temperature(dt)
 
     def _solve_manifold(self) -> tuple[float, float, list[float]]:
         fluid = self.source.fluid
         main_open = self.main_valve.effective_area_m2 > 0.0
         open_branches = [b for b in self.branches if b.fill_valve.effective_area_m2 > 0.0]
+        zeros = [0.0] * len(self.branches)
 
-        if not main_open and not open_branches:
-            return self.manifold_pressure_pa, 0.0, [0.0 for _ in self.branches]
+        if not open_branches:
+            p_manifold = max(1.0, self.source.pressure_pa - self.main_line.hydrostatic_head_pa(fluid)) if main_open else self.manifold_pressure_pa
+            return p_manifold, 0.0, zeros
 
-        if main_open and not open_branches:
-            p_deadhead = max(1.0, self.source.pressure_pa - self.main_line.hydrostatic_head_pa(fluid))
-            return p_deadhead, 0.0, [0.0 for _ in self.branches]
+        branch_heads = [b.tank.pressure_pa + b.fill_line.hydrostatic_head_pa(fluid) for b in open_branches]
+        if not main_open:
+            if all(b.has_check_valve for b in open_branches):
+                return max(1.0, min(self.manifold_pressure_pa, *branch_heads)), 0.0, zeros
+            if len(open_branches) == 1:
+                return max(1.0, branch_heads[0]), 0.0, zeros
 
-        if not main_open and all(b.has_check_valve for b in open_branches):
-            tank_pressures = [b.tank.pressure_pa + b.fill_line.hydrostatic_head_pa(fluid) for b in open_branches]
-            return max(1.0, min(self.manifold_pressure_pa, *tank_pressures)), 0.0, [0.0 for _ in self.branches]
-
-        if not main_open and len(open_branches) == 1:
-            only = open_branches[0]
-            p_eq = max(1.0, only.tank.pressure_pa + only.fill_line.hydrostatic_head_pa(fluid))
-            return p_eq, 0.0, [0.0 for _ in self.branches]
-
-        pressures = [b.tank.pressure_pa + b.fill_line.hydrostatic_head_pa(fluid) for b in open_branches]
+        pressures = [*branch_heads]
         if main_open:
             pressures.append(self.source.pressure_pa - self.main_line.hydrostatic_head_pa(fluid))
         p_low = max(1.0, min(pressures))
@@ -192,6 +168,6 @@ class ManifoldNetwork:
             if abs(delta_mass) > max_mass:
                 delta_mass = math.copysign(max_mass, delta_mass)
 
-        inlet_temp = self.source.fluid_temperature_k if delta_mass > 0.0 else None
+        inlet_temp = self.source.fluid.temperature_k if delta_mass > 0.0 else None
         actual_mass = branch.tank.add_liquid(delta_mass, inlet_temperature_k=inlet_temp)
         return actual_mass / dt

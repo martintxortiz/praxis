@@ -1,12 +1,14 @@
-import { clamp } from "../../../lib/values.ts";
-import { channelHistory } from "../../channels/history.ts";
+import { clamp, parseDuration } from "../../../lib/values.ts";
+import type { TimeSpan } from "../../channels/history.ts";
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
-import { channelUnits } from "../../channels/units.ts";
+import { channelTypes, channelUnits } from "../../channels/units.ts";
+import { clockParts } from "../../timeline/labels.ts";
 import { choice, color, flag, list, number, readFields, text, type ValuesOf } from "../model/fields.ts";
 import { pointInRect, type Rect } from "../model/geometry.ts";
 import { LIMITS, canvasColors, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
 import { cardMetrics, drawCard, scaled, titledCardFields } from "./card.ts";
+import { fixedSpan, isOpen, TIME_WINDOWS } from "./chart-time.ts";
 import { defineWidget } from "./definition.ts";
 import type { Painter } from "./painter.ts";
 import { CURVES, drawPlot, sampleAt, type PlacedPlot, type PlotCurve } from "./plot.ts";
@@ -16,26 +18,25 @@ import { isStale, sourceFields, staleMs } from "./source.ts";
 const CURVE_COLORS = ["#6b9bff", "#58a92c", "#d060b8", "#7d8f1c", "#8a5fe2", "#00a59b", "#4b7fd0"] as const;
 export const MAX_CURVES = CURVE_COLORS.length;
 const VALUE_LENGTH = 7;
+// The same for every size of text, so that charts of the same width have plots of the same width.
+const PLOT_PAD_X = cardMetrics("md").padX;
 const MAX_AXIS_UNIT = 5;
-const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-export const TIME_RANGES = {
-  "10s": 10 * SECOND,
-  "30s": 30 * SECOND,
-  "1m": MINUTE,
-  "5m": 5 * MINUTE,
-  "15m": 15 * MINUTE,
-  "1h": 60 * MINUTE,
-} as const;
-export type TimeRange = keyof typeof TIME_RANGES;
+const FADED = "30";
+const MEASURED = "33";
+const TIME_RANGE = number(60, LIMITS.timeRange);
+// In seconds. Charts that were saved before a range could be typed have a text, such as 5s.
+const timeRange: typeof TIME_RANGE = {
+  ...TIME_RANGE,
+  read: (raw) => TIME_RANGE.read(typeof raw === "string" ? parseDuration(raw) : raw),
+};
 
-export const SCALES = ["auto", "fixed"] as const;
+const SCALES = ["auto", "fixed"] as const;
 
 const curveFields = {
   ...sourceFields,
   name: text(),
   lineColor: color(CURVE_COLORS[0]),
-  lineWidth: number(1.5, LIMITS.lineWidth, 2),
+  lineWidth: number(1, LIMITS.lineWidth, 2),
   curve: choice(CURVES, "linear"),
   isVisible: flag(true),
 };
@@ -56,6 +57,7 @@ export function withChannels(
     if (next.some(({ channel }) => channel === key)) continue;
     if (next.every(({ channel }) => channel)) next = withNewCurve(next);
     const free = next.findIndex(({ channel }) => !channel);
+    if (free === -1) break;
     next = next.map((curve, i) => (i === free ? { ...curve, channel: key, name } : curve));
   }
   return next;
@@ -74,7 +76,11 @@ export const chartWidget = defineWidget({
     showLegend: flag(true),
     width: number(360, LIMITS.widgetSize),
     height: number(200, LIMITS.widgetSize),
-    timeRange: choice(Object.keys(TIME_RANGES) as TimeRange[], "1m"),
+    timeWindow: choice(TIME_WINDOWS, "sliding"),
+    timeRange,
+    startTime: number(0, LIMITS.moment),
+    endTime: number(0, LIMITS.moment),
+    hasFixedTime: flag(false),
     valueScale: choice(SCALES, "auto"),
     minValue: number(0, LIMITS.channelValue, 6),
     maxValue: number(100, LIMITS.channelValue, 6),
@@ -104,31 +110,64 @@ export const chartWidget = defineWidget({
       if (limits) painter.text(`[${limits.join(" to ")}${unit}]`, { ...row, x: rangeX, width: Math.max(0, right - rangeX), color: colors.muted });
     }
 
+    const { chartTime, pointer } = painter;
+    const rows = w.showLegend ? legendRows(w, rect, unit) : null;
+    const pointedRow = rows && pointer ? rows.slice(0, namedCount(rows.length, w.curves.length)).findIndex((row) => pointInRect(pointer, row)) : -1;
+    const ownRange = w.timeRange * 1000;
+    const span = fixedSpan(w);
+    const openSpan = span && isOpen(span) ? span : null;
+    const isLive = chartTime.isLive && (!span || openSpan !== null);
+    const historyOf = (channel: string) =>
+      span ? chartTime.historyIn(w.id, channel, span) : chartTime.historyOf(channel, ownRange, w.hasFixedTime);
     const visible = w.curves.filter(({ isVisible }) => isVisible);
+    const focused = visible.find((curve) => curve === w.curves[pointedRow]);
     const plotted = visible.flatMap((curve): PlottedCurve[] => {
-      const history = curve.channel ? channelHistory.get(curve.channel, TIME_RANGES[w.timeRange]) : undefined;
+      const history = historyOf(curve.channel);
       if (!history?.values.some((value) => value !== null)) return [];
       const maxGap = Math.max(staleMs(curve), history.step * 2);
-      return [{ history, lineColor: curve.lineColor, lineWidth: curve.lineWidth, curve: curve.curve, maxGap, source: curve }];
+      const lineColor = focused && focused !== curve ? curve.lineColor.slice(0, 7) + FADED : curve.lineColor;
+      return [{ history, lineColor, lineWidth: curve.lineWidth, curve: curve.curve, maxGap, source: curve }];
     });
-    let reading: Reading | null = null;
+    let reading: Reading | null = isLive ? null : new Map();
+    let isPointed = false;
     if (plotted.length > 0) {
-      const plot = drawPlot(painter, w.id, plotted, area, { limits, unit, padX, fontSize: axisFontSize(w.size) });
-      if (plot) reading = drawPointer(painter, plotted, plot, w.size);
+      const histories = plotted.map(({ history }) => history);
+      const longest = Math.max(...histories.map((history) => history.range));
+      const range = openSpan ? openSpan.end - openSpan.start : isLive ? chartTime.rangeOf(ownRange, w.hasFixedTime) : longest;
+      const end = openSpan?.end ?? (span ? Math.max(...histories.map((history) => history.now())) : chartTime.endOf(histories));
+      const plot = drawPlot(painter, w.id, plotted, range, end, area, {
+        clock: chartTime.clock,
+        limits,
+        isSwitch: !limits && plotted.every(({ source }) => isSwitchCurve(source)),
+        unit,
+        padX: PLOT_PAD_X,
+        fontSize: axisFontSize(w.size),
+        valueRoom: chartTime.valueRoom,
+      });
+      if (plot) {
+        chartTime.place(w.id, plot);
+        isPointed = pointer !== null && pointedRow === -1 && pointInRect(pointer, plot.inside);
+        reading = drawTime(painter, plotted, plot, w.size, { isPointed, isLive });
+      }
     } else {
-      const text = visible.length === 0 ? "All curves hidden" : visible.some(({ channel }) => channel) ? "No data" : "No channel";
+      const histories = visible.flatMap(({ channel }) => (channel ? [historyOf(channel)] : []));
+      const isLoading = histories.some((history) => history?.version === 0);
+      const text = visible.length === 0 ? "All curves hidden" : histories.length === 0 ? "No channel" : isLoading ? "Loading" : "No data";
       painter.text(text, { ...area, y: area.y + (area.height - titleSize) / 2, size: titleSize, color: colors.muted, align: "center" });
     }
-    if (w.showLegend || reading) drawLegend(painter, w, rect, reading);
+    if (w.showLegend || isPointed || (reading && chartTime.measured)) drawLegend(painter, w, rows ?? legendRows(w, rect, unit), unit, reading, isLive);
   },
 
-  controls: (w, rect) =>
-    (w.showLegend ? legendRows(w, rect) : []).slice(0, namedCount(w, rect)).map((row, index) => ({
+  controls(w, rect) {
+    if (!w.showLegend) return [];
+    const rows = legendRows(w, rect, axisUnit(w.curves));
+    return rows.slice(0, namedCount(rows.length, w.curves.length)).map((row, index) => ({
       label: curveName(w.curves[index]),
       isOn: w.curves[index].isVisible,
       rect: row,
       change: { curves: w.curves.map((curve, i) => (i === index ? { ...curve, isVisible: !curve.isVisible } : curve)) },
-    })),
+    }));
+  },
 });
 
 interface ChartLook {
@@ -157,7 +196,7 @@ function axisUnit(curves: readonly ChartCurve[]): string {
   return units.size === 1 && unit.length <= MAX_AXIS_UNIT ? unitSuffix(unit) : "";
 }
 
-function legendRows(w: ChartLook, rect: Rect): readonly Rect[] {
+function legendRows(w: ChartLook, rect: Rect, unit: string): readonly Rect[] {
   const { size, curves } = w;
   const fontSize = axisFontSize(size);
   const { padX } = cardMetrics(size);
@@ -165,23 +204,18 @@ function legendRows(w: ChartLook, rect: Rect): readonly Rect[] {
   const height = scaled(17, size);
   const count = clamp(Math.floor((area.height - fontSize * 3) / height), 1, curves.length);
   const names = Math.max(...curves.map((curve) => curveName(curve).length));
-  const units = axisUnit(curves) ? 0 : Math.max(...curves.map(({ channel }) => unitSuffix(channelUnits.get(channel)).length));
+  const units = unit ? 0 : Math.max(...curves.map(({ channel }) => unitSuffix(channelUnits.get(channel)).length));
   const width = Math.min(rect.width - padX * 2, height * 1.5 + textWidth("0".repeat(names + 1 + VALUE_LENGTH + units), fontSize));
   return Array.from({ length: count }, (_, index) => ({ x: rect.x + padX, y: area.y + fontSize + index * height, width, height }));
 }
 
-function namedCount(w: ChartLook, rect: Rect): number {
-  const rows = legendRows(w, rect).length;
-  return rows < w.curves.length ? rows - 1 : rows;
-}
+const namedCount = (rows: number, curves: number) => (rows < curves ? rows - 1 : rows);
 
-function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading | null) {
+function drawLegend(painter: Painter, { curves, size }: ChartLook, rows: readonly Rect[], unit: string, reading: Reading | null, isLive: boolean) {
   const colors = canvasColors();
-  const { curves, size } = w;
-  const rows = legendRows(w, rect);
   const fontSize = axisFontSize(size);
-  const hasUnits = axisUnit(curves) === "";
-  const named = namedCount(w, rect);
+  const hasUnits = unit === "";
+  const named = namedCount(rows.length, curves.length);
   painter.fillRect({ ...rows[0], height: rows[0].height * rows.length }, 0, colors.legend);
   rows.forEach(({ x, y, width, height }, index) => {
     const pad = (height - fontSize) / 2;
@@ -199,7 +233,7 @@ function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading
     const { channel, isVisible, lineColor } = curve;
     const number = reading ? (reading.get(curve) ?? formatTelemetry(null)) : formatTelemetry(channel ? telemetry.latest(channel) : null);
     const value = hasUnits ? number + unitSuffix(channelUnits.get(channel)) : number;
-    const color = !reading && isStale(curve) ? colors.stale : isVisible ? colors.text : colors.hidden;
+    const color = !reading && isStale(curve) ? colors.stale : !isVisible ? colors.hidden : reading && isLive ? colors.reading : colors.text;
     const nameX = x + pad + fontSize * 1.5;
     const nameWidth = Math.max(0, x + width - pad - nameX - textWidth(` ${value}`, fontSize));
     painter.fillRect({ x: x + pad, y: y + pad, width: fontSize, height: fontSize }, 0, isVisible ? lineColor : colors.hidden);
@@ -208,34 +242,101 @@ function drawLegend(painter: Painter, w: ChartLook, rect: Rect, reading: Reading
   });
 }
 
-function drawPointer(painter: Painter, curves: readonly PlottedCurve[], plot: PlacedPlot, size: SizePreset): Reading | null {
-  const colors = canvasColors();
-  const { ctx, pointer, scale } = painter;
-  const { inside, timeAt, xOf, yOf, decimals } = plot;
-  if (!pointer || !pointInRect(pointer, inside)) return null;
-  const time = timeAt(pointer.x);
-  const bottom = inside.y + inside.height;
-  const reading = new Map<ChartCurve, string>();
+function drawTime(
+  painter: Painter,
+  curves: readonly PlottedCurve[],
+  plot: PlacedPlot,
+  size: SizePreset,
+  { isPointed, isLive }: { readonly isPointed: boolean; readonly isLive: boolean },
+): Reading | null {
+  const { pointer, chartTime } = painter;
+  const { cursor, measured } = chartTime;
+  const { inside, timeAt, xOf } = plot;
+  const right = inside.x + inside.width;
+  if (measured && xOf(measured.end) > inside.x && xOf(measured.start) < right) return drawMeasured(painter, curves, plot, size, measured);
+  if (isPointed && pointer) return drawCursor(painter, curves, plot, size, { time: timeAt(pointer.x), x: pointer.x, isPointed });
+  if (cursor !== null && xOf(cursor) >= inside.x && xOf(cursor) <= right) {
+    return drawCursor(painter, curves, plot, size, { time: cursor, x: xOf(cursor), isPointed });
+  }
+  return isLive ? null : readAt(curves, timeAt(right), plot.decimals);
+}
 
-  painter.fillRect({ x: pointer.x, y: inside.y, width: 1 / scale, height: inside.height }, 0, colors.muted);
+const isSwitchCurve = ({ channel }: ChartCurve) => channelTypes.get(channel) === "bool";
+
+const readAt = (curves: readonly PlottedCurve[], time: number, decimals: number): Reading =>
+  new Map(
+    curves.map(({ history, maxGap, source }) => {
+      const value = sampleAt(history, time, maxGap)?.value;
+      return [source, formatTelemetry(value !== undefined && isSwitchCurve(source) ? value === 1 : value, decimals)];
+    }),
+  );
+
+function drawCursor(
+  painter: Painter,
+  curves: readonly PlottedCurve[],
+  plot: PlacedPlot,
+  size: SizePreset,
+  { time, x, isPointed }: { readonly time: number; readonly x: number; readonly isPointed: boolean },
+): Reading {
+  const { inside } = plot;
+  painter.fillRect({ x, y: inside.y, width: 1 / painter.scale, height: inside.height }, 0, canvasColors().muted);
+  drawDots(painter, curves, plot, [time]);
+  if (isPointed) {
+    const { date, value, zone } = clockParts(time, 1, painter.chartTime.clock);
+    const clock = zone ? `${value} ${zone}` : value;
+    const full = date ? `${date} ${clock}` : clock;
+    const font = axisFontSize(size);
+    const label = [full, clock].find((text) => textWidth(text, font) + font <= inside.width) ?? value;
+    drawTimeLabel(painter, plot, x, label, size);
+  }
+  return readAt(curves, time, plot.decimals);
+}
+
+function drawMeasured(
+  painter: Painter,
+  curves: readonly PlottedCurve[],
+  plot: PlacedPlot,
+  size: SizePreset,
+  { start, end }: TimeSpan,
+): Reading {
+  const colors = canvasColors();
+  const { inside, xOf, decimals } = plot;
+  const [from, to] = [start, end].map((time) => clamp(xOf(time), inside.x, inside.x + inside.width));
+  painter.fillRect({ x: from, y: inside.y, width: to - from, height: inside.height }, 0, colors.accent + MEASURED);
+  for (const x of [from, to]) painter.fillRect({ x, y: inside.y, width: 1 / painter.scale, height: inside.height }, 0, colors.muted);
+  drawDots(painter, curves, plot, [start, end]);
+  drawTimeLabel(painter, plot, (from + to) / 2, `${((end - start) / 1000).toFixed(3)} s`, size);
+  return new Map(
+    curves.map(({ history, maxGap, source }) => {
+      const [first, last] = [start, end].map((time) => sampleAt(history, time, maxGap)?.value);
+      return [source, first === undefined || last === undefined ? formatTelemetry(null) : `Δ${formatTelemetry(last - first, decimals)}`];
+    }),
+  );
+}
+
+function drawDots(painter: Painter, curves: readonly PlottedCurve[], { inside, xOf, yOf }: PlacedPlot, times: readonly number[]) {
+  const { ctx } = painter;
   ctx.save();
   ctx.beginPath();
   ctx.rect(inside.x, inside.y, inside.width, inside.height);
   ctx.clip();
   for (const { history, maxGap, source } of curves) {
-    const sample = sampleAt(history, time, maxGap);
-    reading.set(source, formatTelemetry(sample?.value, decimals));
-    if (sample) painter.dot({ x: xOf(sample.time), y: yOf(sample.value) }, source.lineWidth / 2 + 1.5, source.lineColor);
+    for (const time of times) {
+      const sample = sampleAt(history, time, maxGap);
+      if (sample) painter.dot({ x: xOf(sample.time), y: yOf(sample.value) }, source.lineWidth / 2 + 1.5, source.lineColor);
+    }
   }
   ctx.restore();
+}
 
+function drawTimeLabel(painter: Painter, { inside }: PlacedPlot, center: number, text: string, size: SizePreset) {
+  const colors = canvasColors();
   const fontSize = axisFontSize(size);
-  const text = new Date(time).toISOString().slice(11, 23);
+  const bottom = inside.y + inside.height;
   const width = textWidth(text, fontSize) + fontSize;
-  const x = clamp(pointer.x - width / 2, inside.x, Math.max(inside.x, inside.x + inside.width - width));
+  const x = clamp(center - width / 2, inside.x, Math.max(inside.x, inside.x + inside.width - width));
   painter.fillRect({ x, y: bottom + fontSize * 0.3, width, height: fontSize * 1.6 }, 0, colors.legend.slice(0, 7));
   painter.text(text, { x, y: bottom + fontSize * 0.6, width, size: fontSize, color: colors.text, align: "center" });
-  return reading;
 }
 
 function minSizeOf({ size }: { readonly size: SizePreset }) {

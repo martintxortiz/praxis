@@ -1,4 +1,5 @@
 import type { JSX } from "@solidjs/web";
+import { createEffect, createSignal } from "solid-js";
 import { cn } from "@/lib/cn";
 import { FOCUS_RING } from "./styles";
 
@@ -21,3 +22,33 @@ export const TreeBranch = (props: { indent: number; children: JSX.Element }) => 
     {props.children}
   </div>
 );
+
+const VIEW_MARGIN = 30;
+const VIEW_STEP = 10;
+const INITIAL_ROWS = 80;
+
+export function createRowsInView(count: () => number) {
+  const [scroller, scrollRef] = createSignal<HTMLElement | null>(null, { ownedWrite: true });
+  const [start, setStart] = createSignal(0);
+  const [size, setSize] = createSignal(INITIAL_ROWS);
+
+  createEffect(scroller, (element) => {
+    if (!element) return;
+    const update = () => {
+      if (element.clientHeight === 0) return;
+      const height = rowHeight();
+      setStart(Math.max(0, Math.floor(element.scrollTop / height / VIEW_STEP) * VIEW_STEP - VIEW_MARGIN));
+      setSize(Math.ceil(element.clientHeight / height) + VIEW_STEP + VIEW_MARGIN * 2);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    element.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", update);
+    };
+  });
+
+  const first = () => Math.max(0, Math.min(start(), count() - size()));
+  return { scrollRef, first, end: () => Math.min(first() + size(), count()) };
+}

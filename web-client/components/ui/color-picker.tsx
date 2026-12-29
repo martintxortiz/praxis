@@ -3,10 +3,12 @@ import type { JSX } from "@solidjs/web";
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { cn } from "@/lib/cn";
 import { hexToHsva, hsvaToHex, normalizeHexColor, type Hsva } from "@/lib/color";
+import { ONE_INTERACTION } from "@/lib/interaction";
 import { clamp } from "@/lib/values";
+import { createDraft } from "./draft";
 import { Icon } from "./icon";
 import { CloseIcon } from "./icons";
-import { BARE_INPUT, FADE, FOCUS_RING, INPUT_BOX, PANEL_FIELD } from "./styles";
+import { BARE_INPUT, CLEAR_BUTTON, FOCUS_RING, INPUT_BOX, PANEL_FIELD } from "./styles";
 
 const CHECKERBOARD: JSX.CSSProperties = { background: "repeating-conic-gradient(#2d2d2d 0% 25%, #1b1b1b 0% 50%) 0 0 / 8px 8px" };
 const RAINBOW = "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
@@ -79,17 +81,18 @@ function Slider(props: {
         const direction = arrowDirection(e);
         if (direction) props.onChange(props.value + ((direction[0] + direction[1]) * (e.shiftKey ? props.fastStep : props.step)) / props.max);
       }}
-      class={cn("relative h-3.5 w-full cursor-ew-resize touch-none select-none rounded-[2px]", FOCUS_RING)}
-      style={props.style}
+      class={cn("relative flex h-6 w-full cursor-ew-resize items-center touch-none select-none rounded-[2px]", FOCUS_RING)}
     >
-      <Show when={props.overlay}>
-        <div aria-hidden="true" class="pointer-events-none absolute inset-0 rounded-[2px]" style={{ background: props.overlay }} />
-      </Show>
-      <span
-        aria-hidden="true"
-        class={cn(THUMB, "top-0 size-3.5")}
-        style={{ left: `calc(${props.value} * (100% - 14px))`, "background-color": props.thumbColor }}
-      />
+      <div class="relative h-3.5 w-full rounded-[2px]" style={props.style}>
+        <Show when={props.overlay}>
+          <div aria-hidden="true" class="pointer-events-none absolute inset-0 rounded-[2px]" style={{ background: props.overlay }} />
+        </Show>
+        <span
+          aria-hidden="true"
+          class={cn(THUMB, "top-1/2 size-4 -translate-y-1/2")}
+          style={{ left: `calc(${props.value} * (100% - 16px))`, "background-color": props.thumbColor }}
+        />
+      </div>
     </div>
   );
 }
@@ -112,7 +115,7 @@ function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: str
   const brightness = () => Math.round(color().v * 100);
 
   return (
-    <div class="flex flex-col gap-2.5">
+    <div class="flex flex-col gap-1.5">
       <div
         role="slider"
         aria-label="Color saturation and brightness"
@@ -142,31 +145,33 @@ function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: str
         />
       </div>
 
-      <Slider
-        label="Hue"
-        value={color().h / 360}
-        max={360}
-        unit="°"
-        step={3}
-        fastStep={15}
-        thumbColor={hueColor()}
-        style={{ background: RAINBOW }}
-        onChange={(hue) => pick({ h: (hue < 0 || hue > 1 ? (hue + 1) % 1 : hue) * 360 })}
-      />
-      <Slider
-        label="Opacity"
-        value={color().a}
-        max={100}
-        unit="%"
-        step={2}
-        fastStep={10}
-        thumbColor={hsvaToHex(color())}
-        style={CHECKERBOARD}
-        overlay={`linear-gradient(to right, transparent, ${opaque()})`}
-        onChange={(alpha) => pick({ a: unit(alpha) })}
-      />
+      <div class="flex flex-col">
+        <Slider
+          label="Hue"
+          value={color().h / 360}
+          max={360}
+          unit="°"
+          step={3}
+          fastStep={15}
+          thumbColor={hueColor()}
+          style={{ background: RAINBOW }}
+          onChange={(hue) => pick({ h: (hue < 0 || hue > 1 ? (hue + 1) % 1 : hue) * 360 })}
+        />
+        <Slider
+          label="Opacity"
+          value={color().a}
+          max={100}
+          unit="%"
+          step={2}
+          fastStep={10}
+          thumbColor={hsvaToHex(color())}
+          style={CHECKERBOARD}
+          overlay={`linear-gradient(to right, transparent, ${opaque()})`}
+          onChange={(alpha) => pick({ a: unit(alpha) })}
+        />
+      </div>
 
-      <div role="radiogroup" aria-label="Color presets" class="grid grid-cols-10 gap-1 pt-0.5">
+      <div role="radiogroup" aria-label="Color presets" class="grid grid-cols-10 gap-1">
         <For each={PRESETS}>
           {(preset) => (
             <input
@@ -176,7 +181,7 @@ function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: str
               checked={props.isSet && color().a > 0 && preset === opaque()}
               onChange={() => pick({ ...withKnownHue(hexToHsva(preset), color()), a: color().a || 1 })}
               class={cn(
-                "h-5 w-full cursor-pointer appearance-none rounded-[2px] transition-transform checked:ring-1 checked:ring-white checked:ring-offset-1 checked:ring-offset-surface-dialog hover:scale-110",
+                "h-5 w-full cursor-pointer appearance-none rounded-[2px] checked:ring-1 checked:ring-white checked:ring-offset-1 checked:ring-offset-surface-dialog hover:scale-110",
                 FOCUS_RING,
               )}
               style={{ "background-color": preset }}
@@ -194,23 +199,28 @@ export function ColorField(props: {
   value: string | null | undefined;
   fallback: string;
   canClear: boolean;
+  emptyText?: string;
+  onOpen: () => void;
   onChange: (value: string) => void;
+  onCancel: () => void;
 }) {
-  const [draft, setDraft] = createSignal<string | null>(null);
-  const change = (next: string) => {
-    setDraft(null);
-    props.onChange(next);
-  };
+  const { draft, handlers } = createDraft((text) => {
+    const next = props.canClear && text.trim() === "" ? "" : normalizeHexColor(text);
+    if (next !== null) props.onChange(next);
+  });
 
   return (
-    <Popover placement="bottom-end" gutter={6} overflowPadding={8}>
+    <Popover placement="bottom-end" gutter={6} overflowPadding={8} onOpenChange={(isOpen) => isOpen && props.onOpen()}>
       <div class={cn(PANEL_FIELD, INPUT_BOX, "gap-0.5")}>
         <Popover.Trigger
           aria-label={`Pick ${props.label.toLowerCase()}`}
           class={cn("flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px]", FOCUS_RING)}
         >
-          <span class="relative size-4 overflow-hidden rounded-[2px]" style={props.value ? CHECKERBOARD : { background: "#151515" }}>
-            <span class="absolute inset-0" style={{ background: props.value ?? (props.value === null ? NONE_SWATCH : MIXED_SWATCH) }} />
+          <span class={cn("relative size-4 overflow-hidden rounded-[2px]", !props.value && "bg-field")} style={props.value ? CHECKERBOARD : undefined}>
+            <span
+              class="absolute inset-0 rounded-[2px] ring-1 ring-white/20 ring-inset"
+              style={{ background: props.value ?? (props.value === null ? NONE_SWATCH : MIXED_SWATCH) }}
+            />
           </span>
         </Popover.Trigger>
 
@@ -220,31 +230,13 @@ export function ColorField(props: {
           spellcheck="false"
           autocomplete="off"
           value={draft() ?? props.value ?? ""}
-          placeholder={props.value === undefined ? "Mixed" : props.canClear ? "None" : props.fallback}
-          onInput={(e) => {
-            const text = e.currentTarget.value;
-            setDraft(text);
-            const next = props.canClear && text.trim() === "" ? "" : normalizeHexColor(text);
-            if (next !== null) props.onChange(next);
-          }}
-          onFocus={(e) => e.currentTarget.select()}
-          onBlur={() => setDraft(null)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-          }}
+          placeholder={props.value === undefined ? "Mixed" : props.canClear ? (props.emptyText ?? "None") : props.fallback}
+          {...handlers}
           class={cn(BARE_INPUT, "font-mono placeholder:font-sans")}
         />
 
         <Show when={props.canClear && props.value !== null}>
-          <button
-            type="button"
-            aria-label={`Clear ${props.label.toLowerCase()}`}
-            onClick={() => change("")}
-            class={cn(
-              "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] text-neutral-400 hover:text-neutral-100",
-              FOCUS_RING,
-            )}
-          >
+          <button type="button" aria-label={`Clear ${props.label.toLowerCase()}`} onClick={() => props.onChange("")} class={CLEAR_BUTTON}>
             <Icon icon={CloseIcon} size={12} />
           </button>
         </Show>
@@ -252,10 +244,12 @@ export function ColorField(props: {
 
       <Popover.Portal>
         <Popover.Content
+          {...ONE_INTERACTION}
           aria-label={props.label}
-          class={cn("z-50 w-64 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none", FADE)}
+          onEscapeKeyDown={() => props.onCancel()}
+          class="z-50 w-64 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none"
         >
-          <ColorPicker value={props.value ?? props.fallback} isSet={Boolean(props.value)} onChange={change} />
+          <ColorPicker value={props.value ?? props.fallback} isSet={Boolean(props.value)} onChange={props.onChange} />
         </Popover.Content>
       </Popover.Portal>
     </Popover>

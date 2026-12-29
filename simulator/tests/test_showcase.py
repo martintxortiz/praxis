@@ -5,6 +5,7 @@ import unittest
 
 from showcase.__main__ import EVENTS
 from showcase.model import SIGNALS, SWITCHES, Showcase
+from showcase.switches import SwitchBank
 
 
 class TestShowcase(unittest.TestCase):
@@ -51,6 +52,16 @@ class TestShowcase(unittest.TestCase):
         self.assertFalse(after["bp_o_main_state"])
         self.assertTrue(after["bp_f_vent_state"])
         self.assertEqual(after["bp_thrust"], 0.0)
+
+    def test_switch_bank_overrides_interlocks_and_ignores_unknown_names(self) -> None:
+        bank = SwitchBank(["main", "vent", "abort"], {"abort": {"main": False, "vent": True}})
+        self.assertTrue(bank.read("main", True))
+        bank.set("unknown", True)
+        self.assertNotIn("unknown", bank.values)
+        bank.set("abort", True)
+        self.assertFalse(bank.read("main", True))
+        self.assertTrue(bank.read("vent", False))
+        self.assertEqual(bank.states(), {"main_state": False, "vent_state": True, "abort_state": True})
 
 
 if __name__ == "__main__":

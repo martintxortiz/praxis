@@ -1,21 +1,21 @@
 use std::collections::{HashMap, HashSet};
 
-use axum::{Extension, Json as JsonBody, extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::{DateTime, SubsecRound, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value as Json;
+use serde_json::Value as JsonValue;
 use sqlx::{PgConnection, types::Json as Jsonb};
 use uuid::Uuid;
 
 use crate::{
-    Shared,
+    App, Shared,
     auth::Login,
-    http::{ApiError, ApiResult, Json as JsonInput, Path, Query},
+    http::{ApiError, ApiResult, Json, Path, Query},
     protocol::{ChannelKey, DeviceId},
     rules::{DataType, NodeType, Priority, Tree, list},
 };
 
-pub type Content = serde_json::Map<String, Json>;
+pub type Content = serde_json::Map<String, JsonValue>;
 
 const MAX_CHANGES: usize = 10_000;
 
@@ -103,13 +103,22 @@ pub async fn update(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Resu
     Ok(())
 }
 
-pub async fn announce(app: &Shared, types: &HashSet<NodeType>) {
-    if types.iter().any(|node_type| matches!(node_type, NodeType::Group | NodeType::Command | NodeType::Device | NodeType::Data)) {
+pub async fn announce(app: &App, types: &HashSet<NodeType>) {
+    if types.iter().any(|kind| !matches!(kind, NodeType::Table | NodeType::Virtual)) {
         app.catalog.refresh().await;
     }
-    if types.contains(&NodeType::Device) {
-        app.tree_changed.send_replace(());
-    }
+    app.tree_changed.send_replace(());
+}
+
+// Manual creation and device registration must agree on who creates the first row for a key.
+pub async fn lock_channels(connection: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT FROM node WHERE type = 'ROOT' AND name = 'Channels' FOR NO KEY UPDATE").execute(connection).await?;
+    Ok(())
+}
+
+pub async fn lock_roots(connection: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT FROM node WHERE type = 'ROOT' ORDER BY id FOR NO KEY UPDATE").execute(connection).await?;
+    Ok(())
 }
 
 #[derive(Default)]
@@ -147,7 +156,7 @@ impl Filter {
     }
 }
 
-pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> ApiResult<JsonBody<Vec<Node>>> {
+pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> ApiResult<Json<Vec<Node>>> {
     let filter = Filter::read(query)?;
     let nodes = sqlx::query_as(
         "WITH RECURSIVE subtree AS (
@@ -163,12 +172,12 @@ pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(Stri
     .bind(filter.types)
     .fetch_all(&app.pools.requests)
     .await?;
-    Ok(JsonBody(nodes))
+    Ok(Json(nodes))
 }
 
-pub async fn get_node(State(app): State<Shared>, Path(id): Path<Uuid>) -> ApiResult<JsonBody<Node>> {
+pub async fn get_node(State(app): State<Shared>, Path(id): Path<Uuid>) -> ApiResult<Json<Node>> {
     let node = sqlx::query_as("SELECT * FROM node WHERE id = $1").bind(id).fetch_optional(&app.pools.requests).await?;
-    node.map(JsonBody).ok_or_else(|| ApiError::not_found("Node not found"))
+    node.map(Json).ok_or_else(|| ApiError::not_found("Node not found"))
 }
 
 #[derive(Deserialize)]
@@ -184,8 +193,8 @@ pub struct NodeCreate {
 pub async fn create_node(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
-    JsonInput(input): JsonInput<NodeCreate>,
-) -> ApiResult<(StatusCode, JsonBody<Node>)> {
+    Json(input): Json<NodeCreate>,
+) -> ApiResult<(StatusCode, Json<Node>)> {
     let NodeCreate { name, node_type, mut content, parent_id } = input;
     check_name(&name)?;
     let root: Option<String> = sqlx::query_scalar(
@@ -207,7 +216,12 @@ pub async fn create_node(
         if data_type(&content).is_none() {
             return Err(ApiError::invalid(format!("A channel needs a data type: {}", list(DataType::ALL))));
         }
-        check_channel(node_type, &content, None)?;
+        check_priority(node_type, &content)?;
+        if let Some(key) = content.get("key")
+            && key.as_str().and_then(ChannelKey::parse).is_none()
+        {
+            return Err(ApiError::invalid("The key of a channel can only contain letters, numbers and underscores"));
+        }
         content.remove("devices");
     }
     if node_type == NodeType::Device {
@@ -216,11 +230,24 @@ pub async fn create_node(
 
     let mut node = Node::new(node_type, name, content, parent_id, Some(login.user));
     node.updated_by.clone_from(&node.created_by);
-    let mut connection = app.pools.requests.acquire().await?;
-    insert(&mut connection, std::slice::from_ref(&node)).await?;
-    drop(connection);
+    let mut transaction = app.pools.requests.begin().await?;
+    if node_type.is_channel()
+        && let Some(key) = node.content.get("key").and_then(JsonValue::as_str)
+    {
+        lock_channels(&mut transaction).await?;
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT FROM node WHERE type IN ('DATA', 'COMMAND', 'VIRTUAL') AND content->>'key' = $1)")
+                .bind(key)
+                .fetch_one(&mut *transaction)
+                .await?;
+        if exists {
+            return Err(ApiError::conflict(format!("The channel name {key} is in use. Check Channels and Archive.")));
+        }
+    }
+    insert(&mut transaction, std::slice::from_ref(&node)).await?;
+    transaction.commit().await?;
     announce(&app, &HashSet::from([node_type])).await;
-    Ok((StatusCode::CREATED, JsonBody(node)))
+    Ok((StatusCode::CREATED, Json(node)))
 }
 
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
@@ -251,16 +278,16 @@ pub async fn update_node(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
     Path(id): Path<Uuid>,
-    JsonInput(update): JsonInput<NodeUpdate>,
-) -> ApiResult<JsonBody<Node>> {
+    Json(update): Json<NodeUpdate>,
+) -> ApiResult<Json<Node>> {
     let node = change(&app, &login.user, vec![NodeChange { id, update }]).await?.pop();
-    node.map(JsonBody).ok_or_else(|| ApiError::not_found("Node not found"))
+    node.map(Json).ok_or_else(|| ApiError::not_found("Node not found"))
 }
 
 pub async fn update_nodes(
     State(app): State<Shared>,
     Extension(login): Extension<Login>,
-    JsonInput(changes): JsonInput<Vec<NodeChange>>,
+    Json(changes): Json<Vec<NodeChange>>,
 ) -> ApiResult<StatusCode> {
     if !(1..=MAX_CHANGES).contains(&changes.len()) {
         return Err(ApiError::invalid(format!("Send 1 to {MAX_CHANGES} changes")));
@@ -269,11 +296,11 @@ pub async fn update_nodes(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn change(app: &Shared, user: &str, changes: Vec<NodeChange>) -> ApiResult<Vec<Node>> {
+async fn change(app: &App, user: &str, changes: Vec<NodeChange>) -> ApiResult<Vec<Node>> {
     let mut transaction = app.pools.requests.begin().await?;
     let mut parents = Parents::default();
     if changes.iter().any(|change| change.update.parent_id.is_some()) {
-        sqlx::query("SELECT FROM node WHERE type = 'ROOT' ORDER BY id FOR NO KEY UPDATE").execute(&mut *transaction).await?;
+        lock_roots(&mut transaction).await?;
         parents.0 = sqlx::query_as("SELECT id, parent_id FROM node").fetch_all(&mut *transaction).await?.into_iter().collect();
     }
     let ids: Vec<Uuid> = changes.iter().map(|change| change.id).collect();
@@ -283,10 +310,19 @@ async fn change(app: &Shared, user: &str, changes: Vec<NodeChange>) -> ApiResult
         .await?;
     let mut nodes: HashMap<Uuid, Node> = nodes.into_iter().map(|node| (node.id, node)).collect();
     let mut changed = HashSet::new();
+    let mut tree_changes = HashSet::new();
     for NodeChange { id, update } in changes {
         let node = nodes.get_mut(&id).ok_or_else(|| ApiError::not_found("Node not found"))?;
+        // A canvas autosave changes no tree entry or command recipient.
+        let canvas_only = matches!(node.node_type, NodeType::Schematic | NodeType::Grid)
+            && update.name.is_none()
+            && update.parent_id.is_none()
+            && update.archived.is_none();
         if apply(node, update, &mut parents)? {
             changed.insert(id);
+            if !canvas_only {
+                tree_changes.insert(node.node_type);
+            }
         }
     }
 
@@ -299,7 +335,9 @@ async fn change(app: &Shared, user: &str, changes: Vec<NodeChange>) -> ApiResult
         }
         update(&mut transaction, &changed).await?;
         transaction.commit().await?;
-        announce(app, &changed.iter().map(|node| node.node_type).collect()).await;
+        if !tree_changes.is_empty() {
+            announce(app, &tree_changes).await;
+        }
     }
     changed.extend(unchanged);
     Ok(changed)
@@ -319,7 +357,7 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
         return Err(ApiError::invalid("Root nodes cannot be modified"));
     }
     if update.expected_updated_at.is_some_and(|expected| expected != node.updated_at) {
-        return Err(ApiError::conflict("Someone else changed this at the same time. Try again."));
+        return Err(ApiError::conflict("This item changed. Reopen it to review the latest version before saving."));
     }
     let mut is_changed = false;
 
@@ -344,10 +382,17 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
             if content.get("type") != node.content.get("type") && (has_type || data_type(&content).is_none()) {
                 return Err(ApiError::invalid("The data type of a channel cannot be changed"));
             }
-            check_channel(node.node_type, &content, node.content.get("key"))?;
-            content.remove("devices");
-            if let Some(devices) = node.content.get("devices") {
-                content.insert("devices".into(), devices.clone());
+            if content.get("key") != node.content.get("key") {
+                return Err(ApiError::invalid("The key of a channel cannot be changed"));
+            }
+            check_priority(node.node_type, &content)?;
+            match node.content.get("devices") {
+                Some(devices) => {
+                    content.insert("devices".into(), devices.clone());
+                }
+                None => {
+                    content.remove("devices");
+                }
             }
         }
         if node.node_type == NodeType::Device && content.get("key") != node.content.get("key") {
@@ -373,17 +418,13 @@ fn check_name(name: &str) -> ApiResult<()> {
 }
 
 fn data_type(content: &Content) -> Option<DataType> {
-    content.get("type").and_then(Json::as_str).and_then(DataType::parse)
+    content.get("type").and_then(JsonValue::as_str).and_then(DataType::parse)
 }
 
-fn check_channel(node_type: NodeType, content: &Content, old_key: Option<&Json>) -> ApiResult<()> {
+fn check_priority(node_type: NodeType, content: &Content) -> ApiResult<()> {
     let has_priority = content.get("priority").is_none_or(|priority| priority.as_str().and_then(Priority::parse).is_some());
     if node_type == NodeType::Command && !has_priority {
         return Err(ApiError::invalid(format!("The priority of a command is one of: {}", list(Priority::ALL))));
-    }
-    let key = content.get("key");
-    if key != old_key && key.and_then(Json::as_str).and_then(ChannelKey::parse).is_none() {
-        return Err(ApiError::invalid("The key of a channel can only contain letters, numbers and underscores"));
     }
     Ok(())
 }
@@ -394,16 +435,16 @@ pub struct DeviceName {
     name: String,
 }
 
-pub async fn list_devices(State(app): State<Shared>) -> JsonBody<Vec<DeviceName>> {
+pub async fn list_devices(State(app): State<Shared>) -> Json<Vec<DeviceName>> {
     let catalog = app.catalog.get();
-    let visible = catalog.devices.values().filter(|device| !device.is_archived);
-    let mut devices: Vec<DeviceName> = visible.map(|device| DeviceName { id: device.id, name: device.name.clone() }).collect();
+    let visible = catalog.devices.iter().filter(|(_, device)| !device.is_archived);
+    let mut devices: Vec<DeviceName> = visible.map(|(&id, device)| DeviceName { id, name: device.name.clone() }).collect();
     devices.sort_unstable_by_key(|device| device.id);
-    JsonBody(devices)
+    Json(devices)
 }
 
-pub async fn get_device(State(app): State<Shared>, Path(id): Path<DeviceId>) -> ApiResult<JsonBody<DeviceName>> {
+pub async fn get_device(State(app): State<Shared>, Path(id): Path<DeviceId>) -> ApiResult<Json<DeviceName>> {
     let catalog = app.catalog.get();
     let device = catalog.devices.get(&id).ok_or_else(|| ApiError::not_found("Device not found"))?;
-    Ok(JsonBody(DeviceName { id, name: device.name.clone() }))
+    Ok(Json(DeviceName { id, name: device.name.clone() }))
 }

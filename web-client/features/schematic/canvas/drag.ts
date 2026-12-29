@@ -21,9 +21,11 @@ export interface Drag extends DragHandlers {
   readonly cursor: string;
   click?(): void;
   readonly hidesPorts?: boolean;
+  // The view stays where it is when the pointer leaves the canvas.
+  readonly keepsView?: boolean;
 }
 
-const MODIFIERS = new Set(["Shift", "Control", "Meta", "Alt"]);
+export const MODIFIERS = new Set(["Shift", "Control", "Meta", "Alt"]);
 
 export const pointerWithKeys = ({ clientX, clientY }: PointerInput, { shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent): PointerInput => ({
   clientX,

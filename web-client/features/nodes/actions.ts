@@ -1,7 +1,7 @@
 import { failure, success, type Result } from "@/lib/result";
 import { isText } from "@/lib/values";
 import { fetchNode, fetchNodes, patchNodes, postNode } from "./api";
-import { hasUnit, isChannelKey, isChannelType, isDataType, planArchive, type DataType, type NodeType, type Priority, type TreeName } from "./node";
+import { hasUnit, isChannelKey, isChannelType, isDataType, planArchive, type DataType, type Node, type NodeType, type Priority, type TreeName } from "./node";
 import { refreshNodes } from "./nodes";
 
 interface NodeForm {
@@ -33,7 +33,9 @@ export async function createNode(input: NodeForm & { readonly type: NodeType; re
   return success(result.value.id);
 }
 
-export async function updateNode(id: string, input: NodeForm): Promise<Result> {
+export async function updateNode(edited: Node, input: NodeForm): Promise<Result> {
+  const { id, updatedAt } = edited;
+  if (!updatedAt) return failure("Reload the page before editing this item.");
   const { name, parentId, description, unit, dataType, priority } = trimmed(input);
   const node = await fetchNode(id);
   if (!node.ok) return node;
@@ -53,7 +55,8 @@ export async function updateNode(id: string, input: NodeForm): Promise<Result> {
     name: isChannelType(type) && isText(content.key) ? content.key : name,
     parent_id: parentId,
     content: hasNewContent ? newContent : undefined,
-    expected_updated_at: node.value.updatedAt || undefined,
+    // Keep the version the user saw when the dialog opened.
+    expected_updated_at: updatedAt,
   };
   return changeNodes([{ id, ...changes }]);
 }

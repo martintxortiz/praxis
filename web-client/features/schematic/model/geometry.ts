@@ -35,6 +35,8 @@ export const growRect = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - 
 export const pointInRect = (p: Point, r: Rect) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 export const isStrictlyInside = (p: Point, r: Rect) => pointInRect(p, growRect(r, -0.75));
 export const rectsIntersect = (a: Rect, b: Rect) => a.x <= b.x + b.width && a.x + a.width >= b.x && a.y <= b.y + b.height && a.y + a.height >= b.y;
+export const samePoint = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
+export const equalRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 export const sameRect = (a: Rect, b: Rect) =>
   Math.abs(a.x - b.x) < 0.25 && Math.abs(a.y - b.y) < 0.25 && Math.abs(a.width - b.width) < 0.25 && Math.abs(a.height - b.height) < 0.25;
 
@@ -65,7 +67,7 @@ function closestOnSegment(p: Point, a: Point, b: Point) {
 
 export const distanceToSegment = (p: Point, a: Point, b: Point) => closestOnSegment(p, a, b).distance;
 
-export function segmentCrossesRect(a: Point, b: Point, r: Rect): boolean {
+function segmentCrossesRect(a: Point, b: Point, r: Rect): boolean {
   let enter = 0,
     exit = 1;
   for (const axis of AXES) {

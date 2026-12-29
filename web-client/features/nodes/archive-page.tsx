@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
 import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { buildTree, ROOT, type TreeItem, type TreeNode } from "@/components/tree/tree";
 import { NO_PREFS } from "@/components/tree/tree-prefs";
@@ -7,28 +7,18 @@ import { DeleteDialog } from "@/components/ui/delete-dialog";
 import { createDialog, type DialogProps } from "@/components/ui/dialog";
 import { CheckboxControl } from "@/components/ui/form-controls";
 import { ResetIcon, TrashCanIcon } from "@/components/ui/icons";
-import { LoadError } from "@/components/ui/load-error";
-import { Loading } from "@/components/ui/loading";
+import { LoadError, LoadingState } from "@/components/ui/status";
 import { DIALOG_FIELD } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
-import { CONNECTION_LOST, failure, success, type Result } from "@/lib/result";
+import type { Result } from "@/lib/result";
 import { formatCount, formatDay, isFiniteNumber, isRecord } from "@/lib/values";
-import { patchNodes, request, unlessLoggedOut } from "./api";
+import { loadJson, patchNodes, request } from "./api";
 import { describe, describeUsed, hasData, planDelete, planRestore, readArchive, type ArchivedNode } from "./archive";
-import type { TreeName } from "./node";
+import { TREE_NAMES } from "./node";
 import { NODE_TREES, NODE_TYPES } from "./node-trees";
 import { isPending, onNodesRefresh, refreshNodes, whilePending } from "./nodes";
 
-const TREES = Object.keys(NODE_TREES) as TreeName[];
-
 export const notRestoredToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t restore ${what}`, text: error });
-
-async function loadArchive(): Promise<Result<readonly ArchivedNode[]>> {
-  const result = await unlessLoggedOut(await request("/archive"));
-  if (!result.ok) return result;
-  const nodes = readArchive(result.value);
-  return nodes ? success(nodes) : failure("Unexpected response from the Praxis API.");
-}
 
 export function ArchivePage() {
   const [archive, setArchive] = createSignal<Result<readonly ArchivedNode[]>>();
@@ -37,7 +27,7 @@ export function ArchivePage() {
   const [dialog, open] = createDialog<{ readonly nodes: readonly ArchivedNode[]; readonly ids: readonly string[] }>();
   let isLeft = false;
   const load = async () => {
-    const loaded = await loadArchive();
+    const loaded = await loadJson("/archive", readArchive);
     if (isLeft) return;
     if (loaded.ok && !untrack(archive)) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
     setArchive(loaded);
@@ -49,19 +39,19 @@ export function ArchivePage() {
     stop();
   });
 
-  const nodes = createMemo(() => {
+  const nodes = () => {
     const loaded = archive();
     return loaded?.ok ? loaded.value : null;
-  });
-  const problem = createMemo(() => {
+  };
+  const problem = () => {
     const loaded = archive();
     return loaded && !loaded.ok ? loaded.error : null;
-  });
+  };
 
   const tree = createMemo(() => {
     const all = nodes() ?? [];
     const ids = new Set(all.map(({ id }) => id));
-    const sections = TREES.map((name): TreeItem => ({ id: name, name, parentId: ROOT, isGroup: true }));
+    const sections = TREE_NAMES.map((name): TreeItem => ({ id: name, name, parentId: ROOT, isGroup: true }));
     const items = all.map(({ id, parentId, tree, folders, type, name, key, updatedAt }): TreeItem => {
       const isInside = ids.has(parentId);
       const place = type === "DEVICE" ? key : folders.join("/");
@@ -86,7 +76,7 @@ export function ArchivePage() {
     const result = await whilePending(
       changes.map(({ id }) => id),
       async () => {
-        const result = await patchNodes(changes).catch(() => CONNECTION_LOST);
+        const result = await patchNodes(changes);
         await refreshNodes();
         return result;
       },
@@ -99,34 +89,30 @@ export function ArchivePage() {
 
   return (
     <PageFrame>
-      <Show
-        when={nodes()}
-        fallback={
-          <Show when={problem()} fallback={<Loading label="Loading the archive" />}>
-            {(problem) => <LoadError what="the archive" text={problem()} onRetry={load} />}
-          </Show>
-        }
-      >
-        <PageSection
-          title="Archive"
-          actions={
-            <>
-              <PageButton icon={ResetIcon} label="Restore" disabled={selected().length === 0} onClick={() => void restore(selected())} />
-              <PageButton icon={TrashCanIcon} label="Delete" disabled={selected().length === 0} onClick={() => askToDelete(selected())} />
-            </>
-          }
-        >
-          <TreeView
-            label="Archived items"
-            tree={tree()}
-            prefs={prefs()}
-            setPrefs={setPrefs}
-            isPending={isPending}
-            actions={{ onRestore: (targets) => void restore(targets), onDelete: askToDelete }}
-            onSelectionChange={setSelected}
-          />
-        </PageSection>
-      </Show>
+      <Switch fallback={<LoadingState label="Loading the archive" />}>
+        <Match when={problem()}>{(problem) => <LoadError what="the archive" text={problem()} onRetry={load} />}</Match>
+        <Match when={nodes()}>
+          <PageSection
+            title="Archive"
+            actions={
+              <>
+                <PageButton icon={ResetIcon} label="Restore" disabled={selected().length === 0} onClick={() => void restore(selected())} />
+                <PageButton icon={TrashCanIcon} label="Delete" disabled={selected().length === 0} onClick={() => askToDelete(selected())} />
+              </>
+            }
+          >
+            <TreeView
+              label="Archived items"
+              tree={tree()}
+              prefs={prefs()}
+              setPrefs={setPrefs}
+              isPending={isPending}
+              actions={{ onRestore: (targets) => void restore(targets), onDelete: askToDelete }}
+              onSelectionChange={setSelected}
+            />
+          </PageSection>
+        </Match>
+      </Switch>
       <Show when={dialog()} keyed>
         {(dialog) => <DeleteArchivedDialog isOpen={dialog.isOpen()} onClose={dialog.close} {...dialog.content} />}
       </Show>
@@ -137,9 +123,10 @@ export function ArchivePage() {
 function DeleteArchivedDialog(props: DialogProps & { nodes: readonly ArchivedNode[]; ids: readonly string[] }) {
   const { deleted, used } = untrack(() => planDelete(props.nodes, props.ids));
   const ids = deleted.map(({ id }) => id);
+  const includesData = deleted.some(hasData);
   const [withData, setWithData] = createSignal(false);
   const [samples, setSamples] = createSignal<number>();
-  if (deleted.some(hasData)) {
+  if (includesData) {
     void request("/archive/recorded", "POST", { ids }).then((result) => {
       if (result.ok && isRecord(result.value) && isFiniteNumber(result.value.samples)) setSamples(result.value.samples);
     });
@@ -162,11 +149,16 @@ function DeleteArchivedDialog(props: DialogProps & { nodes: readonly ArchivedNod
         <p>
           This deletes <span class="font-medium text-neutral-100">{describe(deleted)}</span>. You cannot undo it.
         </p>
+        <Show when={deleted.length > 1}>
+          <ul class="max-h-40 overflow-y-auto break-words">
+            <For each={deleted}>{(node) => <li>{[node.tree, ...node.folders, node.name].join(" / ")}</li>}</For>
+          </ul>
+        </Show>
       </Show>
       <Show when={used.length > 0}>
         <p>{describeUsed(used)}</p>
       </Show>
-      <Show when={deleted.some(hasData)}>
+      <Show when={includesData}>
         <p>A device that sends one of these channels later adds it again.</p>
         <label class="flex w-fit cursor-pointer items-center gap-2 select-none">
           <CheckboxControl value={withData()} surface={DIALOG_FIELD} onChange={setWithData} />

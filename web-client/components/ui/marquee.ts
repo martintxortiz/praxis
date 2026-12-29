@@ -1,11 +1,9 @@
-export const OVERFLOW_DELAY_MS = 200;
-
 const SPEED_PX_PER_SEC = 45;
 const MIN_TRAVEL_MS = 450;
 const END_PAUSE_MS = 900;
 const EDGE_MARGIN_PX = 2;
 
-export interface OverflowAnimation {
+interface OverflowAnimation {
   readonly shift: number;
   readonly duration: number;
   readonly keyframes: readonly Keyframe[];

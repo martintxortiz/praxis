@@ -3,10 +3,9 @@ import type { TreeNode } from "@/components/tree/tree";
 import { DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
 import { FieldRow } from "@/components/ui/form-controls";
 import { SelectControl } from "@/components/ui/select-control";
-import { DIALOG_FIELD, INPUT, SECTION_HEADER } from "@/components/ui/styles";
+import { DIALOG_FIELD, DIALOG_INPUT, INPUT, SECTION_HEADER } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
-import { CONNECTION_LOST } from "@/lib/result";
 import { navigate } from "@/lib/router";
 import { itemPath } from "@/lib/routes";
 import { createNode, moveNodes, updateNode } from "./actions";
@@ -52,7 +51,7 @@ export function NodeDialog(
   const task = untrack(() => props.task);
   const { edited, grouped } = task;
   const { tab, hasPages, itemName } = NODE_TREES[treeName];
-  const options = typeOptions(treeName);
+  const options = typeOptions(treeName).filter(({ value }) => value !== "TABLE" || edited?.type === "TABLE");
   const excludedIds = edited ? [edited.id] : grouped?.map((node) => node.id);
 
   const [type, setType] = createSignal<NodeType>(grouped ? "GROUP" : edited && edited.type !== "ROOT" ? edited.type : options[0].value);
@@ -72,7 +71,7 @@ export function NodeDialog(
     const chosen = chosenParentId();
     return chosen && hasFolder(props.root, chosen, excludedIds) ? chosen : props.root.id;
   };
-  const canSave = () => name().trim() !== "" && (Boolean(edited) || !hasKey() || isChannelKey(key())) && !isPending();
+  const canSave = () => name().trim() !== "" && (Boolean(edited) || !hasKey() || isChannelKey(key()));
 
   const rename = (input: HTMLInputElement) => {
     if (!hasKey()) return setTypedName(input.value);
@@ -91,8 +90,7 @@ export function NodeDialog(
       dataType: dataType(),
       priority: priority(),
     };
-    const saving = edited ? updateNode(edited.id, input) : createNode({ ...input, type: type(), key: key() });
-    const result = await saving.catch(() => CONNECTION_LOST);
+    const result = await (edited ? updateNode(edited, input) : createNode({ ...input, type: type(), key: key() }));
     if (!result.ok) {
       if (props.isOpen) setError(result.error);
       else showToast(notSavedToast(edited ? "save" : "create", input.name, result.error));
@@ -100,7 +98,7 @@ export function NodeDialog(
     }
     if (grouped && result.value) {
       const ids = grouped.map((node) => node.id);
-      const moved = await moveNodes(ids, result.value).catch(() => CONNECTION_LOST);
+      const moved = await moveNodes(ids, result.value);
       if (!moved.ok) showToast(notGroupedToast(input.name, moved.error));
     }
     if (edited) showToast(updatedToast(treeName, type(), input.name));
@@ -112,11 +110,14 @@ export function NodeDialog(
 
   const submit = async (e: SubmitEvent & { readonly currentTarget: HTMLFormElement }) => {
     e.preventDefault();
-    if (!canSave()) return;
+    if (!canSave() || isPending()) return;
     setError(null);
     setPending(true);
-    await save(e.currentTarget);
-    setPending(false);
+    try {
+      await save(e.currentTarget);
+    } finally {
+      setPending(false);
+    }
   };
 
   const subject = edited?.name ?? (grouped?.length === 1 ? grouped[0].name : grouped && `${grouped.length} items`);
@@ -172,7 +173,7 @@ export function NodeDialog(
               onFocus={(e) => {
                 if ((hasKey() ? typedKey() : typedName()) === undefined) e.currentTarget.select();
               }}
-              class={cn(TEXT_FIELD, "h-7", hasKey() && "font-mono")}
+              class={cn(DIALOG_INPUT, hasKey() && "font-mono")}
             />
           </FieldRow>
           <Show when={hasUnit(type(), dataType())}>
@@ -184,7 +185,7 @@ export function NodeDialog(
                 autocomplete="off"
                 spellcheck="false"
                 defaultValue={edited?.unit ?? ""}
-                class={cn(TEXT_FIELD, "h-7")}
+                class={DIALOG_INPUT}
               />
             </FieldRow>
           </Show>

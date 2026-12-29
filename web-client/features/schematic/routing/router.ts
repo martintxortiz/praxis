@@ -104,10 +104,10 @@ function relevantArea(from: RouteEnd, to: RouteEnd, widgetRects: readonly Rect[]
   const points = [from.edge, to.edge, step(from.edge, from.out, STUB), step(to.edge, to.out, STUB)];
   let bounds = unionRects([...points.map((p) => ({ ...p, width: 0, height: 0 })), ...obstacles])!;
   const isObstacle = (r: Rect) => !isRectOf(r, from, to) && !isStrictlyInside(from.edge, r) && !isStrictlyInside(to.edge, r);
-  let others = widgetRects;
+  let others = widgetRects.filter(isObstacle);
   for (;;) {
     const reach = growRect(bounds, MARGIN + CLEARANCE + 2);
-    const near = others.filter((r) => rectsIntersect(r, reach) && isObstacle(r));
+    const near = others.filter((r) => rectsIntersect(r, reach));
     if (near.length === 0) return { obstacles, bounds, reach };
     obstacles.push(...near);
     bounds = unionRects([bounds, ...near])!;

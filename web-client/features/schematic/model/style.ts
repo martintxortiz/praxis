@@ -11,7 +11,9 @@ export const COLORS = {
   stale: "#f84d4d",
 } as const;
 
-export interface CanvasColors {
+export const STATE_COLORS = { on: "#4caf50", off: "#f84d4d" } as const;
+
+interface CanvasColors {
   readonly surface: string;
   readonly card: string;
   readonly accent: string;
@@ -20,7 +22,9 @@ export interface CanvasColors {
   readonly text: string;
   readonly muted: string;
   readonly stale: string;
+  readonly reading: string;
   readonly grid: string;
+  readonly step: string;
   readonly legend: string;
   readonly hidden: string;
   readonly track: string;
@@ -31,7 +35,9 @@ export interface CanvasColors {
 const CANVAS_PALETTES: Record<Theme, CanvasColors> = {
   default: {
     ...COLORS,
+    reading: "#facc15",
     grid: "#2b2b2b",
+    step: "#161616",
     legend: "#292929e6",
     hidden: "#5a5a5a",
     track: "#151515",
@@ -47,7 +53,9 @@ const CANVAS_PALETTES: Record<Theme, CanvasColors> = {
     text: "#ffffff",
     muted: "#888888",
     stale: "#ff4848",
+    reading: "#ffdb0a",
     grid: "#1f1f1f",
+    step: "#0a0a0a",
     legend: "#1d1d1de6",
     hidden: "#565656",
     track: "#060606",
@@ -71,12 +79,19 @@ export const LIMITS = {
   borderRadius: [0, 500],
   channelValue: [-1e9, 1e9],
   staleAfter: [1, 86_400],
+  timeRange: [1, 86_400],
+  // Until the year 2100.
+  moment: [0, 4_102_444_800_000],
+  precision: [0, 20],
 } as const;
 
 export const SCREEN = {
   hitTolerance: 6,
   portHit: 9,
   portSnap: 18,
+  sideHit: 12,
+  sideDepth: 5,
+  sideSnap: 8,
   tapSnap: 14,
   centerSnap: 12,
   alignSnap: 4,
@@ -91,3 +106,5 @@ export const SCREEN = {
 export const SIZES = ["xs", "sm", "md", "lg", "xl"] as const;
 export type SizePreset = (typeof SIZES)[number];
 export const SIZE_SCALE: Record<SizePreset, number> = { xs: 0.625, sm: 0.75, md: 1, lg: 1.35, xl: 1.75 };
+// The length of a symbol on the grid, and the height of a card without a title.
+export const SIZE_LENGTH: Record<SizePreset, number> = { xs: 20, sm: 30, md: 40, lg: 60, xl: 80 };

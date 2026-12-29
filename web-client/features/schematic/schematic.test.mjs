@@ -6,7 +6,7 @@ import { hangsFrom } from "./model/connection.ts";
 import { resizeRect, snapMove } from "./editing/snapping.ts";
 import { cloneDocument, createSymbolWidget, createWidget, patchDocument, readDocument, reorder, saveDocument } from "./model/document.ts";
 import { growRect, lineCrossesRect, rectsIntersect } from "./model/geometry.ts";
-import { placeWidgets } from "./model/ports.ts";
+import { placeWidgets, portPoint } from "./model/ports.ts";
 import { resolveRoutes } from "./routing/routes.ts";
 import catalog from "./symbols/catalog.json" with { type: "json" };
 import { symbolLibrary } from "./symbols/library.ts";
@@ -14,15 +14,19 @@ import { parseSvg } from "./symbols/svg.ts";
 import { createSymbol, readSymbolFile, saveSymbolFile } from "./symbols/symbol.ts";
 import { levelOf } from "./widgets/box.ts";
 import { channelReading } from "./widgets/channel.ts";
+import { ChartTime, fixedSpan } from "./widgets/chart-time.ts";
+import { timeline } from "../timeline/timeline.ts";
 import { MAX_CURVES, withChannels, withNewCurve } from "./widgets/chart.ts";
 import { isolatedSamples, sampleAt } from "./widgets/plot.ts";
-import { decimalsOf, fixedRange, stableRange } from "./widgets/plot-scale.ts";
+import { TIME_STEPS_MS, decimalsOf, fixedRange, markedStep, stableRange } from "./widgets/plot-scale.ts";
 import { CanvasView } from "./canvas/canvas-view.ts";
 import { ChannelWatch } from "./canvas/channel-watch.ts";
 import { controlsOf } from "./canvas/pick.ts";
-import { channelHistory } from "../channels/history.ts";
+import { ChannelHistory, channelHistory } from "../channels/history.ts";
 import { telemetry } from "../channels/telemetry.ts";
 import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
+import { textColorsOn } from "./widgets/card.ts";
+import { MAX_RULES, matchingRule, withNewRule, withRule } from "./widgets/rules.ts";
 
 const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
 const line = (id, from, to, more = {}) => ({ id, from, to, ...more });
@@ -201,6 +205,22 @@ test("a chart listens to the channel of every curve", (t) => {
   assert.deepEqual([...listening], ["t"]);
 });
 
+test("a chart with a fixed time only listens to its own time range", (t) => {
+  const listening = [];
+  t.mock.method(channelHistory, "subscribe", (channel, range) => void listening.push([channel, range]));
+  const { widgets } = read([
+    { kind: "chart", id: "a", x: 0, y: 0, timeRange: "5s", hasFixedTime: true, curves: [{ channel: "p" }] },
+    { kind: "chart", id: "b", x: 0, y: 0, curves: [{ channel: "t" }] },
+  ]);
+  new ChannelWatch(() => {}).update(widgets, [2000]);
+  assert.deepEqual(listening, [["p", 5000], ["t", 60_000], ["t", 2000]]);
+});
+
+test("a chart keeps any time range, also one that was saved as a text", () => {
+  const rangeOf = (timeRange) => read([{ kind: "chart", id: "a", x: 0, y: 0, timeRange, curves: [{ channel: "p" }] }]).widgets[0].timeRange;
+  assert.deepEqual(["5s", "15m", "1h", 45, 5400, 1e9, 0, "?", undefined].map(rangeOf), [5, 900, 3600, 45, 5400, 86_400, 1, 60, 60]);
+});
+
 test("dropped channels fill the curves of a chart that has none yet, once each, up to the limit", () => {
   const keys = (curves) => curves.map(({ channel }) => channel);
   const channels = (...names) => names.map((key) => ({ key, name: key.toUpperCase() }));
@@ -246,6 +266,183 @@ test("pointing at a chart reads the closest sample, but nothing where there is n
   assert.deepEqual([0, 4, 6, 104, 200].map(valueAt), [1, 1, 2, 3, 5]);
   assert.deepEqual([-20, 50, 150, 300].map(valueAt), [undefined, undefined, undefined, undefined]);
   assert.deepEqual([13, 97, 113, 203].map(valueAt), [2, 3, 4, 5]);
+});
+
+function openChartTime(t, samples = [[95_000, 1], [100_000, 2]]) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_200 });
+  t.after(timeline.show());
+  t.after(() => timeline.goLive());
+  const loaded = [];
+  t.mock.method(channelHistory, "loadInto", async (_history, channel, { start, end }) => void loaded.push([channel, start, end]));
+  const histories = new Map();
+  const historyAt = (range) => {
+    if (!histories.has(range)) histories.set(range, new ChannelHistory(range));
+    return histories.get(range);
+  };
+  historyAt(10_000).merge(samples);
+  t.mock.method(channelHistory, "get", (_channel, range) => histories.get(range));
+  const watched = [];
+  const time = new ChartTime(
+    () => {},
+    () => watched.push(time.liveRanges),
+  );
+  const inside = { x: 0, y: 0, width: 100, height: 50 };
+  const draw = (pointed = null) => {
+    time.startFrame(pointed);
+    const end = time.historyOf("p", 10_000).now();
+    const range = time.rangeOf(10_000);
+    time.place("a", { range, inside, timeAt: (x) => end - range * (1 - x / 100) });
+    return [end - range, end];
+  };
+  draw();
+  return { time, draw, loaded, watched, historyAt };
+}
+const LEFT = { x: 10, y: 10 };
+const MIDDLE = { x: 50, y: 10 };
+
+test("zooming never moves a chart away from now, wherever the pointer is", (t) => {
+  const { time, draw, watched, historyAt } = openChartTime(t);
+  time.zoom("a", LEFT, 0.5);
+  assert.deepEqual(draw(), [95_000, 100_000]);
+  time.zoom("a", LEFT, 4);
+  assert.deepEqual([time.isLive, ...draw()], [true, 80_000, 100_000]);
+  t.mock.timers.tick(150);
+  assert.deepEqual(watched, [[20_000]]);
+  assert.equal(time.historyOf("p", 10_000), historyAt(10_000), "the old samples stay until the new ones are there");
+  historyAt(20_000).merge([[85_000, 1]]);
+  assert.equal(time.historyOf("p", 10_000), historyAt(20_000));
+  time.zoom("a", LEFT, 0.0001);
+  assert.equal(time.range, 1000);
+  time.zoom("a", LEFT, 1e9);
+  assert.equal(time.range, 86_400_000);
+  time.reset();
+  assert.deepEqual([time.range, time.liveRanges], [null, []]);
+});
+
+test("a chart only leaves now when it is dragged, and sticks to now when it comes back", (t) => {
+  const { time, draw, loaded } = openChartTime(t);
+  const pan = time.pan("a", MIDDLE);
+  pan.move(51);
+  assert.equal(time.isLive, true, "a small move does not pull it away");
+  pan.move(70);
+  assert.deepEqual([time.isLive, ...draw(), time.range], [false, 88_000, 98_000, null]);
+  t.mock.timers.tick(3000);
+  assert.deepEqual(draw(), [88_000, 98_000]);
+  assert.deepEqual(loaded, [["p", 83_000, 100_200]]);
+
+  time.zoom("a", MIDDLE, 0.5);
+  assert.deepEqual(draw({ id: "a", point: MIDDLE }), [90_500, 95_500]);
+  assert.equal(time.cursor, 93_000);
+  time.zoom("a", MIDDLE, 8);
+  assert.deepEqual([time.isLive, ...draw()], [true, 63_000, 103_000], "zooming out until now is in view");
+
+  time.pan("a", MIDDLE).move(80);
+  assert.equal(time.isLive, false);
+  draw();
+  const back = time.pan("a", MIDDLE);
+  back.move(20.5);
+  assert.equal(time.isLive, true);
+  back.move(50);
+  assert.equal(time.isLive, false);
+  back.cancel();
+  assert.equal(time.isLive, false);
+  time.reset();
+  assert.deepEqual([time.isLive, ...draw()], [true, 93_000, 103_000]);
+});
+
+test("a drag that started at now is back at now where it started, however long it took", (t) => {
+  const { time } = openChartTime(t);
+  const pan = time.pan("a", MIDDLE);
+  pan.move(80);
+  t.mock.timers.tick(60_000);
+  time.historyOf("p", 10_000);
+  pan.move(50);
+  assert.equal(time.isLive, true);
+});
+
+test("a chart ends at the time of the timeline", async (t) => {
+  const { time, draw } = openChartTime(t);
+  timeline.goTo(97_000);
+  assert.deepEqual([time.isLive, ...draw()], [false, 87_000, 97_000]);
+  timeline.goLive();
+  assert.deepEqual([time.isLive, ...draw()], [true, 90_000, 100_000]);
+});
+
+test("a chart keeps its picture while a scrub loads, and then shows the newest time that is loaded", async (t) => {
+  const { draw } = openChartTime(t);
+  let answer;
+  t.mock.method(channelHistory, "loadInto", () => new Promise((resolve) => (answer = resolve)));
+  const settle = async () => {
+    answer();
+    await new Promise(setImmediate);
+  };
+  timeline.goTo(20_000);
+  assert.deepEqual(draw(), [90_000, 100_000]);
+  timeline.goTo(40_000);
+  assert.deepEqual(draw(), [90_000, 100_000]);
+  await settle();
+  timeline.goTo(60_000);
+  assert.equal(draw()[1], 20_000);
+  await settle();
+  await settle();
+  assert.deepEqual(draw(), [50_000, 60_000]);
+});
+
+test("live charts end at the same time, unless the clock of a device is far off", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100_000 });
+  const historyOf = (ahead) => {
+    const history = new ChannelHistory(10_000);
+    if (ahead !== null) history.add(100_000 + ahead, 1);
+    return [history];
+  };
+  const charts = [0, 300, null, 60_000].map(historyOf);
+  const time = new ChartTime(() => {});
+  const draw = () => {
+    time.startFrame(null);
+    return charts.map((histories) => {
+      t.mock.timers.tick(1);
+      return time.endOf(histories);
+    });
+  };
+  draw();
+  assert.deepEqual(draw(), [100_104, 100_104, 100_104, 159_804]);
+});
+
+test("charts leave the same room for their values, and draw again when one needs more", () => {
+  let redraws = 0;
+  const time = new ChartTime(() => redraws++);
+  const draw = (...lengths) => {
+    time.startFrame(null);
+    lengths.forEach((valueRoom, i) => time.place(`${i}`, { valueRoom }));
+    return [time.valueRoom, redraws];
+  };
+  assert.deepEqual(draw(4, 7), [0, 2]);
+  assert.deepEqual(draw(4, 7), [7, 2]);
+  assert.deepEqual(draw(4, 5), [7, 2]);
+  assert.deepEqual(draw(4, 5), [5, 2]);
+});
+
+test("a chart that is shorter than the step of its marks uses a smaller step", () => {
+  const minutes = (step, range) => markedStep(step * 60_000, range * 60_000, TIME_STEPS_MS) / 60_000;
+  assert.deepEqual([minutes(5, 3.4), minutes(5, 5), minutes(1, 60), minutes(60, 50)], [2, 5, 1, 60]);
+  assert.equal(markedStep(1000, 900, TIME_STEPS_MS), 1000);
+});
+
+test("a chart marks no time that a chart with more room for its times leaves out", () => {
+  TIME_STEPS_MS.slice(1).forEach((step, i) => assert.equal(step % TIME_STEPS_MS[i], 0, `${step}`));
+});
+
+test("measuring gives the times in order, and stays inside the chart", () => {
+  const time = new ChartTime(() => {});
+  time.place("a", { inside: { x: 10, y: 0, width: 100, height: 50 }, timeAt: (x) => x * 10 });
+  assert.equal(time.measure("a", { x: 5, y: 5 }), null);
+  const measure = time.measure("a", { x: 60, y: 5 });
+  measure(30);
+  assert.deepEqual(time.measured, { start: 300, end: 600 });
+  measure(999);
+  assert.deepEqual(time.measured, { start: 600, end: 1100 });
+  time.stopMeasuring();
+  assert.equal(time.measured, null);
 });
 
 test("a fixed scale takes its limits in any order, unless there is nothing between them", () => {
@@ -348,7 +545,9 @@ test("pressing a control of a widget turns that control on, inside the widget's 
 
 test("a control that sends a command only shows the state that is reported, and never changes the schematic", (t) => {
   let reported;
+  let stale = true;
   t.mock.method(telemetry, "latest", (channel) => (channel === "lamp_on_state" ? reported : undefined));
+  t.mock.method(telemetry, "isStale", () => stale);
   const sent = [];
   const edit = t.mock.fn();
   const view = new CanvasView({ edit }, (request) => sent.push(request));
@@ -369,6 +568,7 @@ test("a control that sends a command only shows the state that is reported, and 
   assert.deepEqual(press("button", {}), { shown: [undefined], sent: { command, value: null } });
   assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [undefined], sent: { command, value: null } });
   reported = false;
+  stale = false;
   assert.deepEqual(press("toggle", {}), { shown: [false, true], sent: { command, value: true } });
   assert.deepEqual(press("button", {}), { shown: [false], sent: { command, value: true } });
   assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [false], sent: { command, value: true } });
@@ -379,20 +579,22 @@ test("a control that sends a command only shows the state that is reported, and 
   assert.deepEqual(press("button", { actuation: "on" }), { shown: [true], sent: { command, value: true } });
   assert.deepEqual(press("button", { actuation: "off" }), { shown: [true], sent: { command, value: false } });
 
-  t.mock.method(telemetry, "isStale", () => true);
+  stale = true;
   assert.deepEqual(press("button", {}), { shown: [true], sent: { command, value: null } });
   assert.deepEqual(press("symbol", { symbolId: "flow-valve" }), { shown: [true], sent: { command, value: null } });
   assert.deepEqual(press("button", { actuation: "off" }), { shown: [true], sent: { command, value: false } });
   assert.equal(edit.mock.callCount(), 0);
 });
 
-test("turning or resizing a symbol keeps its centre, and its automatic line width follows its size", () => {
+test("turning a symbol keeps its pipe crossing in place, and its automatic line width follows its size", () => {
   const { width, height } = symbolLibrary.get("round-top-valve").size;
   const document = read([{ kind: "asset", asset: "round-top-valve", id: "v", x: 0, y: 0, width, height }]);
-  const center = ({ x, y, width: w, height: h }) => [x + w / 2, y + h / 2];
+  const before = document.widgets[0];
   const turned = patchDocument(document, new Set(["v"]), { rotation: 450 }).widgets[0];
   assert.deepEqual([turned.rotation, turned.width, turned.height], [90, height, width]);
-  assert.deepEqual(center(turned), center(document.widgets[0]));
+  const beforeCrossing = { x: portPoint({ widget: before, rect: rectOf(before) }, { side: "top" }).x, y: portPoint({ widget: before, rect: rectOf(before) }, { side: "left" }).y };
+  const afterCrossing = { x: portPoint({ widget: turned, rect: rectOf(turned) }, { side: "top" }).x, y: portPoint({ widget: turned, rect: rectOf(turned) }, { side: "left" }).y };
+  assert.ok(Math.abs(afterCrossing.x - beforeCrossing.x) <= 0.6 && Math.abs(afterCrossing.y - beforeCrossing.y) <= 0.6);
   assert.equal(patchDocument(document, new Set(["v"]), { size: "xl" }).widgets[0].strokeWidth, null);
 });
 
@@ -506,7 +708,7 @@ test("a dragged connection end finds ports and lines, but not where it would be 
       layout,
       otherRoutes: [],
       scale: 1,
-      snaps: true,
+      snapping: "guides",
     })?.end;
   assert.deepEqual(target(at("c", "top"), { x: 455, y: 64 }), at("b", "bottom"));
   assert.deepEqual(target(at("c", "top"), { x: 250, y: 34 }), { connectionId: "main", t: 0.5 });
@@ -586,4 +788,135 @@ test("a user's own symbol is stored in the schematic, so it loads in other brows
   symbolLibrary.remove(symbol.id);
   assert.equal(createSymbolWidget(symbol.id, { x: 0, y: 0 }), null);
   assert.equal(readDocument(saved).skipped, 0);
+});
+
+const rule = (test, limit, more = {}) => ({ test, limit, text: "", textColor: null, fillColor: null, strokeColor: null, levelColor: null, ...more });
+
+test("the narrowest rule that matches a value is used, in whatever order the rules were added", () => {
+  const [high, critical, low, exact] = [rule("above", "80"), rule("above", "100"), rule("below", "10"), rule("equal", "90")];
+  for (const rules of [
+    [high, critical, low, exact],
+    [exact, low, critical, high],
+  ]) {
+    const used = [120, 100, 95, 90, 80, 10, 9.9].map((value) => matchingRule(rules, value));
+    assert.deepEqual(used, [critical, high, high, exact, undefined, undefined, low]);
+  }
+});
+
+test("a rule compares texts and switches without case, and never matches what it cannot compare", () => {
+  const on = rule("equal", "true");
+  const armed = rule("equal", " Armed ");
+  assert.equal(matchingRule([on, armed], true), on);
+  assert.equal(matchingRule([on, armed], "ARMED"), armed);
+  assert.equal(matchingRule([rule("equal", "1,5")], 1.5)?.limit, "1,5");
+  for (const value of [undefined, null, NaN, false, "", "80"]) assert.equal(matchingRule([on, armed, rule("above", "0")], value), undefined);
+  for (const test of ["above", "below", "equal"]) assert.equal(matchingRule([rule(test, ""), rule(test, "high")], 0), undefined);
+  // The channel had numbers when this rule was made. A switch and a text have no order, so only their text counts.
+  const old = rule("above", "TRUE");
+  assert.equal(matchingRule([old], true), old);
+});
+
+test("a rule changes only the colors it has, and a widget without a matching rule stays the same", (t) => {
+  let value = 5;
+  t.mock.method(telemetry, "latest", () => value);
+  const widget = createWidget("channel", { x: 0, y: 0 }, { channel: "p", fillColor: "#112233", rules: [rule("above", "10", { fillColor: "#ff0000" })] });
+  assert.equal(withRule(widget), widget);
+  value = 11;
+  const { fillColor, strokeColor, textColor } = withRule(widget);
+  assert.deepEqual([fillColor, strokeColor, textColor], ["#ff0000", widget.strokeColor, null]);
+  assert.equal(withRule({ ...widget, channel: "" }).fillColor, "#112233");
+});
+
+test("a label stays static and ignores any channel or rules", () => {
+  const [label] = read([{ kind: "label", id: "l", label: "LOX", x: 0, y: 0, channel: "p", rules: [rule("above", "10", { text: "HIGH" })] }]).widgets;
+  assert.equal("channel" in label, false);
+  assert.equal("rules" in label, false);
+  assert.equal(label.label, "LOX");
+});
+
+test("rules are saved, and the last one can be removed", () => {
+  const rules = [rule("equal", "TRUE", { text: "OPEN", fillColor: "#4caf50" })];
+  for (const kind of ["channel", "button", "toggle", "box"]) {
+    const widget = createWidget(kind, { x: 0, y: 0 }, { channel: "valve", rules });
+    const { document } = readDocument(JSON.parse(JSON.stringify(saveDocument({ widgets: [widget], connections: [] }))));
+    assert.deepEqual(document.widgets[0].rules, rules);
+    const { widgets } = patchDocument(document, new Set([widget.id]), { rules: [] });
+    assert.deepEqual(widgets[0].rules, []);
+  }
+});
+
+test("a value or button has room for the longest text of its rules, so that it keeps its width when the value changes", (t) => {
+  let value = true;
+  t.mock.method(telemetry, "latest", () => value);
+  const rules = [rule("equal", "TRUE", { text: "PRESSURIZED TO FLIGHT" }), rule("equal", "FALSE", { text: "SAFE" })];
+  for (const kind of ["button", "channel"]) {
+    const widget = createWidget(kind, { x: 0, y: 0 }, { channel: `room_${kind}`, rules });
+    value = true;
+    const { width } = rectOf(widget);
+    value = false;
+    assert.equal(rectOf(widget).width, width);
+    assert.ok(width > rectOf({ ...widget, rules: [] }).width);
+  }
+});
+
+test("the first rules of a switch are its two states, and a number starts with a limit", () => {
+  const states = withNewRule(withNewRule([], "bool"), "bool");
+  assert.deepEqual(
+    states.map(({ test, limit, fillColor }) => [test, limit, fillColor]),
+    [
+      ["equal", "TRUE", "#4caf50"],
+      ["equal", "FALSE", "#f84d4d"],
+    ],
+  );
+  assert.deepEqual([withNewRule([], "float")[0].test, withNewRule([], "float")[0].limit], ["above", "0"]);
+  const texts = withNewRule(withNewRule([], "str", "ARMED"), "str", "ARMED");
+  assert.deepEqual(
+    texts.map(({ limit }) => limit),
+    ["ARMED", ""],
+  );
+  const full = Array.from({ length: MAX_RULES }, () => rule("above", "1"));
+  assert.equal(withNewRule(full, "float"), full);
+});
+
+test("text on a fill is dark when the fill is light, and light when it is dark", () => {
+  assert.equal(textColorsOn("#facc15").text, "#101010");
+  assert.equal(textColorsOn("#ffffff").text, "#101010");
+  assert.equal(textColorsOn("#112233").text, "#f5f5f5");
+  assert.equal(textColorsOn("#ffffff20").text, "#f5f5f5");
+});
+
+test("a chart with a fixed window listens only while its end is not reached", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100_000 });
+  const listening = [];
+  t.mock.method(channelHistory, "subscribe", (channel, range) => void listening.push([channel, range]));
+  const chart = (id, startTime, endTime) => ({ kind: "chart", id, x: 0, y: 0, timeWindow: "fixed", startTime, endTime, curves: [{ channel: id }] });
+  const { widgets } = read([chart("over", 20_000, 60_000), chart("open", 90_000, 150_000), chart("swapped", 150_000, 90_000)]);
+  new ChannelWatch(() => {}).update(widgets, [2000]);
+  assert.deepEqual(listening, [["open", 65_000], ["swapped", 65_000]]);
+  assert.deepEqual(fixedSpan(widgets[2]), { start: 90_000, end: 150_000 });
+  assert.equal(fixedSpan(read([{ kind: "chart", id: "a", x: 0, y: 0 }]).widgets[0]), null, "charts slide unless they say otherwise");
+});
+
+test("a fixed window loads its own time once, and shows the old samples until then", async (t) => {
+  const { time, loaded } = openChartTime(t);
+  const settled = () => new Promise(setImmediate);
+  const span = { start: 10_000, end: 20_000 };
+  time.historyIn("a", "p", span);
+  await settled();
+  const history = time.historyIn("a", "p", span);
+  assert.deepEqual([loaded, history.now(), history.range], [[["p", 10_000, 20_000]], 20_000, 10_000]);
+
+  const next = { start: 40_000, end: 45_000 };
+  assert.equal(time.historyIn("a", "p", next), history);
+  assert.equal(history.now(), 20_000, "nothing moves before the new samples are there");
+  await settled();
+  assert.deepEqual([time.historyIn("a", "p", next).now(), history.range, loaded.length], [45_000, 5000, 2]);
+
+  timeline.goTo(90_000);
+  time.startFrame(null);
+  timeline.goLive();
+  time.startFrame(null);
+  assert.equal(time.historyIn("a", "p", next), history, "the timeline does not change it");
+  time.leave();
+  assert.notEqual(time.historyIn("a", "p", next), history);
 });

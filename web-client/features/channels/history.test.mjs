@@ -18,6 +18,42 @@ test("recorded samples are continued with the live ones, without repeating any",
   ]);
 });
 
+test("the extremes are those of the time range", (t) => {
+  at(t, 2000);
+  const history = new ChannelHistory(1000);
+  assert.equal(history.extremes(), null);
+  for (const [time, value] of [[500, 99], [1500, 3], [1600, -2], [1700, 1]]) history.addPeaks([[time, value]]);
+  history.interrupt();
+  assert.deepEqual(history.extremes(), [-2, 3]);
+  // A stopped history also holds samples from after its end, which the chart does not show.
+  assert.deepEqual(history.stoppedCopy({ start: 1000, end: 1550 }).extremes(), [3, 3]);
+});
+
+test("extremes handle large sample arrays without stack overflow", (t) => {
+  at(t, 300_000);
+  const history = new ChannelHistory(300_000);
+  history.times = Array.from({ length: 150_000 }, (_, i) => i + 1);
+  history.values = Array.from({ length: 150_000 }, (_, i) => (i === 123_456 ? -42 : i === 77_777 ? 999 : i % 10));
+  assert.deepEqual(history.extremes(), [-42, 999]);
+});
+
+test("a stopped copy keeps its time and takes recorded samples up to the end that was asked for", (t) => {
+  at(t, 1000);
+  const live = new ChannelHistory(1000);
+  for (const time of [700, 800, 900]) live.add(time, time);
+  const stopped = live.stoppedCopy({ start: 700, end: 800 });
+  t.mock.timers.setTime(5000);
+  live.add(1000, 1);
+  assert.deepEqual([stopped.now(), stopped.range, stopped.hasClock], [800, 100, true]);
+  stopped.merge([[650, 65], [750, 75]], 850);
+  assert.deepEqual(samplesOf(stopped), [
+    [650, 65],
+    [750, 75],
+    [800, 800],
+  ]);
+  assert.equal(live.times.length, 4);
+});
+
 test("the time follows the clock of the device without shaking, and old samples are forgotten except the last one before the start", (t) => {
   at(t, 1000);
   const history = new ChannelHistory(100);
@@ -79,7 +115,7 @@ test("a lost value interrupts the line, unless the same value turns out to be st
   assert.deepEqual(samplesOf(history), [[700, 7]]);
 });
 
-test("recorded values that cannot be loaded are reported, and an empty answer is not", async (t) => {
+test("shared channel history reports load failures and aligns chart timers", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const sockets = [];
   globalThis.WebSocket = class {
@@ -89,8 +125,14 @@ test("recorded values that cannot be loaded are reported, and an empty answer is
     send() {}
     close() {}
   };
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const advance = (ms) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
   const answers = [Response.json([]), new Response(null, { status: 502 })];
-  t.mock.method(globalThis, "fetch", async () => answers.shift());
+  t.mock.method(globalThis, "fetch", async () => answers.shift() ?? Response.json([]));
   let failures = 0;
   const stopFailures = channelHistory.onFailure(() => failures++);
   telemetry.setUrl("ws://api");
@@ -104,4 +146,24 @@ test("recorded values that cannot be loaded are reported, and an empty answer is
   stopFirst();
   stopSecond();
   stopFailures();
+
+  let first = 0;
+  let second = 0;
+  const stopA = channelHistory.subscribe("aligned_a", 60_000, () => first++);
+  await new Promise(setImmediate);
+  advance(7);
+  const stopB = channelHistory.subscribe("aligned_b", 60_000, () => second++);
+  await new Promise(setImmediate);
+  const loaded = [first, second];
+  // A live sample on aligned_a at 1015 avoids a redundant timer notify at 1020.
+  advance(8);
+  sockets[0].onmessage({ data: JSON.stringify({ values: { aligned_a: 4 } }) });
+  assert.deepEqual([first, second], [loaded[0] + 1, loaded[1]]);
+  advance(5);
+  assert.deepEqual([first, second], [loaded[0] + 1, loaded[1]]);
+  // After one full 60 ms interval with no new samples, both timers fire together at 1080.
+  advance(60);
+  assert.deepEqual([first, second], [loaded[0] + 2, loaded[1] + 1]);
+  stopA();
+  stopB();
 });

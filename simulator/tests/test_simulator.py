@@ -24,15 +24,13 @@ def build_two_tank_network() -> tuple[ManifoldNetwork, TankBranch, TankBranch]:
     lox_branch = TankBranch(
         fill_valve=Valve(name="lox_fill_valve", orifice_diameter_m=0.006, stroke_time_s=0.25),
         fill_line=Line(name="lox_fill_line", inner_diameter_m=0.010, length_m=2.5, minor_loss_k=1.2),
-        tank=Tank(name="lox_tank", volume_m3=0.030, fluid=WATER, max_working_pressure_bar=10.0, proof_pressure_bar=15.0),
+        tank=Tank(name="lox_tank", volume_m3=0.030, fluid=WATER),
         vent_valve=Valve(name="lox_vent_valve", orifice_diameter_m=0.004, stroke_time_s=0.2),
     )
     fuel_branch = TankBranch(
         fill_valve=Valve(name="fuel_fill_valve", orifice_diameter_m=0.006, stroke_time_s=0.25),
         fill_line=Line(name="fuel_fill_line", inner_diameter_m=0.010, length_m=2.5, minor_loss_k=1.2),
-        tank=Tank(
-            name="fuel_tank", volume_m3=0.025, fluid=WATER, max_working_pressure_bar=10.0, proof_pressure_bar=15.0
-        ),
+        tank=Tank(name="fuel_tank", volume_m3=0.025, fluid=WATER),
         vent_valve=Valve(name="fuel_vent_valve", orifice_diameter_m=0.004, stroke_time_s=0.2),
     )
     network = ManifoldNetwork(

@@ -3,6 +3,7 @@ import type { ToastOptions } from "@/components/ui/toast";
 import { CONNECTION_LOST, errorMessage } from "../../lib/result.ts";
 import { isFiniteNumber, isRecord, isText } from "../../lib/values.ts";
 import type { DataType } from "../nodes/node.ts";
+import { timeline } from "../timeline/timeline.ts";
 import { formatTelemetry } from "./telemetry.ts";
 
 type CommandValue = boolean | number | string;
@@ -27,7 +28,7 @@ export interface CommandOutcome {
   readonly error: string;
 }
 
-export interface DeviceProblem {
+interface DeviceProblem {
   readonly device: string;
   readonly text: string;
 }
@@ -77,15 +78,23 @@ const isProblem = (value: unknown): value is DeviceProblem => isRecord(value) &&
 
 const TIMEOUT_MS = 12_000;
 
-export async function sendCommand(key: string, value: CommandValue): Promise<CommandOutcome> {
+export const REPLAY_WARNING = "Go live to send commands.";
+
+interface Destination {
+  readonly devices: readonly string[];
+  readonly workspaceId?: string;
+}
+
+export async function sendCommand(key: string, value: CommandValue, destination?: Destination): Promise<CommandOutcome> {
   const unknown: CommandOutcome = { outcome: "unknown", devices: 0, confirmed: 0, problems: [], error: CONNECTION_LOST.error };
+  if (!timeline.isLive) return { ...unknown, outcome: "rejected", error: REPLAY_WARNING };
   let response: Response;
   let data: unknown;
   try {
     response = await fetch(`/api/v1/commands/${encodeURIComponent(key)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value }),
+      body: JSON.stringify({ value, devices: destination?.devices, workspace_id: destination?.workspaceId }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     data = await response.json();

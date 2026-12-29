@@ -15,8 +15,8 @@ export interface TapEnd {
 
 export type ConnectionEnd = WidgetEnd | TapEnd;
 
-export const LINE_STYLES = ["solid", "dashed"] as const;
-export const ARROWS = ["none", "start", "end", "both"] as const;
+const LINE_STYLES = ["solid", "dashed"] as const;
+const ARROWS = ["none", "start", "end", "both"] as const;
 
 export const connectionFields = {
   label: text(),

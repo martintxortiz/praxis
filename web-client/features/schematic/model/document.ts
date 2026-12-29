@@ -1,14 +1,15 @@
 import type { SerializedDockview } from "dockview";
 import { clamp, isFiniteNumber, isRecord, isText, randomId, roundTo, uniqueById } from "../../../lib/values.ts";
 import { symbolLibrary } from "../symbols/library.ts";
-import { saveSymbol } from "../symbols/symbol.ts";
+import { saveSymbol, stepFrame } from "../symbols/symbol.ts";
 import { definitionOf, isWidgetKind, rectOf, type Widget, type WidgetKind } from "../widgets/registry.ts";
 import { symbolOf } from "../widgets/symbol.ts";
 import { areJoinable, connectionFields, connectionTest, dropBrokenConnections, isTap, type Connection, type ConnectionEnd } from "./connection.ts";
 import { isSameValue, readFields, savedFields } from "./fields.ts";
 import { SIDES, translate, unionRects, type Point } from "./geometry.ts";
-import { LIMITS } from "./style.ts";
-import { widgetEnd } from "./ports.ts";
+import { LIMITS, SIZE_LENGTH } from "./style.ts";
+import { STEP } from "./steps.ts";
+import { flowOf, widgetEnd } from "./ports.ts";
 
 export interface SchematicDocument {
   readonly widgets: readonly Widget[];
@@ -72,6 +73,7 @@ function readWidget(raw: unknown): Widget | null {
 function saveWidget(widget: Widget): Record<string, unknown> {
   const { id, kind, x, y, width, height } = widget;
   const { strokeWidth, symbolId, label, ...fields } = savedFields(definitionOf(kind).fields, widget);
+  if (widget.kind === "symbol") delete fields.embedded;
   const saved = { ...fields, id, x, y, width, height, borderWidth: strokeWidth };
   switch (widget.kind) {
     case "box":
@@ -82,7 +84,6 @@ function saveWidget(widget: Widget): Record<string, unknown> {
         kind: "asset",
         asset: symbolId,
         label,
-        embedded: undefined,
         symbol: widget.embedded ? saveSymbol(widget.embedded) : undefined,
       };
     case "channel":
@@ -136,17 +137,18 @@ export function createWidget(kind: WidgetKind, center: Point, values: Readonly<R
     ...readFields(definition.fields, { ...definition.initial, ...values }),
   } as Widget;
   const { width, height } = rectOf(widget);
-  return { ...widget, x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2) };
+  const flow = flowOf(widget);
+  return { ...widget, x: Math.round(center.x - width * flow.x), y: Math.round(center.y - height * flow.y) };
 }
 
 export function createSymbolWidget(symbolId: string, center: Point): Widget | null {
   const symbol = symbolLibrary.get(symbolId);
   if (!symbol) return null;
   const embedded = symbolLibrary.isCustom(symbolId) ? saveSymbol(symbol) : undefined;
-  return createWidget("symbol", center, { symbolId, embedded, ...symbol.size });
+  return createWidget("symbol", center, { symbolId, embedded, ...stepFrame(symbol, SIZE_LENGTH.md) });
 }
 
-const COLUMN_GAP = 10;
+const COLUMN_GAP = STEP;
 
 export function createChannelWidgets(channels: readonly { readonly key: string; readonly name: string }[], center: Point): Widget[] {
   let top: number | null = null;
@@ -217,9 +219,6 @@ export function moveWidgets(document: SchematicDocument, ids: ReadonlySet<string
   });
 }
 
-export const reverseConnections = (connections: readonly Connection[], ids: ReadonlySet<string>) =>
-  mapChanged(connections, (c) => (ids.has(c.id) ? { ...c, from: c.to, to: c.from, waypoints: c.waypoints?.toReversed() } : c));
-
 export const resetWaypoints = (connections: readonly Connection[], ids: ReadonlySet<string>) =>
   mapChanged(connections, (c) => (ids.has(c.id) && c.waypoints ? { ...c, waypoints: undefined } : c));
 
@@ -243,10 +242,11 @@ export function reorder(widgets: readonly Widget[], ids: ReadonlySet<string>, mo
 
 export function stackingOptions(widgets: readonly Widget[], ids: ReadonlySet<string>) {
   const isSelected = widgets.map((w) => ids.has(w.id));
-  const first = isSelected.indexOf(true);
+  const firstSelected = isSelected.indexOf(true);
+  const firstUnselected = isSelected.indexOf(false);
   return {
-    canRaise: first >= 0 && isSelected.indexOf(false, first) >= 0,
-    canLower: isSelected.lastIndexOf(true) > isSelected.indexOf(false) && isSelected.includes(false),
+    canRaise: firstSelected >= 0 && isSelected.indexOf(false, firstSelected) >= 0,
+    canLower: firstUnselected >= 0 && isSelected.lastIndexOf(true) > firstUnselected,
   };
 }
 

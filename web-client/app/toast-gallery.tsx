@@ -1,12 +1,10 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, onSettled, Show } from "solid-js";
 import type { TreeNode } from "@/components/tree/tree";
-import { COPY_BLOCKED } from "@/components/tree/tree-view";
 import { createDialog } from "@/components/ui/dialog";
-import { LoadError } from "@/components/ui/load-error";
-import { Loading } from "@/components/ui/loading";
+import { LoadError, LoadingState } from "@/components/ui/status";
 import { BUTTON } from "@/components/ui/styles";
-import { closeToast, showToast } from "@/components/ui/toast";
+import { COPY_BLOCKED, closeToast, showToast } from "@/components/ui/toast";
 import { CommandDialog } from "@/features/channels/command-dialog";
 import type { CommandOutcome, sendCommand } from "@/features/channels/commands";
 import { channelHistory } from "@/features/channels/history";
@@ -169,8 +167,15 @@ const SYMBOL_TOASTS: Buttons = {
 };
 
 const RECORDED: Source = {
-  ...{ device: "2000000101", name: "Pump A", isConnected: true, isDeleting: false, bytes: 48_000_000 },
-  ...{ samples: 1_200_000, events: 14, commands: 3, days: ["25 Dec 2026", "28 Dec 2026"] },
+  device: "2000000101",
+  name: "Pump A",
+  isConnected: true,
+  isDeleting: false,
+  bytes: 48_000_000,
+  samples: 1_200_000,
+  events: 14,
+  commands: 3,
+  days: ["25 Dec 2026", "28 Dec 2026"],
 };
 
 type OpenDialog =
@@ -183,7 +188,7 @@ export function Gallery() {
   const url = follow(telemetry.onStateChange, () => telemetry.url);
   const [dialog, open] = createDialog<OpenDialog>();
   const [isCrashed, setCrashed] = createSignal(false);
-  onCleanup(restoreConnection);
+  onSettled(() => restoreConnection);
 
   return (
     <div class="flex w-full max-w-4xl flex-col gap-6 p-6 text-[13px] text-neutral-200">
@@ -246,7 +251,7 @@ export function Gallery() {
           <LoadError what="channels" onRetry={() => answer(undefined)} />
         </Sample>
         <Sample label="Loading">
-          <Loading label="Loading" />
+          <LoadingState label="Loading" />
         </Sample>
       </Section>
 
@@ -257,6 +262,7 @@ export function Gallery() {
         {({ content, isOpen, close }) =>
           content.kind === "command" ? (
             <CommandDialog
+              devices={[{ value: "1000000001", label: "Pump A" }]}
               isOpen={isOpen()}
               onClose={close}
               commandKey={COMMAND}

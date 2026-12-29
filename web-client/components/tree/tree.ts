@@ -18,6 +18,7 @@ export interface TreeItem {
 
 export interface TreeNode extends TreeItem {
   readonly children: readonly TreeNode[];
+  readonly isSearchAncestor?: boolean;
 }
 
 export interface Tree {
@@ -50,8 +51,12 @@ export function ancestorsOf(tree: Tree, id: string): TreeNode[] {
   return parent ? [...ancestorsOf(tree, parent.id), parent] : [];
 }
 
-export const isWithin = (tree: Tree, id: string, ids: ReadonlySet<string>) =>
-  ids.has(id) || ancestorsOf(tree, id).some((ancestor) => ids.has(ancestor.id));
+export function isWithin(tree: Tree, id: string, ids: ReadonlySet<string>): boolean {
+  for (let current: string | undefined = id; current && current !== ROOT; current = tree.byId.get(current)?.parentId) {
+    if (ids.has(current)) return true;
+  }
+  return false;
+}
 
 export const topmost = (tree: Tree, ids: ReadonlySet<string>): TreeNode[] =>
   flatten(tree.roots).filter((node) => ids.has(node.id) && !isWithin(tree, node.parentId, ids));
@@ -85,7 +90,8 @@ export function searchTree(nodes: readonly TreeNode[], query: string, rootLabel 
       const texts = text.includes("/") ? names.flatMap((name) => [name, `${parentPath}/${name}`]) : names;
       if (texts.some((candidate) => candidate.toLowerCase().includes(text))) return [node];
       const children = search(node.children, `${parentPath}/${node.name}`);
-      return children.length > 0 ? [{ ...node, children }] : [];
+      // These folders give a result its path. Selecting them would include hidden siblings.
+      return children.length > 0 ? [{ ...node, children, isSearchAncestor: true }] : [];
     });
   return search(nodes, rootLabel && `/${rootLabel}`);
 }

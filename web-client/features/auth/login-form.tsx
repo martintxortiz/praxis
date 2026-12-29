@@ -1,10 +1,8 @@
 import { createSignal, onSettled } from "solid-js";
-import { DIALOG_FIELD, FOCUS_RING, INPUT } from "@/components/ui/styles";
+import { DIALOG_INPUT, FOCUS_RING } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 import { CONNECTION_LOST, errorMessage } from "@/lib/result";
 import { HOME } from "@/lib/routes";
-
-const FIELD = cn(DIALOG_FIELD, INPUT, "h-7");
 
 async function logIn(form: FormData): Promise<string | null> {
   try {
@@ -37,8 +35,8 @@ export function LoginForm() {
 
   return (
     <form method="post" onSubmit={(e) => void submit(e)} class="flex w-64 flex-col gap-2">
-      <input ref={(element) => (name = element)} name="name" aria-label="Name" placeholder="Name" autocomplete="username" required class={FIELD} />
-      <input name="password" type="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required class={FIELD} />
+      <input ref={(element) => (name = element)} name="name" aria-label="Name" placeholder="Name" autocomplete="username" required class={DIALOG_INPUT} />
+      <input name="password" type="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required class={DIALOG_INPUT} />
       <button
         type="submit"
         disabled={isBusy()}

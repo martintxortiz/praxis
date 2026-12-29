@@ -65,6 +65,12 @@ test("searching keeps the folders of what matches", () => {
   assert.deepEqual(ids(searchTree(tree.roots, "nothing")), []);
 });
 
+test("folders that only lead to a result are marked, so a bulk action leaves them out", () => {
+  const found = flatten(searchTree(tree.roots, "deep"));
+  assert.deepEqual(found.map((node) => Boolean(node.isSearchAncestor)), [true, true, false]);
+  assert.ok(flatten(searchTree(tree.roots, "tanks")).every((node) => !node.isSearchAncestor));
+});
+
 test("a drop reports the new order and which items changed folder", () => {
   assert.deepEqual(drop(["loose"], "lox", "after"), { parentId: "tanks", siblingIds: ["lox", "loose", "ch4", "inner"], movedIds: ["loose"] });
   assert.deepEqual(drop(["ch4"], "lox", "before"), { parentId: "tanks", siblingIds: ["ch4", "lox", "inner"], movedIds: [] });

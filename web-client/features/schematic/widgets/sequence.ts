@@ -1,12 +1,13 @@
 import { choice, text } from "../model/fields.ts";
 import { centerOf, type Point, type Rect } from "../model/geometry.ts";
+import { HALF_STEP, upToStep } from "../model/steps.ts";
 import { canvasColors, type SizePreset } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
-import { cardMetrics, drawCard, keepAboveMinimum, scaled, titledCardFields } from "./card.ts";
+import { cardMetrics, cardWidth, drawCard, gridHeight, keepAboveMinimum, scaled, titledCardFields, type TitledCardShape } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 import type { Painter } from "./painter.ts";
 
-export const SEQUENCE_STATES = ["paused", "running", "stopped"] as const;
+const SEQUENCE_STATES = ["paused", "running", "stopped"] as const;
 type SequenceState = (typeof SEQUENCE_STATES)[number];
 
 export const SEQUENCE_COLORS: Record<SequenceState, string> = { paused: "#d97706", running: "#4caf50", stopped: "#f84d4d" };
@@ -22,6 +23,7 @@ export const sequenceWidget = defineWidget({
     subtitle: text("system"),
     state: choice(SEQUENCE_STATES, "stopped"),
   },
+  initial: { fitsGrid: true },
 
   contentSize(w) {
     const m = sequenceMetrics(w.size);
@@ -29,13 +31,13 @@ export const sequenceWidget = defineWidget({
     const subtitle = w.showLabel ? Math.ceil(textWidth(w.subtitle, m.subtitleSize)) + 2 : 0;
     const min = minSizeOf(w);
     return {
-      width: Math.max(min.width, m.padX * 2 + Math.max(name, subtitle) + m.controlsGap + m.controlsWidth),
+      width: cardWidth(w, Math.max(min.width, m.padX * 2 + Math.max(name, subtitle) + m.controlsGap + m.controlsWidth)),
       height: min.height,
     };
   },
 
   minSize: minSizeOf,
-  afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf(after)),
+  afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf),
 
   draw(painter, w, rect) {
     const colors = canvasColors();
@@ -98,12 +100,13 @@ function sequenceMetrics(size: SizePreset) {
   };
 }
 
-function minSizeOf({ size, showLabel }: { readonly size: SizePreset; readonly showLabel: boolean }) {
+function minSizeOf({ size, fitsGrid, showLabel }: TitledCardShape) {
   const m = sequenceMetrics(size);
   const textHeight = showLabel ? m.subtitleHeight + m.rowGap + m.nameHeight : 0;
+  const height = m.padY * 2 + Math.max(textHeight, m.buttonSize);
   return {
     width: m.padX * 2 + m.linkSize + m.linkGap + scaled(44, size) + m.controlsGap + m.controlsWidth,
-    height: m.padY * 2 + Math.max(textHeight, m.buttonSize),
+    height: fitsGrid ? Math.max(gridHeight({ size, showLabel }), upToStep(height, HALF_STEP)) : height,
   };
 }
 

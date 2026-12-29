@@ -22,7 +22,6 @@ import { FOCUS_RING } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
 import { TREE_ROW, TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
-import { downloadText } from "@/lib/files";
 import { follow } from "@/lib/follow";
 import { parseJson, toggled } from "@/lib/values";
 import { assetDrag, findAssets, type Asset } from "../assets";
@@ -45,8 +44,9 @@ export function AssetsPanel(props: { view: EditorView }) {
   const [dialog, openDialog] = createDialog<SchematicSymbol | undefined>();
 
   const isSearching = () => query().trim() !== "";
-  const folders = createMemo(() => [...findAssets(type, symbols(), query())]);
-  const folderNames = createMemo(() => [...findAssets(type, symbols()).keys()]);
+  const allFolders = createMemo(() => findAssets(type, symbols()));
+  const folders = createMemo(() => (isSearching() ? [...findAssets(type, symbols(), query())] : [...allFolders()]));
+  const folderNames = () => [...allFolders().keys()];
   const hasOpenFolder = () => folderNames().some((name) => !closedFolders().has(name));
 
   const importFiles = async (files: FileList) => showToast(importToast(await importSymbols([...files])));
@@ -158,6 +158,8 @@ export function AssetsPanel(props: { view: EditorView }) {
   );
 }
 
+const DRAG_IMAGE_DISTANCE = 16;
+
 function AssetTile(props: { asset: Asset; onAdd: () => void; onEdit: (symbol: SchematicSymbol) => void }) {
   const { kind, name, symbol } = untrack(() => props.asset);
   const tile = () => (
@@ -169,6 +171,8 @@ function AssetTile(props: { asset: Asset; onAdd: () => void; onEdit: (symbol: Sc
         if (!e.dataTransfer) return;
         assetDrag.write(e.dataTransfer, { kind, symbolId: symbol?.id });
         e.dataTransfer.effectAllowed = "copy";
+        // Next to the pointer, the picture does not cover the place where the part will land.
+        e.dataTransfer.setDragImage(e.currentTarget, -DRAG_IMAGE_DISTANCE, -DRAG_IMAGE_DISTANCE);
       }}
       class={cn(
         "flex w-16 cursor-grab flex-col items-center gap-1 rounded-[2px] px-1 py-1 text-neutral-400 select-none hover:bg-surface-hover hover:text-neutral-200 active:cursor-grabbing",
@@ -182,11 +186,11 @@ function AssetTile(props: { asset: Asset; onAdd: () => void; onEdit: (symbol: Sc
     </button>
   );
   return (
-    <Show when={symbol} keyed fallback={tile()}>
-      {(symbol) => (
+    <Show when={symbol} fallback={tile()}>
+      {(current) => (
         <ContextMenu>
           <ContextMenu.Trigger>{tile()}</ContextMenu.Trigger>
-          <SymbolMenu symbol={symbol} onEdit={() => props.onEdit(symbol)} />
+          <SymbolMenu symbol={current()} onEdit={() => props.onEdit(current())} />
         </ContextMenu>
       )}
     </Show>
@@ -209,6 +213,12 @@ const SymbolMenu = (props: { symbol: SchematicSymbol; onEdit: () => void }) => (
     </Show>
   </MenuPopup>
 );
+
+function downloadText(filename: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  Object.assign(document.createElement("a"), { href: url, download: filename }).click();
+  URL.revokeObjectURL(url);
+}
 
 const exportSymbols = (filename: string, symbols: readonly SchematicSymbol[]) =>
   downloadText(`${filename}.json`, saveSymbolFile(symbols), "application/json");

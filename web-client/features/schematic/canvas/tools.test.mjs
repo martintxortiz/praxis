@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SchematicEditor } from "../editing/editor.ts";
+import { snapToGrid } from "../model/steps.ts";
 import { CanvasView } from "./canvas-view.ts";
+import { placeReadout } from "./draw.ts";
 import { press } from "./tools.ts";
 
 globalThis.window = new EventTarget();
 globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
 
 const NO_KEYS = { shiftKey: false, ctrlKey: false, metaKey: false, altKey: false };
 const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
@@ -62,7 +65,8 @@ test("a widget stays where it was shown when the button is released", () => {
   }
 });
 
-test("what is lined up stays lined up when the pointer trembles, and lets go when it moves on", () => {
+test("what is lined up stays lined up when the pointer trembles, and lets go when it moves on", (t) => {
+  t.mock.method(snapToGrid, "isOn", () => false);
   const canvas = open([box("a", 100, 100), box("b", 300, 200)]);
   canvas.down(150, 130);
   canvas.move(180, 226);
@@ -71,6 +75,44 @@ test("what is lined up stays lined up when the pointer trembles, and lets go whe
   assert.equal(canvas.positionOf("a")[1], 200);
   canvas.move(180, 220);
   assert.equal(canvas.positionOf("a")[1], 190);
+});
+
+test("grid snapping puts moves, nudges, resizes, and new connections on steps, and Alt turns it off", () => {
+  const canvas = open([box("a", 100, 100, { width: 120, height: 160 }), box("b", 300, 120, { width: 120, height: 160 })]);
+  canvas.down(160, 180);
+  canvas.move(174, 187);
+  assert.deepEqual(canvas.positionOf("a"), [120, 100]);
+  canvas.move(174, 187, { altKey: true });
+  assert.deepEqual(canvas.positionOf("a"), [114, 107]);
+  canvas.up();
+  assert.deepEqual(canvas.positionOf("a"), [114, 107]);
+
+  // Nudging from an off-grid position lands on the next grid line.
+  canvas.view.nudge("x", 1);
+  canvas.view.nudge("y", -1);
+  assert.deepEqual(canvas.positionOf("a"), [120, 100]);
+
+  // Starting a line anywhere on a free side connects to the matching grid spot across from it.
+  canvas.editor.select(new Set());
+  canvas.down(240, 142);
+  canvas.move(300, 143);
+  canvas.up();
+  const [first] = canvas.editor.getState().document.connections;
+  assert.deepEqual(canvas.routeOf(first.id), [
+    [240, 140],
+    [300, 140],
+  ]);
+
+  // Resizing keeps existing pipes at the same world position.
+  canvas.select("a");
+  canvas.down(240, 260);
+  canvas.move(240, 303);
+  canvas.up();
+  assert.equal(canvas.editor.layout.placed.get("a").rect.height, 200);
+  assert.deepEqual(canvas.routeOf(first.id), [
+    [240, 140],
+    [300, 140],
+  ]);
 });
 
 test("a click with an unsteady hand changes nothing", () => {
@@ -166,4 +208,44 @@ test("a line shaped by hand keeps its shape when its widget moves past the first
   assert.deepEqual(canvas.routeOf("c"), shape(226, 15));
   canvas.editor.reconnect("c", "from", at("a", "top"));
   assert.equal(canvas.editor.selectedConnections[0].waypoints, undefined);
+});
+
+test("the view scrolls after a drag that leaves it, and the widget stays under the pointer", (t) => {
+  t.mock.method(snapToGrid, "isOn", () => false);
+  const canvas = open([box("a", 100, 100)]);
+  canvas.view.size = { width: 800, height: 600 };
+  const frames = [];
+  t.mock.method(globalThis, "requestAnimationFrame", (run) => frames.push(run));
+  canvas.down(150, 130);
+  canvas.move(840, 130);
+  const [before] = canvas.positionOf("a");
+  assert.match(canvas.view.readout.text, new RegExp(`^X ${before}\\b`));
+  for (const run of frames.splice(0)) run(performance.now() + 50);
+  const { x, y } = canvas.view.viewport;
+  assert.ok(x < 0);
+  assert.equal(y, 0);
+  assert.ok(Math.abs(canvas.positionOf("a")[0] - (before - x)) <= 1);
+  canvas.up();
+  assert.equal(canvas.view.readout, null);
+  const stopped = canvas.view.viewport;
+  for (const run of frames.splice(0)) run(performance.now() + 100);
+  assert.equal(canvas.view.viewport, stopped);
+});
+
+test("the drag readout sits horizontally centered below the item, and flips above near the bottom edge", () => {
+  const badge = { width: 80, height: 20 };
+  const canvasSize = { width: 500, height: 400 };
+  const viewport = { x: 0, y: 0, scale: 1 };
+
+  const below = placeReadout({ x: 100, y: 100, width: 120, height: 60 }, badge, viewport, canvasSize);
+  assert.deepEqual(below, { x: 120, y: 170 });
+
+  const above = placeReadout({ x: 100, y: 330, width: 120, height: 60 }, badge, viewport, canvasSize);
+  assert.deepEqual(above, { x: 120, y: 300 });
+
+  const clampedLeft = placeReadout({ x: 0, y: 100, width: 20, height: 60 }, badge, viewport, canvasSize);
+  assert.deepEqual(clampedLeft, { x: 4, y: 170 });
+
+  const zoomed = placeReadout({ x: 100, y: 50, width: 50, height: 40 }, badge, { x: 20, y: 10, scale: 2 }, canvasSize);
+  assert.deepEqual(zoomed, { x: 230, y: 200 });
 });

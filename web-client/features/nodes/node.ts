@@ -5,18 +5,20 @@ export type DataType = (typeof DATA_TYPES)[number];
 export type Priority = (typeof PRIORITIES)[number];
 
 export type TreeName = keyof typeof LEAF_TYPES;
+export const TREE_NAMES = Object.keys(LEAF_TYPES) as readonly TreeName[];
 export type LeafType<T extends TreeName = TreeName> = (typeof LEAF_TYPES)[T][number];
 export type NodeType = LeafType | "GROUP";
 
 export interface Node<T extends TreeName = TreeName> {
   readonly id: string;
+  readonly updatedAt: string;
   readonly parentId: string | null;
   readonly type: LeafType<T> | "GROUP" | "ROOT";
   readonly name: string;
   readonly key: string;
   readonly unit: string;
   readonly dataType: DataType | null;
-  readonly hasDevice: boolean;
+  readonly deviceIds: readonly string[];
   readonly priority: Priority;
   readonly description: string;
 }
@@ -35,7 +37,7 @@ export const isChannelType = (type: unknown): type is LeafType<"Channels"> => LE
 export const hasUnit = (type: unknown, dataType: DataType) =>
   isChannelType(type) && type !== "COMMAND" && (dataType === "float" || dataType === "int");
 export const isDataType = (type: unknown): type is DataType => DATA_TYPES.some((other) => other === type);
-export const isPriority = (priority: unknown): priority is Priority => PRIORITIES.some((other) => other === priority);
+const isPriority = (priority: unknown): priority is Priority => PRIORITIES.some((other) => other === priority);
 export const isLeaf = <T extends TreeName>(node: Node<T>): node is Leaf<T> => node.type !== "ROOT" && node.type !== "GROUP";
 
 export const channelKey = (channel: Pick<Node, "id" | "key">) => channel.key || channel.id;
@@ -44,8 +46,19 @@ export const canSend = (node: Node): node is Node & { readonly dataType: DataTyp
   node.type === "COMMAND" && node.dataType !== null && node.key !== "";
 export const isSwitch = (node: Node) => canSend(node) && node.dataType === "bool";
 
-export const readbackKey = (nodes: readonly Node[], command: Pick<Node, "key">) =>
-  nodes.find((node) => node.type === "DATA" && command.key.endsWith("_cmd") && node.key === command.key.replace(/_cmd$/, "_state"))?.key;
+export function commandDevices(command: Node, devices: readonly Node<"Devices">[]) {
+  const ids = new Set(command.deviceIds);
+  return devices.filter((node) => node.type === "DEVICE" && ids.has(node.key)).map(({ key, name }) => ({
+    value: key,
+    label: name.includes(key) ? name : `${key} · ${name}`,
+  }));
+}
+
+export function readbackKey(nodes: readonly Node[], command: Pick<Node, "key">): string | undefined {
+  if (!command.key.endsWith("_cmd")) return undefined;
+  const expected = `${command.key.slice(0, -4)}_state`;
+  return nodes.find((node) => node.type === "DATA" && node.key === expected)?.key;
+}
 
 export const toChannelKey = (text: string) => text.replace(/\s+/g, "_").replace(/[^A-Za-z0-9_]/g, "");
 export const isChannelKey = (key: unknown): key is string => typeof key === "string" && CHANNEL_KEY.test(key);
@@ -63,18 +76,30 @@ export function readNodes<T extends TreeName>(raw: unknown, tree: T): Node<T>[] 
     const textOf = (value: unknown) => (isText(value) ? value : "");
     byId.set(id, {
       id,
+      updatedAt: textOf(item.updated_at),
       parentId,
       type,
       name,
       key: textOf(key),
       unit: textOf(unit),
       dataType: isChannelType(type) && isDataType(dataType) ? dataType : null,
-      hasDevice: Array.isArray(devices) && devices.length > 0,
+      deviceIds: Array.isArray(devices) ? devices.filter(isText) : [],
       priority: isPriority(priority) ? priority : "normal",
       description: textOf(description),
     });
   }
   return [...byId.values()];
+}
+
+// Older databases may hold one key twice. A reading has no unit until both channels agree.
+export function unitsByKey(channels: readonly Node[]): ReadonlyMap<string, string> {
+  const units = new Map<string, string>();
+  for (const channel of channels) {
+    const key = channelKey(channel);
+    const known = units.get(key);
+    units.set(key, known === undefined || known === channel.unit ? channel.unit : "");
+  }
+  return units;
 }
 
 interface ArchivePlan {

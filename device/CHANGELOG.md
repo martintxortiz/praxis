@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Every frame says when it was sent, so that Praxis can show the latency of a channel. An older API ignores it.
+
 ## 0.2.0
 
 The API has to have the same version of this repository, because `push_batch` sends a new kind of message.

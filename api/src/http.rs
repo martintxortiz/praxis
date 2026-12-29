@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use axum::{
-    Json as JsonBody,
     extract::{FromRequest, FromRequestParts, Request, rejection},
     http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
@@ -46,7 +45,7 @@ impl IntoResponse for ApiError {
         struct Body {
             detail: String,
         }
-        (self.status, JsonBody(Body { detail: self.detail })).into_response()
+        (self.status, Json(Body { detail: self.detail })).into_response()
     }
 }
 
@@ -63,6 +62,12 @@ impl From<sqlx::Error> for ApiError {
 #[derive(FromRequest)]
 #[from_request(via(axum::Json), rejection(ApiError))]
 pub struct Json<T>(pub T);
+
+impl<T: Serialize> IntoResponse for Json<T> {
+    fn into_response(self) -> Response {
+        axum::Json(self.0).into_response()
+    }
+}
 
 #[derive(FromRequestParts)]
 #[from_request(via(axum::extract::Path), rejection(ApiError))]
@@ -123,4 +128,29 @@ pub async fn finish(request: Request, next: Next) -> Response {
         tracing::error!("A request stopped: {error}");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong in the API").into_response()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pages_of_praxis_are_accepted() {
+        let check = |origin: Option<&'static str>, forwarded: Option<&'static str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, "api:8000".parse().unwrap());
+            for (name, value) in [("origin", origin), ("x-forwarded-host", forwarded)] {
+                if let Some(value) = value {
+                    headers.insert(name, value.parse().unwrap());
+                }
+            }
+            is_own_page(&headers)
+        };
+        assert!(check(Some("http://API:8000"), None));
+        assert!(check(Some("https://praxis.example.com"), Some("praxis.example.com")));
+        for origin in [None, Some("null"), Some("https://evil.example"), Some("https://"), Some("")] {
+            assert!(!check(origin, Some("praxis.example.com")), "{origin:?}");
+        }
+        assert!(!check(Some("https://"), Some("")));
+    }
 }

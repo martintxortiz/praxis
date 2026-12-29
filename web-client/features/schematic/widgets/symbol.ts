@@ -1,15 +1,16 @@
 import { isFiniteNumber, roundTo } from "../../../lib/values.ts";
-import { color, flag, number, text, type Field } from "../model/fields.ts";
-import { OUTWARD, centerOf, type Rect, type Size } from "../model/geometry.ts";
-import { COLORS, LIMITS, SIZES, type SizePreset } from "../model/style.ts";
+import { color, flag, number, point, text, type Field } from "../model/fields.ts";
+import { LENGTH, OUTWARD, SIDES, axisOfDirection, centerOf, samePoint, type Point, type Rect, type Side, type Size } from "../model/geometry.ts";
+import { STEP, toStep } from "../model/steps.ts";
+import { COLORS, LIMITS, SIZES, SIZE_LENGTH, STATE_COLORS, type SizePreset } from "../model/style.ts";
 import { symbolLibrary } from "../symbols/library.ts";
-import { readSymbol, type SchematicSymbol } from "../symbols/symbol.ts";
+import { REFERENCE_SIZE, readSymbol, stepFrame, type SchematicSymbol } from "../symbols/symbol.ts";
 import type { Matrix, SvgDrawing, SvgShape } from "../symbols/svg.ts";
 import { commandFields, reportedState, toggleRequest } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 import { labelFields, outsideLabel } from "./outside-label.ts";
+import { activeRule, rulesField } from "./rules.ts";
 
-const VALVE_COLORS = { open: "#4caf50", closed: "#f84d4d" };
 const MIN_SIDE = LIMITS.widgetSize[0];
 
 const PRESET_LENGTH: Record<SizePreset, number> = { xs: 24, sm: 32, md: 40, lg: 56, xl: 72 };
@@ -32,12 +33,15 @@ export const symbolWidget = defineWidget({
     embedded: embeddedSymbol,
     width: number(40, LIMITS.widgetSize),
     height: number(40, LIMITS.widgetSize),
+    // Symbols that were saved before the grid have none, and keep the frame they had.
+    flow: point(6),
     rotation: rotationField,
     mirror: flag(false),
     ...commandFields,
     fillColor: color(null),
     strokeColor: color(COLORS.line),
     strokeWidth: optionalStrokeWidth,
+    ...rulesField,
   },
   locksAspect: true,
 
@@ -48,29 +52,61 @@ export const symbolWidget = defineWidget({
   afterEdit(before, after, patch) {
     const symbol = symbolOf(after);
     if (!symbol) return {};
-    const preset = SIZES.find((size) => size === patch.size) ?? (before.rotation !== after.rotation ? symbolPreset(before) : null);
-    const isQuarterTurn = before.rotation % 90 === 0 && after.rotation % 90 === 0 && (after.rotation - before.rotation) % 180 !== 0;
-    const { width, height } = preset
-      ? symbolSize(symbol, preset, after.rotation)
-      : isQuarterTurn
-        ? { width: after.height, height: after.width }
-        : after;
-    const isAutomatic = patch.strokeWidth !== undefined && after.strokeWidth === defaultStrokeWidth({ ...after, width, height }, symbol);
+    const chosen = SIZES.find((size) => size === patch.size);
+    const preset = chosen ?? (before.rotation !== after.rotation ? symbolPreset(before) : null);
+    const isUpright = before.rotation % 90 === 0 && after.rotation % 90 === 0;
+    const isQuarterTurn = isUpright && (after.rotation - before.rotation) % 180 !== 0;
+    // A symbol takes its frame on the grid as soon as its size is chosen.
+    const frame = preset ? symbolFrame(symbol, preset, after.rotation, chosen !== undefined || after.flow !== null) : null;
+    const { width, height, flow } = frame ?? { ...(isQuarterTurn ? { width: after.height, height: after.width } : after), flow: after.flow };
+    const next = { ...after, width, height, flow };
+    const isAutomatic = patch.strokeWidth !== undefined && after.strokeWidth === defaultStrokeWidth(next, symbol);
     const strokeWidth = isAutomatic ? null : after.strokeWidth;
-    if (width === after.width && height === after.height) return { strokeWidth };
-    const center = centerOf(after);
-    return { strokeWidth, width, height, x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2) };
+    const isReshaped = width !== before.width || height !== before.height || after.rotation !== before.rotation || after.mirror !== before.mirror;
+    if (!isReshaped) return { strokeWidth, flow };
+    // The crossing of the pipes stays in place, so that the pipes stay straight.
+    const crossing = isUpright ? crossingOf : () => ({ x: 0.5, y: 0.5 });
+    const from = crossing(before),
+      to = crossing(next);
+    return {
+      strokeWidth,
+      flow,
+      width,
+      height,
+      x: Math.round(before.x + before.width * from.x - width * to.x),
+      y: Math.round(before.y + before.height * from.y - height * to.y),
+    };
+  },
+
+  fitToSteps(w, { width, height }) {
+    const symbol = symbolOf(w);
+    if (!symbol) return { width, height };
+    const natural = rotatedSize(stepFrame(symbol, REFERENCE_SIZE), w.rotation);
+    const length = (Math.max(width, height) * REFERENCE_SIZE) / Math.max(natural.width, natural.height);
+    return rotatedFrame(stepFrame(symbol, Math.max(STEP, toStep(length, STEP))), w.rotation);
   },
 
   portRadius: (w) => (symbolOf(w)?.circularPorts ? Infinity : 0),
 
-  portPosition(w, side) {
+  portPosition: (w, side) => (OUTWARD[side].x !== 0 ? crossingOf(w).y : crossingOf(w).x),
+  // The frame of a symbol on the grid may be larger than its drawing. The pipes go on until the drawing.
+  portInset(w, side) {
     const symbol = symbolOf(w);
-    if (!symbol || w.rotation % 90 !== 0) return 0.5;
-    let { x, y } = symbol.flow;
-    if (w.mirror) x = 1 - x;
-    for (let angle = 0; angle < w.rotation; angle += 90) [x, y] = [1 - y, x];
-    return OUTWARD[side].x !== 0 ? y : x;
+    if (!symbol || !w.flow || w.rotation % 90 !== 0) return 0;
+    const out = ownDirection(w, side);
+    const axis = axisOfDirection(out);
+    const isEnd = out[axis] > 0;
+    const strokeWidth = symbolStrokeWidth(w);
+    const { bounds } = symbol.drawing;
+    const { scale, pivot } = fitSymbol(symbol, w, w.rotation, strokeWidth, w.flow);
+    const room = rotatedSize(w, w.rotation)[LENGTH[axis]] * (isEnd ? 1 - w.flow[axis] : w.flow[axis]);
+    const reach = isEnd ? bounds[axis] + bounds[LENGTH[axis]] - pivot[axis] : pivot[axis] - bounds[axis];
+    return Math.max(0, room - reach * scale - strokeWidth / 2);
+  },
+  pipeSides(w) {
+    const alignment = w.rotation % 90 === 0 ? symbolOf(w)?.alignment : undefined;
+    const own: readonly Side[] | null = alignment === "axis" ? ["left", "right"] : alignment === "corner" ? ["right", "bottom"] : null;
+    return own ? SIDES.filter((side) => own.some((other) => samePoint(OUTWARD[other], ownDirection(w, side)))) : SIDES;
   },
 
   controls(w, rect) {
@@ -81,13 +117,16 @@ export const symbolWidget = defineWidget({
     const symbol = symbolOf(w);
     if (!symbol) return;
     const isOpen = isValve(w) ? reportedState(w) : undefined;
+    const rule = activeRule(w);
     drawSymbol(painter.ctx, symbol, rect, {
       rotation: w.rotation + (isOpen === false ? 90 : 0),
       mirror: w.mirror,
-      fillColor: w.fillColor,
-      strokeColor: w.strokeColor,
+      // A symbol without closed shapes has no area for the color of a state, so a rule fills the space behind its lines.
+      fillColor: symbol.drawing.shapes.some(isOutline) ? w.fillColor : (rule?.fillColor ?? w.fillColor),
+      strokeColor: rule?.strokeColor ?? w.strokeColor,
       strokeWidth: symbolStrokeWidth(w),
-      stateColor: isOpen === undefined ? null : isOpen ? VALVE_COLORS.open : VALVE_COLORS.closed,
+      flow: w.flow ?? symbol.flow,
+      stateColor: rule?.fillColor ?? (isOpen === undefined ? null : isOpen ? STATE_COLORS.on : STATE_COLORS.off),
     });
   },
   outsideLabel,
@@ -100,17 +139,35 @@ interface SymbolSource {
 
 interface SymbolShape extends SymbolSource, Size {
   readonly rotation: number;
+  readonly flow: Point | null;
 }
 
 export const symbolOf = (w: SymbolSource) => w.embedded ?? symbolLibrary.get(w.symbolId);
 export const isValve = (w: SymbolSource) => symbolOf(w)?.interactiveState === "valve";
+
+// The direction of a side before the symbol was mirrored and turned.
+function ownDirection(w: { readonly rotation: number; readonly mirror: boolean }, side: Side): Point {
+  let { x, y } = OUTWARD[side];
+  for (let angle = 0; angle < w.rotation; angle += 90) [x, y] = [y, 0 - x];
+  return { x: w.mirror ? 0 - x : x, y };
+}
+
+// Where the pipes cross in the turned symbol, as a fraction of its size.
+function crossingOf(w: SymbolShape & { readonly mirror: boolean }): Point {
+  const flow = w.flow ?? symbolOf(w)?.flow;
+  if (!flow || w.rotation % 90 !== 0) return { x: 0.5, y: 0.5 };
+  let { x, y } = flow;
+  if (w.mirror) x = 1 - x;
+  for (let angle = 0; angle < w.rotation; angle += 90) [x, y] = [1 - y, x];
+  return { x, y };
+}
 
 export function symbolPreset(w: SymbolShape): SizePreset | null {
   const symbol = symbolOf(w);
   if (!symbol) return null;
   return (
     SIZES.find((preset) => {
-      const size = symbolSize(symbol, preset, w.rotation);
+      const size = symbolFrame(symbol, preset, w.rotation, w.flow !== null);
       return size.width === w.width && size.height === w.height;
     }) ?? null
   );
@@ -121,15 +178,23 @@ export function symbolStrokeWidth(w: SymbolShape & { readonly strokeWidth: numbe
   return w.strokeWidth ?? (symbol ? defaultStrokeWidth(w, symbol) : 0);
 }
 
-function symbolSize(symbol: SchematicSymbol, preset: SizePreset, rotation: number): Size {
-  const roundToEven = (length: number) => Math.max(MIN_SIDE, Math.round(length / 2) * 2);
-  const scale = PRESET_LENGTH[preset] / PRESET_LENGTH.md;
-  const outline = rotatedSize({ width: roundToEven(symbol.size.width * scale), height: roundToEven(symbol.size.height * scale) }, rotation);
-  return { width: roundToEven(outline.width), height: roundToEven(outline.height) };
+const roundToEven = (length: number) => Math.max(MIN_SIDE, Math.round(length / 2) * 2);
+
+type Frame = Size & { readonly flow: Point | null };
+
+function rotatedFrame({ width, height, flow }: Frame, rotation: number): Frame {
+  const outline = rotatedSize({ width, height }, rotation);
+  return { width: roundToEven(outline.width), height: roundToEven(outline.height), flow };
 }
 
-function defaultStrokeWidth({ width, height, rotation }: Size & { readonly rotation: number }, symbol: SchematicSymbol) {
-  const natural = rotatedSize(symbol.size, rotation);
+function symbolFrame(symbol: SchematicSymbol, preset: SizePreset, rotation: number, isOnGrid: boolean): Frame {
+  if (isOnGrid) return rotatedFrame(stepFrame(symbol, SIZE_LENGTH[preset]), rotation);
+  const scale = PRESET_LENGTH[preset] / PRESET_LENGTH.md;
+  return rotatedFrame({ width: roundToEven(symbol.size.width * scale), height: roundToEven(symbol.size.height * scale), flow: null }, rotation);
+}
+
+function defaultStrokeWidth({ width, height, rotation, flow }: Frame & { readonly rotation: number }, symbol: SchematicSymbol) {
+  const natural = rotatedSize(flow ? stepFrame(symbol, REFERENCE_SIZE) : symbol.size, rotation);
   return roundTo((symbol.defaultStrokeWidth * Math.max(width, height)) / Math.max(natural.width, natural.height), 2);
 }
 
@@ -173,13 +238,14 @@ function drawSymbol(
     fillColor: string | null;
     strokeColor: string;
     strokeWidth: number;
+    flow: Point;
     stateColor: string | null;
   },
 ) {
   const { strokeWidth } = style;
   const { shapes, bounds } = symbol.drawing;
-  const { scale, pivot, offset } = fitSymbol(symbol, rect, style.rotation, strokeWidth);
-  if (scale <= 0) return;
+  const { scale, pivot, offset } = fitSymbol(symbol, rect, style.rotation, strokeWidth, style.flow);
+  if (!Number.isFinite(scale) || scale <= 0) return;
 
   const inShape = (shape: SvgShape, draw: (path: Path2D, shapeScale: number) => void) => {
     ctx.save();
@@ -249,7 +315,7 @@ function drawSymbol(
   ctx.restore();
 }
 
-function fitSymbol(symbol: SchematicSymbol, rect: Rect, rotation: number, strokeWidth: number) {
+function fitSymbol(symbol: SchematicSymbol, rect: Size, rotation: number, strokeWidth: number, flow: Point) {
   const { bounds } = symbol.drawing;
   if (rotation % 90 !== 0) {
     const outline = rotatedSize(bounds, rotation);
@@ -258,7 +324,6 @@ function fitSymbol(symbol: SchematicSymbol, rect: Rect, rotation: number, stroke
   }
 
   const { width, height } = rotatedSize(rect, rotation);
-  const { flow } = symbol;
   const pivot = symbol.flowOrigin ?? centerOf(bounds);
   const fit = (room: number, length: number) => (length > 1e-6 ? Math.max(0, room - strokeWidth / 2) / length : Infinity);
   return {

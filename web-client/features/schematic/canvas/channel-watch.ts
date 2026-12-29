@@ -1,6 +1,6 @@
 import { channelHistory } from "../../channels/history.ts";
-import { telemetry } from "../../channels/telemetry.ts";
-import { TIME_RANGES } from "../widgets/chart.ts";
+import { shown } from "../../channels/shown.ts";
+import { fixedSpan, isOpen, openRange } from "../widgets/chart-time.ts";
 import type { Widget } from "../widgets/registry.ts";
 import { sourcesOf, staleMs } from "../widgets/source.ts";
 
@@ -12,24 +12,27 @@ export class ChannelWatch {
     this.redraw = redraw;
   }
 
-  update(widgets: readonly Widget[]) {
-    const shown = new Map<string, () => () => void>();
+  update(widgets: readonly Widget[], liveRanges: readonly number[] = []) {
+    const wanted = new Map<string, () => () => void>();
     for (const w of widgets) {
       for (const source of sourcesOf(w)) {
         const { channel } = source;
+        // Charts use the same freshness check as values, even when their plot loads a different range.
+        wanted.set(`${channel} stale ${source.staleAfter}`, () => shown.subscribe(channel, this.redraw, staleMs(source)));
         if (w.kind === "chart") {
-          const range = TIME_RANGES[w.timeRange];
-          shown.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
-        } else {
-          shown.set(`${channel} stale ${source.staleAfter}`, () => telemetry.subscribe(channel, this.redraw, staleMs(source)));
+          const span = fixedSpan(w);
+          const sliding = [w.timeRange * 1000, ...(w.hasFixedTime ? [] : liveRanges)];
+          for (const range of !span ? sliding : isOpen(span) ? [openRange(span)] : []) {
+            wanted.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
+          }
         }
       }
     }
-    for (const [key, subscribe] of shown) {
+    for (const [key, subscribe] of wanted) {
       if (!this.subscriptions.has(key)) this.subscriptions.set(key, subscribe());
     }
     for (const [key, unsubscribe] of this.subscriptions) {
-      if (shown.has(key)) continue;
+      if (wanted.has(key)) continue;
       unsubscribe();
       this.subscriptions.delete(key);
     }

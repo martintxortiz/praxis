@@ -1,7 +1,9 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from "solid-js";
 import { rowAfterKey } from "@/components/tree/tree";
-import { formatTelemetry, telemetry } from "@/features/channels/telemetry";
+import { shown } from "@/features/channels/shown";
+import { formatTelemetry } from "@/features/channels/telemetry";
 import { channelUnits } from "@/features/channels/units";
+import { visibilityInterval } from "@/lib/follow";
 import { toggled } from "@/lib/values";
 import { editorState } from "../editor-state";
 import { isTap, type ConnectionEnd } from "../model/connection";
@@ -10,11 +12,16 @@ import { boundsOf, type Rect } from "../model/geometry";
 import type { CanvasView } from "./canvas-view";
 import { channelReading } from "../widgets/channel";
 import type { Widget } from "../widgets/registry";
+import { activeRule } from "../widgets/rules";
 import { isStale, sourcesOf } from "../widgets/source";
 import { controlsOf } from "./pick";
 
 const MAX_LISTED = 500;
 const READINGS_INTERVAL_MS = 2000;
+const subscribeReadings = visibilityInterval(READINGS_INTERVAL_MS);
+const [readingsTick, setReadingsTick] = createSignal(0);
+let readers = 0;
+let stopReadings: (() => void) | undefined;
 
 export function CanvasContents(props: { view: CanvasView }) {
   const isEditing = editorState(
@@ -67,12 +74,16 @@ function Controls(props: { view: CanvasView }) {
 }
 
 export function createReadingsTick(): Accessor<number> {
-  const [tick, setTick] = createSignal(0);
   onSettled(() => {
-    const timer = setInterval(() => setTick((count) => count + 1), READINGS_INTERVAL_MS);
-    return () => clearInterval(timer);
+    if (readers++ === 0) stopReadings = subscribeReadings(() => setReadingsTick((count) => count + 1));
+    return () => {
+      if (--readers === 0) {
+        stopReadings?.();
+        stopReadings = undefined;
+      }
+    };
   });
-  return tick;
+  return readingsTick;
 }
 
 export function Readings(props: { widgets: readonly Widget[] }) {
@@ -84,8 +95,9 @@ export function Readings(props: { widgets: readonly Widget[] }) {
         sourcesOf(widget).map((source) => {
           const isUnclear = (widget.kind === "chart" && widget.curves.length > 1) || !widget.label;
           const name = [widget.label, isUnclear ? source.name || source.channel : ""].filter(Boolean).join(", ");
-          const value = widget.kind === "channel" ? channelReading(widget) : formatTelemetry(telemetry.latest(source.channel));
-          return `${name}: ${value} ${channelUnits.get(source.channel)}${isStale(source) ? " (stale)" : ""}`;
+          const ruleText = "rules" in widget ? activeRule(widget)?.text : "";
+          const value = widget.kind === "channel" ? channelReading(widget) : formatTelemetry(shown.latest(source.channel));
+          return `${name}: ${ruleText || `${value} ${channelUnits.get(source.channel)}`}${isStale(source) ? " (stale)" : ""}`;
         }),
       )
       .slice(0, MAX_LISTED);

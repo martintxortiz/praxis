@@ -1,4 +1,4 @@
-import { telemetry } from "../../channels/telemetry.ts";
+import { shown } from "../../channels/shown.ts";
 import { text } from "../model/fields.ts";
 import { isStale, sourceFields, type Source } from "./source.ts";
 
@@ -13,7 +13,7 @@ export interface CommandRequest {
 }
 
 export function reportedState({ channel }: { readonly channel: string }): boolean | undefined {
-  const value = channel ? telemetry.latest(channel) : undefined;
+  const value = channel ? shown.latest(channel) : undefined;
   return typeof value === "boolean" ? value : undefined;
 }
 
