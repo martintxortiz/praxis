@@ -1,7 +1,7 @@
 import { clamp } from "../../../lib/values.ts";
 import { ChannelHistory, channelHistory, CLOCK_JUMP_MS, STEPS, type TimeSpan } from "../../channels/history.ts";
 import { SpanLoader } from "../../channels/span-loader.ts";
-import { timeline } from "../../timeline/timeline.ts";
+import { UTC, type Timeline } from "../../timeline/timeline.ts";
 import { pointInRect, type Point } from "../model/geometry.ts";
 import { LIMITS } from "../model/style.ts";
 import type { PlacedPlot } from "./plot.ts";
@@ -13,7 +13,6 @@ const LOAD_DELAY_MS = 150;
 const LOAD_MARGIN = 0.5;
 const MAX_LOAD_MARGIN = 4;
 const REPLAY_AHEAD_MS = 10_000;
-const STICKS_TO_NOW = 0.02;
 const KEPT_LIVE_RANGES = 2;
 const MIN_WINDOW_MS = 1000;
 // The last samples of a fixed window may arrive this long after its end.
@@ -49,7 +48,7 @@ export class ChartTime {
   measured: TimeSpan | null = null;
   private range: number | null = null;
   liveRanges: readonly number[] = [];
-  private now = 0;
+  private readonly timeline?: Timeline;
   private wasLive = true;
   // All charts leave the same room for their values and end at the same time, so their time ticks line up.
   // A frame uses what the charts needed in the frame before, because the first chart is drawn before the others are known.
@@ -65,17 +64,18 @@ export class ChartTime {
   private readonly onChange: () => void;
   private readonly watchLiveRanges: () => void;
 
-  constructor(onChange: () => void, watchLiveRanges = () => {}) {
+  constructor(onChange: () => void, timeline?: Timeline, watchLiveRanges = () => {}) {
+    this.timeline = timeline;
     this.onChange = onChange;
     this.watchLiveRanges = watchLiveRanges;
   }
 
   get isLive() {
-    return timeline.isLive;
+    return this.timeline?.isLive ?? true;
   }
 
   get clock() {
-    return timeline.clock;
+    return this.timeline?.clock ?? UTC;
   }
 
   startFrame(pointed: { readonly id: string; readonly point: Point } | null) {
@@ -120,16 +120,14 @@ export class ChartTime {
 
   historyOf(channel: string, ownRange: number, isFixed = false): ChannelHistory | undefined {
     const live = isFixed ? channelHistory.get(channel, ownRange) : this.liveHistoryOf(channel, ownRange);
-    if (live) this.now = Math.max(this.now, live.now());
-    const { at } = timeline;
+    const at = this.timeline?.at ?? null;
     if (!live || at === null) return live;
     const range = this.rangeOf(ownRange, isFixed);
     const key = `${channel} ${ownRange} ${isFixed}`;
     const { history, loader } = this.recorded.get(key) ?? this.record(this.recorded, key, channel, live, { start: live.now() - range, end: live.now() });
     const span = { start: at - range, end: at };
-    const length = span.end - span.start;
-    const ahead = timeline.isPlaying ? REPLAY_AHEAD_MS * timeline.speed : 0;
-    loader.need({ ...span, step: length / STEPS }, clamp(ahead, length * LOAD_MARGIN, length * MAX_LOAD_MARGIN));
+    const ahead = this.timeline?.isPlaying ? REPLAY_AHEAD_MS * this.timeline.speed : 0;
+    loader.need({ ...span, step: range / STEPS }, clamp(ahead, range * LOAD_MARGIN, range * MAX_LOAD_MARGIN), this.timeline?.window.end);
     // Until there are samples of the new time, the chart shows the newest time that is loaded. So a fast scrub does not empty it.
     if (loader.covers(span) || history.times.length === 0 || history.hasSamplesIn(span)) history.stopAt(span);
     return history;
@@ -168,16 +166,6 @@ export class ChartTime {
     return loaded ?? own;
   }
 
-  private moveTo(end: number | null, shownRange: number) {
-    if (end !== null && end < this.now - shownRange * STICKS_TO_NOW) timeline.goTo(end);
-    else {
-      this.keepLiveRange();
-      timeline.goLive();
-    }
-    this.settleSoon();
-    this.onChange();
-  }
-
   private keepLiveRange() {
     if (this.range !== null) this.range = Math.max(this.range, MIN_LIVE_RANGE_MS);
   }
@@ -193,7 +181,7 @@ export class ChartTime {
 
   reset() {
     this.resetRange();
-    timeline.goLive();
+    this.timeline?.goLive();
   }
 
   leave() {
@@ -208,24 +196,22 @@ export class ChartTime {
     const time = this.timeAt(id, point);
     const plot = this.plots.get(id);
     if (time === null || !plot) return;
-    const end = timeline.at;
+    const end = this.timeline?.at ?? null;
     const range = Math.round(clamp(plot.range * factor, MIN_RANGE_MS, MAX_RANGE_MS));
     this.range = range;
-    this.moveTo(end === null ? null : time + (end - time) * (range / plot.range), range);
+    if (end === null) this.keepLiveRange();
+    else this.timeline?.goTo(time + (end - time) * (range / plot.range));
+    this.settleSoon();
+    this.onChange();
   }
 
   pan(id: string, point: Point): { readonly move: (x: number) => void; readonly cancel: () => void } | null {
     const plot = this.plots.get(id);
-    if (!plot || this.timeAt(id, point) === null) return null;
-    const { range, inside } = plot;
-    const before = timeline.at;
-    const from = before ?? this.now;
+    const before = this.timeline?.at ?? null;
+    if (before === null || !plot || this.timeAt(id, point) === null) return null;
     return {
-      move: (x) => {
-        const by = ((point.x - x) / inside.width) * range;
-        this.moveTo(before === null && by > -range * STICKS_TO_NOW ? null : from + by, range);
-      },
-      cancel: () => this.moveTo(before, range),
+      move: (x) => this.timeline?.goTo(before + ((point.x - x) / plot.inside.width) * plot.range),
+      cancel: () => this.timeline?.goTo(before),
     };
   }
 

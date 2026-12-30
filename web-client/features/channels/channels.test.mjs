@@ -119,13 +119,15 @@ test("only an answer of the API can promise that a command was not sent", async 
   for (const answer of unclear) assert.equal((await send(answer)).outcome, "unknown");
 });
 
-test("no command leaves the page while it shows the past", async (t) => {
+test("workspace replay blocks widget commands and leaves the live channel dialog available", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
   const hide = timeline.show();
   timeline.pause();
   t.after(() => (timeline.goLive(), hide()));
-  const result = await sendCommand("lamp_cmd", true);
+  const result = await sendCommand("lamp_cmd", true, { devices: ["lamp"], workspaceId: "test" });
   assert.deepEqual([result.outcome, result.error, fetch.mock.callCount()], ["rejected", "Go live to send commands.", 0]);
+  await sendCommand("lamp_cmd", true, { devices: ["lamp"] });
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("shown notifies a shared listener once on timeline changes and isolates recorded channel updates", async (t) => {
@@ -136,6 +138,8 @@ test("shown notifies a shared listener once on timeline changes and isolates rec
   const other = () => otherCalls++;
   const stopA = shown.subscribe("ch_a", shared);
   const stopB = shown.subscribe("ch_b", shared);
+  const stopDuplicate = shown.subscribe("ch_a", shared, 30_000);
+  stopDuplicate();
   const stopOther = shown.subscribe("ch_other", other);
   t.after(() => {
     stopA();
@@ -148,7 +152,7 @@ test("shown notifies a shared listener once on timeline changes and isolates rec
   t.mock.method(globalThis, "fetch", async () => Response.json({ samples: [[1000, 42]] }));
   sharedCalls = 0;
   otherCalls = 0;
-  timeline.goTo(2000);
+  timeline.pause();
   assert.deepEqual([sharedCalls, otherCalls], [1, 1]);
 
   sharedCalls = 0;

@@ -24,6 +24,7 @@ import type { CommandRequest } from "@/features/schematic/widgets/command";
 import { defaultTitle, MAX_CURVES, withChannels, withNewCurve } from "@/features/schematic/widgets/chart";
 import { ChartTime } from "@/features/schematic/widgets/chart-time";
 import type { Widget } from "@/features/schematic/widgets/registry";
+import { timeline } from "@/features/timeline/timeline";
 import { subscribeTheme } from "@/lib/theme";
 import { lowestBy } from "@/lib/values";
 import { TileCanvas } from "./tile-canvas";
@@ -46,6 +47,7 @@ export class GridView implements EditorView {
   private readonly channels = new ChannelWatch(() => this.redraw());
   private readonly chartTime = new ChartTime(
     () => this.redraw(),
+    timeline,
     () => this.watchChannels(),
   );
   private pointed: { readonly id: string; readonly point: Point } | null = null;

@@ -44,9 +44,6 @@ export function EditorFrame(props: { node: StoredNode; view: EditorView; menuIte
   const isEditing = editorState(editor, (state) => state.isEditing);
   const isPropertiesOpen = editorState(editor, (state) => state.isPropertiesOpen);
   const isTimelineOpen = createStored(TIMELINE_KEY, (raw) => raw !== false);
-  createEffect(isTimelineOpen, (isOpen) => {
-    if (!isOpen) timeline.goLive();
-  });
   editors.add(editor);
   onCleanup(() => editors.delete(editor));
   createEffect(

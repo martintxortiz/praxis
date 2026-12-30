@@ -71,6 +71,7 @@ export { default as TableSplitIcon } from "@carbon/icons/es/table--split/16.js";
 export { default as TextAlignCenterIcon } from "@carbon/icons/es/text--align--center/16.js";
 export { default as TextAlignLeftIcon } from "@carbon/icons/es/text--align--left/16.js";
 export { default as TextAlignRightIcon } from "@carbon/icons/es/text--align--right/16.js";
+export { default as TimeIcon } from "@carbon/icons/es/time/16.js";
 export { default as TimelineIcon } from "@carbon/icons/es/timeline/16.js";
 export { default as TrashCanIcon } from "@carbon/icons/es/trash-can/16.js";
 export { default as TriangleSolidIcon } from "@carbon/icons/es/triangle--solid/16.js";

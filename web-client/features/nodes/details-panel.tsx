@@ -10,21 +10,19 @@ import { LoadError, LoadingState } from "@/components/ui/status";
 import { createRowsInView, rowsHeight, TREE_ROW } from "@/components/ui/tree-row";
 import { LiveValue } from "@/features/channels/command-dialog";
 import { STALE_MS } from "@/features/channels/live";
-import { shown } from "@/features/channels/shown";
+import { channelHistory } from "@/features/channels/history";
 import { formatTelemetry, telemetry } from "@/features/channels/telemetry";
 import { channelUnits } from "@/features/channels/units";
 import { TraceWindow } from "@/features/channels/trace";
 import { inOrder, isActive } from "@/features/events/event";
 import { LevelIcon, LOOKS } from "@/features/events/event-bar";
 import { TileCanvas } from "@/features/grid/tile-canvas";
-import { Readings } from "@/features/schematic/canvas/canvas-contents";
-import { ChannelWatch } from "@/features/schematic/canvas/channel-watch";
 import { createWidget } from "@/features/schematic/model/document";
 import { loadFont } from "@/features/schematic/model/text";
 import { TimeWindowRows } from "@/features/schematic/panels/time-window-rows";
-import { ChartTime, fixedSpan, isOpen, type TimeWindow } from "@/features/schematic/widgets/chart-time";
+import { ChartTime, fixedSpan, isOpen, openRange, type TimeWindow } from "@/features/schematic/widgets/chart-time";
 import { clockParts } from "@/features/timeline/labels";
-import { timeline } from "@/features/timeline/timeline";
+import { UTC } from "@/features/timeline/timeline";
 import { cn } from "@/lib/cn";
 import { follow, visibilityInterval } from "@/lib/follow";
 import type { Result } from "@/lib/result";
@@ -133,18 +131,18 @@ function ChannelDetails(props: { channel: Node }) {
 function CurrentValue(props: { channel: string; unit?: string }) {
   const channel = untrack(() => props.channel);
   const [tick, setTick] = createSignal(0);
-  onCleanup(shown.subscribe(channel, () => setTick((count) => count + 1)));
+  onCleanup(telemetry.subscribe(channel, () => setTick((count) => count + 1)));
   const text = createMemo(() => {
     tick();
-    return formatTelemetry(shown.latest(channel));
+    return formatTelemetry(telemetry.latest(channel));
   });
   const isStale = createMemo(() => {
     tick();
-    return shown.isStale(channel);
+    return telemetry.isStale(channel);
   });
   const isLoading = createMemo(() => {
     tick();
-    return shown.isLoading(channel);
+    return telemetry.isLoading(channel);
   });
   const hasValue = () => text() !== UNKNOWN;
   return (
@@ -194,10 +192,9 @@ const formatMs = (ms?: number | null) => {
 const formatClock = (ahead?: number | null) =>
   ahead === null || ahead === undefined ? UNKNOWN : `${formatMs(Math.abs(ahead))} ${ahead < 0 ? "behind" : "ahead"}`;
 
-// In the clock of the timeline, like the times under the chart. The date is only shown when it is not today.
 function formatMoment(moment: number): string {
-  const { date, value } = clockParts(moment, 1, timeline.clock);
-  return !date || date === clockParts(Date.now(), 1, timeline.clock).date ? value : `${date} ${value}`;
+  const { date, value } = clockParts(moment, 1, UTC);
+  return !date || date === clockParts(Date.now(), 1, UTC).date ? value : `${date} ${value}`;
 }
 
 function ChannelTrace(props: { channel: string }) {
@@ -210,14 +207,11 @@ function ChannelTrace(props: { channel: string }) {
     if (time !== undefined && trace) readings.add(time, trace);
   };
   onCleanup(telemetry.subscribe(channel, add, STALE_MS, true));
-  const isLive = follow(timeline.subscribe, () => timeline.isLive);
-  // The latency is measured live and not recorded, so the past and a stale channel have none.
-  const isMeasured = () => isLive() && !isStale();
   const snapshot = follow(onRefresh, () => {
     const time = telemetry.time(channel);
     return {
       trace: readings.read(),
-      lastReading: timeline.isLive && time !== undefined ? formatMoment(time) : undefined,
+      lastReading: time !== undefined ? formatMoment(time) : undefined,
       sender: telemetry.trace(channel)?.device,
     };
   });
@@ -244,7 +238,7 @@ function ChannelTrace(props: { channel: string }) {
           </Show>
         </dl>
       </Show>
-      <Show when={isMeasured()}>
+      <Show when={!isStale()}>
         <dl>
           <DetailRow label="Rate">{rateText()}</DetailRow>
           <DetailRow label="Device clock">{formatClock(snapshot().trace.clock)}</DetailRow>
@@ -294,7 +288,6 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
     ...createWidget(
       "chart",
       { x: 0, y: 0 },
-      // A fixed time keeps the chosen range true while the timeline shows a selection.
       { showLabel: false, showLegend: false, hasFixedTime: true, ...time(), curves: [{ channel: props.channel, curve: props.curve }] },
     ),
     // The same chart keeps its line until the samples of a new time are loaded.
@@ -322,10 +315,11 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
     redraw();
   };
 
-  const watch = new ChannelWatch(redraw);
-  createEffect(widget, (current) => {
-    watch.update([current]);
+  createEffect(time, (current) => {
     redraw();
+    const span = fixedSpan(current);
+    if (span && !isOpen(span)) return;
+    return channelHistory.subscribe(props.channel, span ? openRange(span) : current.timeRange * 1000, redraw);
   });
   onSettled(() => {
     if (!canvas) return;
@@ -334,7 +328,6 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
     void loadFont().then(redraw);
     return () => {
       isDisposed = true;
-      watch.stop();
       chartTime.leave();
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
@@ -354,7 +347,7 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
         onMouseLeave={leave}
         class="h-44 w-full rounded-[2px]"
       >
-        <Readings widgets={[widget()]} />
+        <LiveValue channel={props.channel} />
       </canvas>
       <div class="-ml-2 flex flex-col gap-2 [&_.grid>label]:text-neutral-400">
         <TimeWindowRows values={[time()]} onChange={([changed]) => setTime(changed)} />

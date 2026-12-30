@@ -4,6 +4,7 @@ export const ONE_INTERACTION = { "data-one-interaction": "" };
 let count = 0;
 let isPressed = false;
 let isTyping = false;
+let holds = 0;
 let popup: Element | null = null;
 
 // Moving within the same popup goes on with the same interaction.
@@ -32,4 +33,15 @@ if (typeof window !== "undefined") {
   window.addEventListener("focusout", () => (isTyping = false));
 }
 
-export const currentInteraction = (): number | null => (isPressed || isTyping || popup?.isConnected ? count : null);
+// Keeps the current interaction open while a drag outlives pointercancel, such as under pointer lock.
+export function holdInteraction(): () => void {
+  holds++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds--;
+  };
+}
+
+export const currentInteraction = (): number | null => (isPressed || isTyping || holds > 0 || popup?.isConnected ? count : null);

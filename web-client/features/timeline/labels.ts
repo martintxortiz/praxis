@@ -7,6 +7,17 @@ const MOMENT_PATTERN =
 
 const two = (value: number) => String(value).padStart(2, "0");
 
+// Calendar days use UTC midnight for arithmetic. Only the chosen date and time use the workspace clock.
+export function monthStart(day: number, offset = 0) {
+  const date = new Date(day);
+  return date.setUTCMonth(date.getUTCMonth() + offset, 1);
+}
+
+export function shiftMonth(day: number, offset: number) {
+  const target = monthStart(day, offset) + (day - monthStart(day));
+  return Math.min(target, monthStart(day, offset + 1) - DAY);
+}
+
 // Use the offset at the sample, since a replay can cross a daylight saving change.
 export function clockOrigin(clock: Clock, time: number): number {
   if (clock.mode === "mission") return clock.zero;

@@ -1,5 +1,6 @@
 import { channelHistory } from "../../channels/history.ts";
 import { shown } from "../../channels/shown.ts";
+import { timeline } from "../../timeline/timeline.ts";
 import { fixedSpan, isOpen, openRange } from "../widgets/chart-time.ts";
 import type { Widget } from "../widgets/registry.ts";
 import { sourcesOf, staleMs } from "../widgets/source.ts";
@@ -12,6 +13,10 @@ export class ChannelWatch {
     this.redraw = redraw;
   }
 
+  private readonly redrawLive = () => {
+    if (timeline.isLive) this.redraw();
+  };
+
   update(widgets: readonly Widget[], liveRanges: readonly number[] = []) {
     const wanted = new Map<string, () => () => void>();
     for (const w of widgets) {
@@ -23,7 +28,7 @@ export class ChannelWatch {
           const span = fixedSpan(w);
           const sliding = [w.timeRange * 1000, ...(w.hasFixedTime ? [] : liveRanges)];
           for (const range of !span ? sliding : isOpen(span) ? [openRange(span)] : []) {
-            wanted.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redraw));
+            wanted.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redrawLive));
           }
         }
       }

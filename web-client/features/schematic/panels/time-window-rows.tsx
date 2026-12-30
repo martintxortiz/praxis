@@ -1,7 +1,7 @@
 import { createMemo, Show } from "solid-js";
 import { editableMoment, parseMoment } from "@/features/timeline/labels";
-import { timeline } from "@/features/timeline/timeline";
-import { follow } from "@/lib/follow";
+import { UTC } from "@/features/timeline/timeline";
+import { DELAY_MS } from "@/features/channels/history";
 import { clamp, formatDuration, nextStep, parseDuration } from "@/lib/values";
 import { LIMITS } from "../model/style";
 import type { TimeWindow } from "../widgets/chart-time";
@@ -15,13 +15,12 @@ const whole = (value: number, [min, max]: readonly [number, number]) => clamp(Ma
 
 // The time that charts show. The same rows are in the chart settings and in the channel details.
 export function TimeWindowRows(props: { values: readonly TimeWindow[]; onChange: (values: readonly TimeWindow[]) => void }) {
-  const clock = follow(timeline.subscribe, () => timeline.clock);
   const mode = createMemo(() => commonValue(props.values.map(({ timeWindow }) => timeWindow)));
-  const formatMoment = (time: number) => editableMoment(time, clock());
+  const formatMoment = (time: number) => editableMoment(time, UTC);
 
   const setMode = (timeWindow: TimeWindow["timeWindow"]) => {
     // A window that becomes fixed for the first time stays at the time it shows.
-    const end = Math.floor((timeline.at ?? timeline.now()) / 1000) * 1000;
+    const end = Math.floor((Date.now() - DELAY_MS) / 1000) * 1000;
     props.onChange(
       props.values.map((window) => ({
         ...window,
@@ -38,7 +37,7 @@ export function TimeWindowRows(props: { values: readonly TimeWindow[]; onChange:
       fastStep={60_000}
       values={props.values.map((window) => window[own.edge])}
       format={formatMoment}
-      parse={(text) => parseMoment(text, clock(), commonValue(props.values.map((window) => window[own.edge])) ?? timeline.now())}
+      parse={(text) => parseMoment(text, UTC, commonValue(props.values.map((window) => window[own.edge])) ?? Date.now())}
       onChange={(times) => props.onChange(props.values.map((window, i) => ({ ...window, [own.edge]: whole(times[i], LIMITS.moment) })))}
     />
   );

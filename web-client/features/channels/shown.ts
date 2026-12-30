@@ -18,18 +18,22 @@ interface Recorded {
 }
 
 const recorded = new Map<string, Recorded>();
-const listenersByChannel = new Map<string, Set<() => void>>();
+type Listener = () => void;
+// Several widgets can watch the same channel with different stale thresholds.
+const listenersByChannel = new Map<string, Map<Listener, number>>();
+const listeners = new Map<Listener, number>();
 
-function notifyChannel(channel: string) {
-  for (const listener of listenersByChannel.get(channel) ?? []) listener();
+function watch(counts: Map<Listener, number>, listener: Listener) {
+  counts.set(listener, (counts.get(listener) ?? 0) + 1);
+  return () => {
+    const count = counts.get(listener) ?? 0;
+    if (count <= 1) counts.delete(listener);
+    else counts.set(listener, count - 1);
+  };
 }
 
-function notifyAll() {
-  const unique = new Set<() => void>();
-  for (const set of listenersByChannel.values()) {
-    for (const listener of set) unique.add(listener);
-  }
-  for (const listener of unique) listener();
+function notifyChannel(channel: string) {
+  for (const listener of listenersByChannel.get(channel)?.keys() ?? []) listener();
 }
 
 timeline.subscribe(() => {
@@ -40,7 +44,7 @@ timeline.subscribe(() => {
     }
     recorded.clear();
   }
-  notifyAll();
+  for (const listener of listeners.keys()) listener();
 });
 
 // On pause, hold the last live value for display until the recording arrives.
@@ -66,6 +70,8 @@ function open(channel: string, at: number): Recorded {
     entry.hasAnswer = true;
   };
   const onLoaded = ({ end }: TimeSpan) => {
+    clearTimeout(entry.timer);
+    entry.timer = undefined;
     keep(entry, end);
     notifyChannel(channel);
   };
@@ -81,8 +87,9 @@ function entryAt(channel: string, at: number): Recorded {
   const entry = recorded.get(channel) ?? open(channel, at);
   const { loader } = entry;
   const margin = MARGIN_MS * timeline.speed;
-  loader.need({ start: at, end: at, step: stepNow() }, margin);
-  if (loader.covers({ start: at, end: at })) keep(entry, at);
+  const point = { start: at, end: at, step: stepNow() };
+  loader.need(point, margin, timeline.window.end);
+  if (loader.covers(point)) keep(entry, at);
   else
     entry.timer ??= setTimeout(() => {
       entry.timer = undefined;
@@ -91,10 +98,21 @@ function entryAt(channel: string, at: number): Recorded {
   return entry;
 }
 
-const sampleOf = ({ samples, time }: Recorded) => samples.findLast(([sampleTime]) => sampleTime <= time);
+// A text channel can have 10,000 samples. Find the last reading at or before the playhead.
+function sampleOf({ samples, time }: Recorded): Sample<TelemetryValue> | undefined {
+  let low = 0;
+  let high = samples.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (samples[middle][0] <= time) low = middle + 1;
+    else high = middle;
+  }
+  return samples[low - 1];
+}
+
 const displayedValue = (entry: Recorded) => (performance.now() < entry.rightUntil ? sampleOf(entry)?.[1] : undefined);
 
-// What the page shows for a channel. It is the live value, or the recorded one while the timeline is in the past.
+// Only workspace widgets use recorded values. Channel panels always read telemetry.
 export const shown = {
   latest(channel: string): TelemetryValue | undefined {
     const { at } = timeline;
@@ -112,24 +130,25 @@ export const shown = {
     // A fast replay loads samples further apart, and that distance is not a gap in the recording.
     return entry.time - sample[0] >= Math.max(staleMs, stepNow() * 2);
   },
-  // Whether there is no value to show yet because it is still on its way.
-  isLoading(channel: string): boolean {
-    const { at } = timeline;
-    if (at === null) return telemetry.isLoading(channel);
-    const entry = entryAt(channel, at);
-    return displayedValue(entry) === undefined && !entry.loader.covers({ start: at, end: at });
-  },
   subscribe(channel: string, listener: () => void, staleMs = STALE_MS): () => void {
     const onLive = () => {
       if (timeline.isLive) listener();
     };
     const stopLive = telemetry.subscribe(channel, onLive, staleMs);
-    const set = listenersByChannel.get(channel) ?? new Set();
-    set.add(listener);
-    listenersByChannel.set(channel, set);
+    const own = listenersByChannel.get(channel) ?? new Map<Listener, number>();
+    listenersByChannel.set(channel, own);
+    const stopReplay = watch(listeners, listener);
+    const stopChannel = watch(own, listener);
     return () => {
       stopLive();
-      if (set.delete(listener) && set.size === 0) listenersByChannel.delete(channel);
+      stopReplay();
+      stopChannel();
+      if (own.size > 0) return;
+      listenersByChannel.delete(channel);
+      const entry = recorded.get(channel);
+      entry?.loader.stop();
+      clearTimeout(entry?.timer);
+      recorded.delete(channel);
     };
   },
 };

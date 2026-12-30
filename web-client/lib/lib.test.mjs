@@ -188,3 +188,25 @@ test("stepping through presets picks the next value and stops at the ends", () =
     [5, 10, 10, 30, 60],
   );
 });
+
+test("a held interaction survives pointercancel until released", async (t) => {
+  const previousElement = globalThis.Element;
+  t.after(() => {
+    if (previousElement === undefined) delete globalThis.Element;
+    else globalThis.Element = previousElement;
+  });
+  globalThis.Element = class {};
+
+  const { module } = await openPage(t, "./interaction.ts", new Set());
+  window.dispatchEvent(new Event("pointerdown"));
+  const id = module.currentInteraction();
+  assert.notEqual(id, null);
+
+  const release = module.holdInteraction();
+  window.dispatchEvent(new Event("pointercancel"));
+  assert.equal(module.currentInteraction(), id);
+
+  release();
+  release();
+  assert.equal(module.currentInteraction(), null);
+});

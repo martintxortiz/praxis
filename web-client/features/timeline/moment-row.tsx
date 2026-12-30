@@ -1,0 +1,227 @@
+import { Popover } from "@kobalte/core/popover";
+import { createMemo, createSignal, createUniqueId, flush, For, onSettled, untrack } from "solid-js";
+import { createDraft } from "@/components/ui/draft";
+import { FieldRow } from "@/components/ui/form-controls";
+import { Icon } from "@/components/ui/icon";
+import { IconButton } from "@/components/ui/icon-button";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, TimeIcon } from "@/components/ui/icons";
+import { BARE_INPUT, BUTTON, CLEAR_BUTTON, DIALOG_FIELD, DIALOG_INPUT, FOCUS_RING, INPUT_BOX } from "@/components/ui/styles";
+import { cn } from "@/lib/cn";
+import { clockParts, monthStart, parseMoment, shiftMonth } from "./labels";
+import { DAY, UTC, type Clock } from "./timeline";
+
+const PICKER =
+  "z-50 max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-[2px] bg-surface-dialog p-3 text-[13px] text-neutral-200 tabular-nums shadow-xl shadow-black/50 outline-none [--color-accent-light:white]";
+const SELECTED = "rounded-[2px] text-surface bg-neutral-100";
+const WEEK = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const shortDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
+
+function Calendar(props: { date: string; today: string; bounded: boolean; onPick: (date: string) => void }) {
+  const selected = Date.parse(untrack(() => props.date));
+  const today = Date.parse(untrack(() => props.today));
+  const max = untrack(() => props.bounded) ? today : Infinity;
+  const [cursor, setCursor] = createSignal(selected);
+  const month = createMemo(() => monthStart(cursor()));
+  const nextMonth = () => monthStart(month(), 1);
+  const days = createMemo(() => Array.from({ length: (nextMonth() - month()) / DAY }, (_, i) => month() + i * DAY));
+  let calendar!: HTMLDivElement;
+  const focusDay = () => calendar.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus();
+  const move = (day: number) => setCursor(Math.min(day, max));
+  const keyDown = (e: KeyboardEvent) => {
+    const day = cursor();
+    const weekday = new Date(day).getUTCDay();
+    const action = {
+      ArrowLeft: () => day - DAY,
+      ArrowRight: () => day + DAY,
+      ArrowUp: () => day - 7 * DAY,
+      ArrowDown: () => day + 7 * DAY,
+      Home: () => day - weekday * DAY,
+      End: () => day + (6 - weekday) * DAY,
+      PageUp: () => shiftMonth(day, e.shiftKey ? -12 : -1),
+      PageDown: () => shiftMonth(day, e.shiftKey ? 12 : 1),
+    }[e.key];
+    if (!action) return;
+    e.preventDefault();
+    move(action());
+    flush();
+    focusDay();
+  };
+  return (
+    <Popover.Content
+      data-time-picker=""
+      aria-label="Choose date"
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        focusDay();
+      }}
+      class={cn(PICKER, "w-72 max-w-[calc(100vw-1rem)]")}
+    >
+      <div ref={(element) => (calendar = element)} class="relative">
+        <IconButton icon={ChevronLeftIcon} label="Previous month" class="absolute left-0" onClick={() => move(shiftMonth(cursor(), -1))} />
+        <IconButton
+          icon={ChevronRightIcon}
+          label="Next month"
+          class="absolute right-0"
+          disabled={nextMonth() > max}
+          onClick={() => move(shiftMonth(cursor(), 1))}
+        />
+        <h4 aria-live="polite" class="text-center font-medium leading-7 text-neutral-100">{monthName.format(month())}</h4>
+        <div class="mt-1 grid grid-cols-7 grid-rows-7 place-items-center gap-y-0.5">
+          <For each={WEEK}>{(name) => <span class="text-xs leading-8 text-neutral-400 max-[540px]:leading-7">{name}</span>}</For>
+          <For each={days()}>
+            {(day) => (
+              <button
+                type="button"
+                aria-label={shortDate.format(day)}
+                aria-current={day === today ? "date" : undefined}
+                aria-pressed={day === selected ? "true" : "false"}
+                disabled={day > max}
+                tabindex={cursor() === day ? 0 : -1}
+                style={{ "grid-column-start": new Date(day).getUTCDay() + 1 }}
+                class={cn(
+                  "relative size-8 cursor-pointer rounded-[2px] max-[540px]:size-7 disabled:cursor-default disabled:text-neutral-600",
+                  FOCUS_RING,
+                  day === selected ? SELECTED : "enabled:hover:bg-surface-raised enabled:hover:text-white",
+                  day === today && "after:absolute after:bottom-1 after:left-1/2 after:size-[3px] after:-translate-x-1/2 after:rounded-full after:bg-current",
+                )}
+                onKeyDown={keyDown}
+                onClick={() => props.onPick(new Date(day).toISOString().slice(0, 10))}
+              >
+                {new Date(day).getUTCDate()}
+              </button>
+            )}
+          </For>
+        </div>
+      </div>
+    </Popover.Content>
+  );
+}
+
+const UNITS = ["Hour", "Minute", "Second"];
+const numbers = (count: number) => Array.from({ length: count }, (_, i) => String(i).padStart(2, "0"));
+const HOURS = numbers(24);
+const MINUTES = numbers(60);
+
+function TimePicker(props: { value: string; valid: (text: string) => boolean; onPick: (text: string) => void }) {
+  const id = createUniqueId();
+  const [parts, setParts] = createSignal(untrack(() => props.value.split(":")));
+  const text = () => parts().join(":");
+  const valid = createMemo(() => props.valid(text()));
+  let columns!: HTMLDivElement;
+  onSettled(() => {
+    for (const input of columns.querySelectorAll("input:checked")) input.parentElement?.scrollIntoView({ block: "center" });
+  });
+  return (
+    <Popover.Content data-time-picker="" aria-label="Choose time" class={cn(PICKER, "w-56")}>
+      <div ref={(element) => (columns = element)} class="grid grid-cols-3 gap-1">
+        <For each={UNITS}>
+          {(unit, index) => (
+            <div role="radiogroup" aria-label={unit} class="text-center">
+              <div class="mb-1 text-xs text-neutral-400">{unit}</div>
+              <div class="h-35 overflow-y-auto overscroll-contain">
+                <For each={index() === 0 ? HOURS : MINUTES}>
+                  {(value) => (
+                    <label
+                      class={cn(
+                        "relative flex h-7 cursor-pointer items-center justify-center rounded-[2px] has-focus-visible:outline-1 has-focus-visible:-outline-offset-1",
+                        parts()[index()] === value ? SELECTED : "hover:bg-surface-raised",
+                      )}
+                    >
+                      <input
+                        class="sr-only"
+                        type="radio"
+                        name={`${id}-${unit}`}
+                        checked={parts()[index()] === value}
+                        onChange={() => setParts((current) => current.with(index(), value))}
+                      />
+                      {value}
+                    </label>
+                  )}
+                </For>
+              </div>
+            </div>
+          )}
+        </For>
+      </div>
+      <div class="mt-3 flex items-center justify-between pl-2">
+        <span class={cn("font-mono", !valid() && "text-danger")}>{text()}</span>
+        <button type="button" class={BUTTON} disabled={!valid()} onClick={() => props.onPick(text())}>Apply</button>
+      </div>
+    </Popover.Content>
+  );
+}
+
+export function MomentRow(props: { label: string; time: number; clock: Clock; onChange: (time: number) => void; max?: number }) {
+  const id = createUniqueId();
+  const [dateOpen, setDateOpen] = createSignal(false);
+  const [timeOpen, setTimeOpen] = createSignal(false);
+  const clock = () => (props.clock.mode === "mission" ? UTC : props.clock);
+  const parts = createMemo(() => clockParts(props.time, 500, clock()));
+  const parse = (value: string, date = parts().date) => parseMoment(`${date} ${value}`, clock(), props.time);
+  const readTime = (value: string) => {
+    const time = parse(value);
+    return time !== null && time <= (props.max ?? Infinity) ? time : null;
+  };
+  const valid = (value: string) => readTime(value) !== null;
+  const commit = (value: string) => {
+    const time = readTime(value);
+    if (time !== null && value !== parts().value) props.onChange(time);
+  };
+  const { draft, handlers } = createDraft(commit);
+  return (
+    <FieldRow label={props.label} id={id}>
+      <div class="grid grid-cols-[minmax(0,1.4fr)_minmax(6.5rem,1fr)] gap-1.5 max-[340px]:grid-cols-1">
+        <Popover open={dateOpen()} onOpenChange={setDateOpen} placement="bottom-start" gutter={6} overflowPadding={8} overlap>
+          <Popover.Trigger
+            id={id}
+            aria-label={`${props.label} date, ${parts().date}`}
+            class={cn(DIALOG_INPUT, "flex cursor-pointer items-center justify-between gap-1 data-[expanded]:bg-surface-raised")}
+          >
+            <span class="truncate">{shortDate.format(Date.parse(parts().date)).replace(",", "")}</span>
+            <Icon icon={ChevronDownIcon} class="text-neutral-400" />
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Calendar
+              date={parts().date}
+              today={clockParts(props.max ?? Date.now(), 500, clock()).date}
+              bounded={props.max !== undefined}
+              onPick={(date) => {
+                const time = parse(parts().value, date);
+                if (time !== null && date !== parts().date) props.onChange(Math.min(time, props.max ?? Infinity));
+                setDateOpen(false);
+              }}
+            />
+          </Popover.Portal>
+        </Popover>
+        <Popover open={timeOpen()} onOpenChange={setTimeOpen} placement="bottom-start" gutter={6} overflowPadding={8} overlap>
+          <div class={cn(DIALOG_FIELD, INPUT_BOX, "gap-0.5 pr-2 has-data-[expanded]:bg-surface-raised")}>
+            <Popover.Trigger aria-label={`Pick ${props.label} time`} class={CLEAR_BUTTON}>
+              <Icon icon={TimeIcon} size={14} />
+            </Popover.Trigger>
+            <input
+              type="text"
+              aria-label={`${props.label} time`}
+              aria-invalid={draft() !== null && !valid(draft() ?? "") ? "true" : undefined}
+              autocomplete="off"
+              spellcheck="false"
+              class={cn(BARE_INPUT, "font-mono aria-invalid:text-danger")}
+              value={draft() ?? parts().value}
+              {...handlers}
+            />
+          </div>
+          <Popover.Portal>
+            <TimePicker
+              value={parts().value}
+              valid={valid}
+              onPick={(text) => {
+                commit(text);
+                setTimeOpen(false);
+              }}
+            />
+          </Popover.Portal>
+        </Popover>
+      </div>
+    </FieldRow>
+  );
+}

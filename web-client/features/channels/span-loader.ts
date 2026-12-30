@@ -11,6 +11,7 @@ export class SpanLoader {
   private needed: Needed | null = null;
   private margin = 0;
   private renewAt = 0;
+  private until = Infinity;
   private loading: AbortController | null = null;
   private readonly load: (span: Needed, signal: AbortSignal) => Promise<void>;
   private readonly onLoaded: (needed: Needed) => void;
@@ -25,7 +26,8 @@ export class SpanLoader {
     return this.loaded !== null && start >= this.loaded.start && end <= this.loaded.end;
   }
 
-  need(needed: Needed, margin: number) {
+  need(needed: Needed, margin: number, until = Infinity) {
+    this.until = until;
     this.needed = needed;
     this.margin = margin;
     if (!this.loading && !this.isReady(needed)) void this.run();
@@ -45,13 +47,14 @@ export class SpanLoader {
   private async run() {
     const loading = (this.loading = new AbortController());
     while (this.needed && !this.isReady(this.needed)) {
-      const { needed } = this;
+      const { needed, until } = this;
       const { start, end, step } = needed;
-      const span = { start: start - this.margin, end: Math.max(end, Math.min(end + this.margin, Date.now())), step };
+      const span = { start: start - this.margin, end: Math.max(end, Math.min(end + this.margin, Date.now(), until)), step };
       await this.load(span, loading.signal);
       if (loading.signal.aborted) return;
       this.loaded = span;
-      this.renewAt = (end + span.end) / 2;
+      // Once the recording covers the end of a loop, replay can reuse it on every pass.
+      this.renewAt = span.end >= until ? span.end : (end + span.end) / 2;
       this.onLoaded(needed);
     }
     this.loading = null;

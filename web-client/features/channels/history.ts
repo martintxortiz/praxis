@@ -1,5 +1,4 @@
 import { clamp, isFiniteNumber, isRecord } from "../../lib/values.ts";
-import { timeline } from "../timeline/timeline.ts";
 import { isValue } from "./live.ts";
 import type { Needed } from "./span-loader.ts";
 import { telemetry, type TelemetryValue } from "./telemetry.ts";
@@ -210,7 +209,7 @@ function start(channel: string, range: number): Shared {
     const recorded = await fetchHistory(channel, { start: Date.now() - range, step: history.step }, controller.signal).then(readSamples, () => null);
     if (controller.signal.aborted) return;
     history.merge(recorded ?? []);
-    if (timeline.isLive && !isPageHidden()) notify();
+    if (!isPageHidden()) notify();
     if (!recorded) notifyFailure();
   };
   const stopValues = telemetry.subscribe(channel, () => {
@@ -222,7 +221,7 @@ function start(channel: string, range: number): Shared {
       if (telemetry.isStale(channel, OLD_MS)) history.addPeaks([[time, value]]);
       else history.add(time, value);
     }
-    if (timeline.isLive && !isPageHidden()) notify();
+    if (!isPageHidden()) notify();
   }, Infinity);
   const stopState = telemetry.onStateChange(load);
   void load();
@@ -236,7 +235,7 @@ function start(channel: string, range: number): Shared {
   const move = () => {
     schedule();
     history.forgetOld();
-    if (!timeline.isLive || isPageHidden()) return;
+    if (isPageHidden()) return;
     if (performance.now() - notifiedAt >= every - 1) notify();
   };
   schedule();

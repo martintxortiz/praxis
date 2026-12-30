@@ -1,4 +1,5 @@
 import { subscribeTheme } from "../../../lib/theme.ts";
+import { timeline } from "../../timeline/timeline.ts";
 import type { Draft } from "../editing/connect.ts";
 import type { SchematicDocument } from "../model/document.ts";
 import { loadFont } from "../model/text.ts";
@@ -47,7 +48,7 @@ export class CanvasView implements EditorView {
   focused: (() => Rect | null) | null = null;
   // The parts that are dragged here from a panel, at the place where they will land.
   arriving: SchematicDocument | null = null;
-  readonly chartTime = new ChartTime(() => this.redraw());
+  readonly chartTime = new ChartTime(() => this.redraw(), timeline);
 
   private canvas: HTMLCanvasElement | null = null;
   private screenPosition: Point | null = null;

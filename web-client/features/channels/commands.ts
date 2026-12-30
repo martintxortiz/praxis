@@ -87,7 +87,7 @@ interface Destination {
 
 export async function sendCommand(key: string, value: CommandValue, destination?: Destination): Promise<CommandOutcome> {
   const unknown: CommandOutcome = { outcome: "unknown", devices: 0, confirmed: 0, problems: [], error: CONNECTION_LOST.error };
-  if (!timeline.isLive) return { ...unknown, outcome: "rejected", error: REPLAY_WARNING };
+  if (destination?.workspaceId !== undefined && !timeline.isLive) return { ...unknown, outcome: "rejected", error: REPLAY_WARNING };
   let response: Response;
   let data: unknown;
   try {

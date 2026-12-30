@@ -12,7 +12,6 @@ import { cn } from "@/lib/cn";
 import { follow } from "@/lib/follow";
 import { MAX_TEXT_LENGTH } from "@/lib/rules";
 import { describeOutcome, formatCommandValue, outcomeToasts, parseCommandValue, REPLAY_WARNING, sendCommand } from "./commands";
-import { shown } from "./shown";
 import { formatTelemetry, telemetry } from "./telemetry";
 
 export function CommandDialog(
@@ -28,7 +27,7 @@ export function CommandDialog(
 ) {
   const id = createUniqueId();
   const [text, setText] = createSignal(untrack(() => String(props.initialValue ?? "")));
-  const isLive = follow(timeline.subscribe, () => timeline.isLive);
+  const canSend = untrack(() => props.workspaceId) === undefined ? () => true : follow(timeline.subscribe, () => timeline.isLive);
   // Pin the choices for this dialog. A newly connected device must never join a pending send.
   const devices = untrack(() => props.devices);
   const options = devices.length > 1 ? [...devices, { value: "all", label: `All ${devices.length} devices` }] : devices;
@@ -41,7 +40,7 @@ export function CommandDialog(
     e.preventDefault();
     const sent = value();
     const selected = recipient();
-    if (!selected || sent === undefined || isPending() || !timeline.isLive) return;
+    if (!selected || sent === undefined || isPending() || (props.workspaceId !== undefined && !timeline.isLive)) return;
     setMessage(null);
     setPending(true);
     try {
@@ -91,7 +90,7 @@ export function CommandDialog(
                   <OverflowText class="text-neutral-300">{stateKey()}</OverflowText>
                   {/* The key gives way first, so a short value such as FALSE is never cut off. */}
                   <span class="flex max-w-1/2 shrink-0">
-                    <LiveValue channel={stateKey()} source={telemetry} />
+                    <LiveValue channel={stateKey()} />
                   </span>
                 </div>
               </FieldRow>
@@ -102,8 +101,8 @@ export function CommandDialog(
           submitLabel="Send"
           closeLabel="Close"
           onClose={props.onClose}
-          message={isLive() ? message() : { type: "warning", text: REPLAY_WARNING }}
-          disabled={!isLive() || !recipient() || value() === undefined}
+          message={canSend() ? message() : { type: "warning", text: REPLAY_WARNING }}
+          disabled={!canSend() || !recipient() || value() === undefined}
           pending={isPending()}
         />
       </form>
@@ -155,19 +154,17 @@ const ValueControl = (props: { id: string; dataType: DataType; text: string; isI
   </Show>
 );
 
-// A command changes what happens now, so its dialog shows live values, also when the page shows the past.
-export function LiveValue(props: { channel: string; staleClass?: string; source?: Pick<typeof telemetry, "latest" | "isStale" | "isLoading" | "subscribe"> }) {
+export function LiveValue(props: { channel: string; staleClass?: string }) {
   const channel = untrack(() => props.channel);
-  const source = untrack(() => props.source ?? shown);
   const [tick, setTick] = createSignal(0);
-  onCleanup(source.subscribe(channel, () => setTick((count) => count + 1)));
+  onCleanup(telemetry.subscribe(channel, () => setTick((count) => count + 1)));
   const text = createMemo(() => {
     tick();
-    return formatTelemetry(source.latest(channel));
+    return formatTelemetry(telemetry.latest(channel));
   });
   const isStale = createMemo(() => {
     tick();
-    return source.isStale(channel) && !source.isLoading(channel);
+    return telemetry.isStale(channel) && !telemetry.isLoading(channel);
   });
   return (
     <span class={cn("min-w-0", isStale() && (props.staleClass ?? "outline-2 outline-offset-3 outline-danger outline-dotted"))}>

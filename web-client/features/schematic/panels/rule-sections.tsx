@@ -1,6 +1,6 @@
 import { createMemo, Show } from "solid-js";
 import { SegmentedControl } from "@/components/ui/form-controls";
-import { shown } from "@/features/channels/shown";
+import { telemetry } from "@/features/channels/telemetry";
 import { channelTypes, channelUnits } from "@/features/channels/units";
 import { parseNumber, roundTo } from "@/lib/values";
 import type { SchematicItem } from "../model/document";
@@ -68,7 +68,7 @@ export function RuleSections(props: {
       max={type() === "bool" ? SWITCH_STATES.length : MAX_RULES}
       values={props.values}
       onChange={props.onChange}
-      withNew={(rules, index) => withNewRule(rules, type(), shown.latest(props.widgets[index].channel))}
+      withNew={(rules, index) => withNewRule(rules, type(), telemetry.latest(props.widgets[index].channel))}
       nameOf={nameOf}
       actions={(section) => <RulePreview widget={props.widgets[0]} rule={section.items[0]} value={isNumber() ? "00.0" : section.items[0].limit} />}
     >

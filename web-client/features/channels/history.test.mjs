@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChannelHistory, channelHistory, readSamples } from "./history.ts";
+import { timeline } from "../timeline/timeline.ts";
 import { telemetry } from "./telemetry.ts";
 
 const samplesOf = ({ times, values }) => times.map((time, i) => [time, values[i]]);
@@ -115,7 +116,7 @@ test("a lost value interrupts the line, unless the same value turns out to be st
   assert.deepEqual(samplesOf(history), [[700, 7]]);
 });
 
-test("shared channel history reports load failures and aligns chart timers", async (t) => {
+test("shared channel history reports load failures and advances live charts during workspace replay", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const sockets = [];
   globalThis.WebSocket = class {
@@ -155,6 +156,10 @@ test("shared channel history reports load failures and aligns chart timers", asy
   const stopB = channelHistory.subscribe("aligned_b", 60_000, () => second++);
   await new Promise(setImmediate);
   const loaded = [first, second];
+  // The live chart in channel details must receive both samples and timer ticks during workspace replay.
+  t.after(timeline.show());
+  timeline.pause();
+  timeline.play();
   // A live sample on aligned_a at 1015 avoids a redundant timer notify at 1020.
   advance(8);
   sockets[0].onmessage({ data: JSON.stringify({ values: { aligned_a: 4 } }) });

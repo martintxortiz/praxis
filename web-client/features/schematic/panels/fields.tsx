@@ -7,8 +7,9 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { CheckboxControl, FieldRow, SegmentedControl, type Option } from "@/components/ui/form-controls";
 import { BARE_INPUT, FOCUS_RING, INPUT, INPUT_BOX, PANEL_FIELD } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
+import { holdInteraction } from "@/lib/interaction";
 import { parseNumber } from "@/lib/values";
-import { CLICK_TOLERANCE, trackDrag } from "../canvas/drag";
+import { CLICK_TOLERANCE, horizontalEdgeAt, trackDrag } from "../canvas/drag";
 
 interface FieldProps<T> {
   readonly label: string;
@@ -159,35 +160,58 @@ export function NumberRow(props: NumberRowProps) {
     if (!isPressed) return;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     flush();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    stopDrag();
+    const target = e.currentTarget;
+    const releaseInteraction = holdInteraction();
     const valuesBefore = props.values;
     let lastX = e.clientX;
     let steps = 0;
     let change = 0;
-    stopDrag = trackDrag(e, {
-      move(pointer) {
-        if (!hasDragged) {
-          const distance = pointer.clientX - e.clientX;
-          if (Math.abs(distance) <= CLICK_TOLERANCE) return;
-          hasDragged = true;
-          lastX += Math.sign(distance) * CLICK_TOLERANCE;
-        }
-        steps += (pointer.clientX - lastX) / PIXELS_PER_STEP;
-        lastX = pointer.clientX;
-        // Only whole steps count, and the rest waits, so that pressing Shift during a drag never makes the number jump.
-        change += Math.trunc(steps) * stepFor(pointer);
-        steps %= 1;
-        props.onChange(valuesBefore.map((number) => number + change));
+    let ownsCursor = false;
+    const stop = trackDrag(
+      e,
+      {
+        move(pointer) {
+          if (!hasDragged) {
+            const distance = pointer.clientX - e.clientX;
+            if (Math.abs(distance) <= CLICK_TOLERANCE) return;
+            hasDragged = true;
+            lastX += Math.sign(distance) * CLICK_TOLERANCE;
+            document.documentElement.dataset.cursor = "ew-resize";
+            ownsCursor = true;
+          }
+          steps += (pointer.clientX - lastX) / PIXELS_PER_STEP;
+          lastX = pointer.clientX;
+          // Only whole steps count, and the rest waits, so that pressing Shift during a drag never makes the number jump.
+          change += Math.trunc(steps) * stepFor(pointer);
+          steps %= 1;
+          props.onChange(valuesBefore.map((number) => number + change));
+        },
+        drop() {
+          stopDrag();
+          if (!hasDragged) input?.focus();
+        },
+        cancel() {
+          // Restore values before releasing the interaction so history drops the cancelled drag as a no-op.
+          props.onChange(valuesBefore);
+          stopDrag();
+        },
       },
-      drop() {
-        stopDrag();
-        if (!hasDragged) input?.focus();
+      {
+        lock: {
+          target,
+          edge: (clientX, deltaX) => (hasDragged ? horizontalEdgeAt(clientX, deltaX, window.innerWidth) : null),
+        },
       },
-      cancel() {
-        stopDrag();
-        props.onChange(valuesBefore);
-      },
-    });
+    );
+    stopDrag = () => {
+      stop();
+      if (ownsCursor) {
+        delete document.documentElement.dataset.cursor;
+        ownsCursor = false;
+      }
+      releaseInteraction();
+    };
   };
 
   // The arrows only show on the field in use, and their room is always there. The arrow keys do the same.

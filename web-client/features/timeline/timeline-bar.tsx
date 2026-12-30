@@ -13,7 +13,6 @@ import { timeline } from "./timeline";
 import { TimelineMenu } from "./timeline-menu";
 
 const MAX_FRAME_MS = 1000;
-const NEAR_PIXELS = 5;
 const HANDLE_RADIUS = 2;
 // The note is the time shown and how far it is behind live. It stands inside the ruler, away from the handle.
 const NOTE_SPACE_PIXELS = 24;
@@ -41,20 +40,21 @@ interface Shown {
   readonly start: number;
   readonly end: number;
   readonly width: number;
-  readonly followsNow: boolean;
 }
 
 export function TimelineBar() {
   let track!: HTMLDivElement;
+  let width = 1;
   let drag: ((time: number) => void) | null = null;
   let syncActivity = () => {};
   const [shown, setShown] = createSignal<Shown>(
-    { ...timeline.window, width: 1, followsNow: timeline.followsNow },
-    { equals: (a, b) => a.start === b.start && a.end === b.end && a.width === b.width && a.followsNow === b.followsNow },
+    { ...timeline.window, width },
+    { equals: (a, b) => a.start === b.start && a.end === b.end && a.width === b.width },
   );
   const [pointer, setPointer] = createSignal<number | null>(null);
   const [now, setNow] = createSignal(timeline.now());
   const [at, setAt] = createSignal(timeline.at);
+  const live = createMemo(() => at() === null);
   const [clock, setClock] = createSignal(timeline.clock);
   const [canPause, setCanPause] = createSignal(timeline.isLive || timeline.isPlaying);
   // The part of the line under a Shift drag. The timeline zooms to it on release.
@@ -73,20 +73,15 @@ export function TimelineBar() {
     if (current === null) return connected() ? "Live" : "Offline";
     return `${momentLabel(current, msPerPixel(), clock())}, ${behind()}`;
   };
-  const playhead = () => {
-    const current = at();
-    if (current !== null) return xOf(current);
-    // While the page is live, the handle is at now, unless the user moved the ruler to an older time.
-    return shown().followsNow ? shown().width : Infinity;
-  };
+  const playhead = () => xOf(at() ?? shown().end);
   const ruler = createMemo(() => rulerOf(shown(), clock()));
   const noteTime = createMemo(() => {
     const current = at();
     return current === null ? "" : momentLabel(current, SHOW_SECONDS, clock());
   });
   const noteBehind = () => (shown().width >= WIDE_NOTE_PIXELS ? behind() : "");
-  const noteWidth = () => (noteTime().length + noteBehind().length) * LETTER_PIXELS + NOTE_SPACE_PIXELS;
-  const hasNote = () => at() !== null && !marked() && shown().width >= noteWidth() * 2;
+  const noteWidth = createMemo(() => (noteTime().length + noteBehind().length) * LETTER_PIXELS + NOTE_SPACE_PIXELS);
+  const hasNote = createMemo(() => !live() && !marked() && shown().width >= noteWidth() * 2);
   // The note changes sides only when the handle reaches it, so that it does not jump back and forth during a drag.
   const isNoteLeft = createMemo<boolean>((wasLeft) => playhead() > (wasLeft ? noteWidth() : shown().width - noteWidth()));
   // The labels and ticks of the ruler make room for the note.
@@ -94,19 +89,10 @@ export function TimelineBar() {
     const covered = noteWidth() + NOTE_GAP_PIXELS + half;
     return hasNote() && (isNoteLeft() ? x < covered : x > shown().width - covered);
   };
-  const isInView = (x: number) => x >= 0 && x <= shown().width;
-  // Keep the preview accurate to a second even when a pixel spans several minutes.
-  const readShown = (): Shown => {
-    const { start, end } = timeline.window;
-    const width = Math.max(1, track.clientWidth);
-    if (!timeline.followsNow) return { start, end, width, followsNow: false };
-    const step = Math.min(1000, (end - start) / width);
-    const right = Math.floor(end / step) * step;
-    return { start: right - (end - start), end: right, width, followsNow: true };
-  };
 
   onSettled(() => {
     const hide = timeline.show();
+    width = Math.max(1, track.clientWidth);
     let last = performance.now();
     let frame: number | null = null;
     let tickTimer: ReturnType<typeof setTimeout> | undefined;
@@ -121,8 +107,8 @@ export function TimelineBar() {
       setCanPause(timeline.isLive || timeline.isPlaying);
       const origin = tickOrigin();
       setNow(origin + Math.floor((timeline.now() - origin) / 1000) * 1000);
-      // The same time stays under each pixel until the pointer is released.
-      if (!drag) setShown(readShown());
+      const span = timeline.window;
+      if (!drag) setShown({ ...span, width });
     };
 
     const stopLoop = () => {
@@ -144,7 +130,6 @@ export function TimelineBar() {
       if (document.hidden || timeline.isPlaying) return;
       const delay = 1000 - ((timeline.now() - tickOrigin()) % 1000);
       tickTimer = setTimeout(() => {
-        if (!drag) timeline.advance(0);
         syncView();
         scheduleTick();
       }, delay);
@@ -171,7 +156,10 @@ export function TimelineBar() {
       }
     };
 
-    const resizeObserver = new ResizeObserver(syncView);
+    const resizeObserver = new ResizeObserver(([entry]) => {
+      width = Math.max(1, entry.contentRect.width);
+      syncView();
+    });
     resizeObserver.observe(track);
     const stopTimeline = timeline.subscribe(updateActivity);
     document.addEventListener("visibilitychange", updateActivity);
@@ -191,31 +179,28 @@ export function TimelineBar() {
     };
   });
 
-  const nearLive = (time: number) => shown().followsNow && time >= shown().end - NEAR_PIXELS * msPerPixel();
   const preview = createMemo(() => {
     const x = pointer();
     if (x === null) return null;
     const span = marked();
     const point = timeAt(x);
-    if (!span && nearLive(point)) return { x, label: connected() ? "Live" : "Offline", detail: "" };
+    if (live()) return { x, label: "Pause to scrub", detail: "" };
     const elapsed = Math.max(shown().end, now()) - point;
     return { x, label: momentLabel(point, msPerPixel(), clock()), detail: previewLabel(elapsed, span) };
   });
 
-  // A scrub sticks to now when it comes close.
-  const scrub = (time: number) => (nearLive(time) ? timeline.goLive() : timeline.goTo(time));
   const pointerX = (e: MouseEvent) => clamp(e.clientX - track.getBoundingClientRect().left, 0, shown().width);
 
   const press = (e: PointerEvent) => {
-    if (e.button !== 0 || !e.isPrimary || drag) return;
+    if (timeline.isLive || e.button !== 0 || !e.isPrimary || drag) return;
     track.setPointerCapture(e.pointerId);
     const x = pointerX(e);
     setPointer(x);
     const start = timeAt(x);
     if (e.shiftKey) drag = (to) => setMarked({ start: Math.min(start, to), end: Math.max(start, to) });
     else {
-      drag = scrub;
-      scrub(start);
+      drag = (time) => timeline.goTo(time);
+      drag(start);
     }
   };
   const move = (e: PointerEvent) => {
@@ -228,21 +213,27 @@ export function TimelineBar() {
     drag = null;
     const span = marked();
     setMarked(null);
-    if (span && span.end > span.start) timeline.zoomTo(span.start, nearLive(span.end) ? Infinity : span.end);
+    if (span && span.end > span.start) timeline.zoomTo(span.start, span.end);
     setPointer(null);
     syncActivity();
   };
 
   function handleWheel(e: WheelEvent) {
     e.preventDefault();
-    if (drag) return;
+    if (timeline.isLive || drag) return;
     const isSideways = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
     if (isSideways) timeline.panWindow((e.deltaX || e.deltaY) * lineHeightOf(e) * msPerPixel());
     else timeline.zoomWindow(wheelZoomFactor(e), timeAt(pointerX(e)));
   }
 
   const handleKey = (e: KeyboardEvent) => {
-    const current = at() ?? timeline.now();
+    if (e.key === " ") {
+      e.preventDefault();
+      if (!e.repeat) timeline.togglePlaying();
+      return;
+    }
+    const current = timeline.at;
+    if (current === null) return;
     const small = (shown().end - shown().start) / KEY_STEPS;
     const goBy = (ms: number) => timeline.goTo(current + ms);
     const action = {
@@ -251,8 +242,7 @@ export function TimelineBar() {
       PageUp: () => goBy(small * 20),
       PageDown: () => goBy(-small * 20),
       Home: () => timeline.goTo(shown().start),
-      End: () => timeline.goLive(),
-      " ": () => timeline.togglePlaying(),
+      End: () => timeline.goTo(shown().end),
     }[e.key];
     if (!action) return;
     e.preventDefault();
@@ -277,6 +267,8 @@ export function TimelineBar() {
           role="slider"
           tabindex={0}
           aria-label="Time shown"
+          aria-readonly={live() ? "true" : "false"}
+          aria-description={live() ? "Press Space to pause and scrub." : "Press Space to toggle replay."}
           aria-valuemin={Math.round(shown().start)}
           aria-valuemax={Math.round(shown().end)}
           aria-valuenow={Math.round(clamp(at() ?? shown().end, shown().start, shown().end))}
@@ -286,7 +278,7 @@ export function TimelineBar() {
           onPointerLeave={() => setPointer(null)}
           onLostPointerCapture={release}
           onKeyDown={handleKey}
-          class="relative h-7 min-w-0 flex-1 cursor-pointer touch-none rounded-[2px] outline-white focus-visible:outline-1"
+          class="relative h-7 min-w-0 flex-1 cursor-pointer touch-none rounded-[2px] outline-white focus-visible:outline-1 aria-readonly:cursor-default"
         >
           <div class="absolute inset-0 overflow-hidden rounded-[2px] bg-surface-hover">
             <div style={{ width: `${Math.round(clamp(playhead(), 0, shown().width))}px` }} class="absolute inset-y-0 left-0 bg-surface-control" />
@@ -324,12 +316,10 @@ export function TimelineBar() {
             <Show when={pointer() !== null}>
               <span style={{ left: `${Math.round(pointer() ?? 0)}px` }} class="absolute inset-y-0 w-px bg-neutral-300" />
             </Show>
-            <Show when={isInView(playhead())}>
-              <span
-                style={{ left: `${Math.round(clamp(playhead(), HANDLE_RADIUS, shown().width - HANDLE_RADIUS))}px` }}
-                class="absolute inset-y-0 w-1 -translate-x-1/2 bg-white"
-              />
-            </Show>
+            <span
+              style={{ left: `${Math.round(clamp(playhead(), HANDLE_RADIUS, shown().width - HANDLE_RADIUS))}px` }}
+              class="absolute inset-y-0 w-1 -translate-x-1/2 bg-white"
+            />
           </div>
           <Show when={preview()}>
             {(point) => (
@@ -345,7 +335,7 @@ export function TimelineBar() {
             )}
           </Show>
         </div>
-        <LiveButton live={at() === null} connected={connected()} />
+        <LiveButton live={live()} connected={connected()} />
       </div>
     </section>
   );

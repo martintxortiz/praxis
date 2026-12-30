@@ -23,13 +23,12 @@ export const SPEEDS = [0.1, 0.5, 1, 2, 5, 10] as const;
 export type Clock = { readonly mode: "utc" | "local"; readonly zero: number | null } | { readonly mode: "mission"; readonly zero: number };
 export const UTC: Clock = { mode: "utc", zero: null };
 
-// The one time that everything on a page shows. It is live, or a moment in the past that can be replayed.
+// Only workspace widgets use the replay time. A null window means real time.
 export class Timeline {
-  private moment: number | null = null;
+  private fixed: TimeSpan | null = null;
+  private moment = 0;
   private playing = false;
-  private windowSpan = storedRange();
-  private windowEnd: number | null = null;
-  private isInView = true;
+  private liveSpan = storedRange();
   private bars = 0;
   private chosenSpeed = 1;
   private chosenClock: Clock = readStored(CLOCK_KEY) === "local" ? { mode: "local", zero: null } : UTC;
@@ -40,17 +39,16 @@ export class Timeline {
     return Date.now() - DELAY_MS;
   }
 
-  // Without a timeline on the screen nobody could see that a page shows the past, so then it is always live.
   get at(): number | null {
-    return this.bars > 0 ? this.moment : null;
+    return this.fixed ? this.moment : null;
   }
 
   get isLive() {
-    return this.at === null;
+    return this.fixed === null;
   }
 
   get isPlaying() {
-    return !this.isLive && this.playing;
+    return this.playing;
   }
 
   get speed() {
@@ -74,13 +72,9 @@ export class Timeline {
   }
 
   get window(): TimeSpan {
-    const now = this.now();
-    const end = Math.min(this.windowEnd ?? now, now);
-    return { start: end - this.windowSpan, end };
-  }
-
-  get followsNow() {
-    return this.windowEnd === null;
+    if (this.fixed) return this.fixed;
+    const end = this.now();
+    return { start: end - this.liveSpan, end };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -96,78 +90,31 @@ export class Timeline {
     this.bars++;
     this.notify();
     return () => {
-      this.bars--;
-      this.notify();
+      if (--this.bars === 0) this.goLive();
     };
   }
 
   goLive() {
-    this.moment = this.windowEnd = null;
+    this.fixed = null;
     this.playing = false;
     this.notify();
   }
 
-  goTo(time: number) {
-    // Chart drags must not queue a jump into the past while the timeline is hidden.
-    if (this.bars === 0) return;
-    if (time >= this.now()) return this.goLive();
-    this.moment = time;
-    this.reveal(time);
-    this.notify();
-  }
-
-  setRange(length: number) {
-    const ms = clamp(length, MIN_WINDOW_MS, MAX_WINDOW_MS);
-    writeStored(RANGE_KEY, ms);
-    this.windowSpan = ms;
-    const { moment } = this;
-    // The window ends at now when it can. Otherwise the shown time is in the middle.
-    this.moveWindow(moment === null || moment >= this.now() - ms ? Infinity : moment + ms / 2);
-    this.notify();
-  }
-
-  // Moves one end of the window, and never the time shown. When the other end is in the way, the window moves and keeps its length.
-  setStart(time: number) {
-    const { start, end } = this.window;
-    if (!isLength(end - time)) this.cover(time, time + end - start);
-    else this.cover(time, this.followsNow ? Infinity : end);
-  }
-
-  // Infinity means now, as in zoomTo.
-  setEnd(time: number) {
-    const { start, end } = this.window;
-    const until = Math.min(time, this.now());
-    this.cover(isLength(until - start) ? start : until - (end - start), time);
-  }
-
-  private cover(start: number, end: number) {
-    this.windowSpan = clamp(Math.min(end, this.now()) - start, MIN_WINDOW_MS, MAX_WINDOW_MS);
-    this.moveWindow(end);
-    this.notify();
-  }
-
-  // The time shown stays when it is inside, and a live page stays live when the part ends at now. Otherwise the start is shown.
-  // Infinity means now, because now moves on between two calls.
-  zoomTo(from: number, to: number) {
-    const now = this.now();
-    const end = Math.min(Math.max(from, to), now);
-    this.windowSpan = clamp(end - Math.min(from, to), MIN_WINDOW_MS, MAX_WINDOW_MS);
-    const start = end - this.windowSpan;
-    const isInside = this.moment === null ? end === now : this.moment >= start && this.moment <= end;
-    if (!isInside) this.moment = start;
-    this.moveWindow(end === now ? Infinity : end);
+  // Freezing at the right edge preserves the last reading. Play starts the loop at the left edge.
+  pause() {
+    if (!this.bars) return;
+    if (!this.fixed) {
+      this.fixed = this.window;
+      this.moment = this.fixed.end;
+    }
+    this.playing = false;
     this.notify();
   }
 
   play() {
-    if (this.moment === null) return;
+    if (!this.fixed || this.playing) return;
+    if (this.moment === this.fixed.end) this.moment = this.fixed.start;
     this.playing = true;
-    this.notify();
-  }
-
-  pause() {
-    this.moment ??= this.now();
-    this.playing = false;
     this.notify();
   }
 
@@ -177,48 +124,80 @@ export class Timeline {
   }
 
   setSpeed(speed: number) {
-    this.chosenSpeed = speed;
+    if (!Number.isFinite(speed)) return;
+    this.chosenSpeed = clamp(speed, SPEEDS[0], SPEEDS[SPEEDS.length - 1]);
     this.notify();
   }
 
-  // Runs on every frame. A replay that reaches now becomes live.
   advance(ms: number) {
-    const { moment } = this;
-    if (moment === null) return;
-    // A window that follows now would leave a paused time behind, so it stops there. A user who zoomed or moved away stays away.
-    if (this.windowEnd === null && this.isInView && moment < this.window.start) this.windowEnd = moment + this.windowSpan;
-    if (!this.isPlaying) return;
-    const next = moment + ms * this.chosenSpeed;
-    if (next >= this.now()) return this.goLive();
-    this.moment = next;
-    if (this.windowEnd !== null && moment <= this.windowEnd && this.moment > this.windowEnd) this.moveWindow(this.moment + this.windowSpan);
+    if (!this.fixed || !this.playing || !Number.isFinite(ms) || ms <= 0) return;
+    const { start, end } = this.fixed;
+    // Keep the part of the frame after the loop boundary, even at high speed.
+    this.moment = start + ((this.moment - start + ms * this.chosenSpeed) % (end - start));
     this.notify();
+  }
+
+  goTo(time: number) {
+    if (!this.fixed || !Number.isFinite(time)) return;
+    const next = clamp(time, this.fixed.start, this.fixed.end);
+    if (this.moment === next) return;
+    this.moment = next;
+    this.notify();
+  }
+
+  setRange(length: number) {
+    if (!Number.isFinite(length)) return;
+    const span = clamp(Math.round(length), MIN_WINDOW_MS, MAX_WINDOW_MS);
+    if (this.fixed) return this.cover(this.fixed.end - span, this.fixed.end);
+    if (span === this.liveSpan) return;
+    this.liveSpan = span;
+    writeStored(RANGE_KEY, span);
+    this.notify();
+  }
+
+  // The fields show whole seconds. Drop hidden milliseconds at the other edge when typing a bound.
+  // If the bounds cross, move the other edge by the previous duration.
+  setStart(time: number) {
+    if (!this.fixed) return;
+    const end = Math.floor(this.fixed.end / SECOND) * SECOND;
+    const duration = this.fixed.end - this.fixed.start;
+    const latest = Math.floor(this.now() / SECOND) * SECOND;
+    this.cover(time, isLength(end - time) ? end : Math.min(time + duration, latest));
+  }
+
+  setEnd(time: number) {
+    if (!this.fixed) return;
+    const start = Math.floor(this.fixed.start / SECOND) * SECOND;
+    const duration = this.fixed.end - this.fixed.start;
+    this.cover(isLength(time - start) ? start : time - duration, time);
+  }
+
+  zoomTo(from: number, to: number) {
+    if (!this.fixed) return;
+    this.cover(Math.min(from, to), Math.max(from, to));
   }
 
   zoomWindow(factor: number, anchor: number) {
-    const { end } = this.window;
-    const span = clamp(this.windowSpan * factor, MIN_WINDOW_MS, MAX_WINDOW_MS);
-    const ratio = span / this.windowSpan;
-    this.windowSpan = span;
-    // While the page is live, now stays at the right edge.
-    if (!this.isLive || this.windowEnd !== null) this.moveWindow(anchor + (end - anchor) * ratio);
-    this.notify();
+    if (!this.fixed) return;
+    const { start, end } = this.fixed;
+    const span = clamp(Math.round((end - start) * factor), MIN_WINDOW_MS, MAX_WINDOW_MS);
+    const right = anchor + (end - anchor) * (span / (end - start));
+    this.cover(right - span, right);
   }
 
   panWindow(ms: number) {
-    this.moveWindow(this.window.end + ms);
+    if (!this.fixed) return;
+    this.cover(this.fixed.start + ms, this.fixed.end + ms);
+  }
+
+  private cover(left: number, right: number) {
+    if (!this.fixed || !Number.isFinite(left) || !Number.isFinite(right)) return;
+    const end = Math.min(Math.round(right), this.now());
+    const start = end - clamp(Math.round(right - left), MIN_WINDOW_MS, MAX_WINDOW_MS);
+    if (start === this.fixed.start && end === this.fixed.end) return;
+    this.fixed = { start, end };
+    if (this.moment < start || this.moment > end) this.moment = start;
     this.notify();
-  }
-
-  private moveWindow(end: number) {
-    this.windowEnd = end >= this.now() ? null : end;
-    this.isInView = this.moment === null || this.moment >= this.window.start;
-  }
-
-  private reveal(time: number) {
-    const { start, end } = this.window;
-    if (time < start) this.moveWindow(time + this.windowSpan);
-    else if (time > end) this.moveWindow(time);
   }
 }
 

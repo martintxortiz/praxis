@@ -108,3 +108,9 @@ body {
 .dockview-theme-praxis .dv-tab:focus-visible::after {
   outline-color: var(--color-accent-light) !important;
 }
+
+/* Keeps the native horizontal resize cursor across panels while scrubbing a number field. */
+html[data-cursor="ew-resize"],
+html[data-cursor="ew-resize"] * {
+  cursor: ew-resize !important;
+}
