@@ -17,6 +17,20 @@ const SHORTCUTS: readonly ShortcutGroup[] = [
     ],
   },
   {
+    title: "Time",
+    rows: [
+      ["Pause or play", "Space"],
+      ["Go back or forward", "Arrow keys"],
+      ["Go faster", "Shift+arrow keys"],
+      ["Go live", "End"],
+      ["Drag a chart to another time", "Drag"],
+      ["Zoom the charts or the timeline", "Scroll"],
+      ["Reset the zoom of the charts", "Double click"],
+      ["Measure on a chart", "Shift+drag"],
+      ["Show a part of the timeline in the charts", "Shift+drag"],
+    ],
+  },
+  {
     title: "Arrange",
     rows: [
       ["Snap to grid", "G"],
@@ -49,6 +63,7 @@ const SHORTCUTS: readonly ShortcutGroup[] = [
       ["Select everything", "Ctrl+A"],
       ["Select an area", "Shift+drag"],
       ["Rename", "Double click"],
+      ["Move the view", "Space+drag"],
     ],
   },
   {
@@ -58,7 +73,6 @@ const SHORTCUTS: readonly ShortcutGroup[] = [
       ["Fit the selection", "Shift+2"],
       ["Zoom to 100%", "Ctrl+0"],
       ["Zoom in or out", "Ctrl++ / Ctrl+-"],
-      ["Move the view", "Space+drag"],
     ],
   },
 ];

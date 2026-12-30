@@ -14,6 +14,9 @@ import { RULE_TESTS, SWITCH_STATES } from "./options";
 type RuledItem = Extract<SchematicItem, { rules: unknown }>;
 
 const NO_CHANGE = "No change";
+// Shapes with corners have a border, and symbols are drawn with lines.
+export const strokeName = (kinds: readonly SchematicItem["kind"][]) =>
+  kinds.some((kind) => kind === "symbol" || kind === "connection") ? "Line" : "Border";
 const hasVisibleStroke = (widget: RuledItem) => widget.kind !== "toggle" && widget.strokeWidth !== 0;
 
 // The rules that change the look of a widget with the value of its channel. A rule reads as a sentence: when the value is this, show that.
@@ -91,7 +94,7 @@ export function RuleSections(props: {
           </Show>
           <ColorRow label="Fill color" fallback={COLORS.card} canClear emptyText={NO_CHANGE} {...section.bindEach("fillColor")} />
           <Show when={hasStroke()}>
-            <ColorRow label="Stroke color" fallback={COLORS.line} canClear emptyText={NO_CHANGE} {...section.bindEach("strokeColor")} />
+            <ColorRow label={`${strokeName(props.widgets.map(({ kind }) => kind))} color`} fallback={COLORS.line} canClear emptyText={NO_CHANGE} {...section.bindEach("strokeColor")} />
           </Show>
           <Show when={allHave("levelColor")}>
             <ColorRow label="Level color" fallback={COLORS.accent} canClear emptyText={NO_CHANGE} {...section.bindEach("levelColor")} />

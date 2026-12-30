@@ -3,7 +3,7 @@ import { FOCUS_RING } from "@/components/ui/styles";
 import { AccountMenu } from "@/features/auth/account-menu";
 import { cn } from "@/lib/cn";
 import { HOME } from "@/lib/routes";
-import { Clock } from "./clock";
+import { HeaderClock } from "./clock";
 import { ConnectionStatus } from "./connection-status";
 import { PageTitle } from "./page-title";
 
@@ -21,10 +21,7 @@ export function Header() {
       </div>
 
       <div class="flex shrink-0 items-center gap-0.5">
-        <div class="flex h-7 items-center gap-1 px-2 font-mono text-[13px] text-neutral-300">
-          <Clock />
-          <span class="text-neutral-400">UTC</span>
-        </div>
+        <HeaderClock />
         <ConnectionStatus />
         <AccountMenu />
       </div>

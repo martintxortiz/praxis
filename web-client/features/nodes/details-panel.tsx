@@ -8,9 +8,10 @@ import { PaddedScrollArea, ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { LoadError, LoadingState } from "@/components/ui/status";
 import { createRowsInView, rowsHeight, TREE_ROW } from "@/components/ui/tree-row";
-import { LiveValue } from "@/features/channels/command-dialog";
+import { ChannelValue } from "@/features/channels/command-dialog";
 import { STALE_MS } from "@/features/channels/live";
 import { channelHistory } from "@/features/channels/history";
+import { shown } from "@/features/channels/shown";
 import { formatTelemetry, telemetry } from "@/features/channels/telemetry";
 import { channelUnits } from "@/features/channels/units";
 import { TraceWindow } from "@/features/channels/trace";
@@ -19,10 +20,11 @@ import { LevelIcon, LOOKS } from "@/features/events/event-bar";
 import { TileCanvas } from "@/features/grid/tile-canvas";
 import { createWidget } from "@/features/schematic/model/document";
 import { loadFont } from "@/features/schematic/model/text";
-import { TimeWindowRows } from "@/features/schematic/panels/time-window-rows";
+import { TimeAxisRows } from "@/features/schematic/panels/time-axis-rows";
 import { ChartTime, fixedSpan, isOpen, openRange, type TimeWindow } from "@/features/schematic/widgets/chart-time";
-import { clockParts } from "@/features/timeline/labels";
-import { UTC } from "@/features/timeline/timeline";
+import { clock } from "@/features/timeline/clock";
+import { momentLabel } from "@/features/timeline/labels";
+import { timeline } from "@/features/timeline/timeline";
 import { cn } from "@/lib/cn";
 import { follow, visibilityInterval } from "@/lib/follow";
 import type { Result } from "@/lib/result";
@@ -131,14 +133,14 @@ function ChannelDetails(props: { channel: Node }) {
 function CurrentValue(props: { channel: string; unit?: string }) {
   const channel = untrack(() => props.channel);
   const [tick, setTick] = createSignal(0);
-  onCleanup(telemetry.subscribe(channel, () => setTick((count) => count + 1)));
+  onCleanup(shown.subscribe(channel, () => setTick((count) => count + 1)));
   const text = createMemo(() => {
     tick();
-    return formatTelemetry(telemetry.latest(channel));
+    return formatTelemetry(shown.latest(channel));
   });
   const isStale = createMemo(() => {
     tick();
-    return telemetry.isStale(channel);
+    return shown.isStale(channel);
   });
   const isLoading = createMemo(() => {
     tick();
@@ -192,11 +194,6 @@ const formatMs = (ms?: number | null) => {
 const formatClock = (ahead?: number | null) =>
   ahead === null || ahead === undefined ? UNKNOWN : `${formatMs(Math.abs(ahead))} ${ahead < 0 ? "behind" : "ahead"}`;
 
-function formatMoment(moment: number): string {
-  const { date, value } = clockParts(moment, 1, UTC);
-  return !date || date === clockParts(Date.now(), 1, UTC).date ? value : `${date} ${value}`;
-}
-
 function ChannelTrace(props: { channel: string }) {
   const channel = untrack(() => props.channel);
   const readings = new TraceWindow();
@@ -207,11 +204,12 @@ function ChannelTrace(props: { channel: string }) {
     if (time !== undefined && trace) readings.add(time, trace);
   };
   onCleanup(telemetry.subscribe(channel, add, STALE_MS, true));
+  const isLive = follow(timeline.subscribe, () => timeline.isLive);
   const snapshot = follow(onRefresh, () => {
-    const time = telemetry.time(channel);
+    const time = shown.time(channel);
     return {
       trace: readings.read(),
-      lastReading: time !== undefined ? formatMoment(time) : undefined,
+      lastReading: time !== undefined ? momentLabel(time, 1, clock.current) : undefined,
       sender: telemetry.trace(channel)?.device,
     };
   });
@@ -238,7 +236,8 @@ function ChannelTrace(props: { channel: string }) {
           </Show>
         </dl>
       </Show>
-      <Show when={!isStale()}>
+      {/* The connection is not recorded, so a past moment has no rate and no latency. */}
+      <Show when={isLive() && !isStale()}>
         <dl>
           <DetailRow label="Rate">{rateText()}</DetailRow>
           <DetailRow label="Device clock">{formatClock(snapshot().trace.clock)}</DetailRow>
@@ -305,7 +304,7 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
       tile?.draw(widget(), false, chartTime, false);
     });
   };
-  const chartTime = new ChartTime(redraw);
+  const chartTime = new ChartTime(redraw, timeline);
   const point = (x: number, y: number) => {
     if (tile) tile.pointer = { x, y };
     redraw();
@@ -325,6 +324,8 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
     if (!canvas) return;
     tile = new TileCanvas(canvas, redraw);
     const stopWatchingTheme = subscribeTheme(redraw);
+    const stopWatchingClock = clock.subscribe(redraw);
+    const stopWatchingTimeline = timeline.subscribe(redraw);
     void loadFont().then(redraw);
     return () => {
       isDisposed = true;
@@ -332,6 +333,8 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
       stopWatchingTheme();
+      stopWatchingClock();
+      stopWatchingTimeline();
       tile?.stop();
       tile = undefined;
     };
@@ -346,11 +349,9 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
         onMouseMove={({ offsetX, offsetY }) => point(offsetX, offsetY)}
         onMouseLeave={leave}
         class="h-44 w-full rounded-[2px]"
-      >
-        <LiveValue channel={props.channel} />
-      </canvas>
+      />
       <div class="-ml-2 flex flex-col gap-2 [&_.grid>label]:text-neutral-400">
-        <TimeWindowRows values={[time()]} onChange={([changed]) => setTime(changed)} />
+        <TimeAxisRows values={[time()]} onChange={([changed]) => setTime(changed)} />
       </div>
       <Show when={props.curve === "linear"}>
         <ChartExtremes channel={props.channel} widgetId={widget().id} time={time()} chartTime={chartTime} unit={props.unit} />
@@ -376,7 +377,7 @@ function DeviceDetails(props: { device: Node }) {
   const events = follow(telemetry.onEventsChange, telemetry.events);
   const active = createMemo(() => inOrder(events().filter((event) => isActive(event) && event.device === id)));
   const { scrollRef, first, end } = createRowsInView(() => channels()?.length ?? 0);
-  const shown = createMemo(() => (channels() ?? []).slice(first(), end()));
+  const inView = createMemo(() => (channels() ?? []).slice(first(), end()));
 
   return (
     <ScrollArea ref={scrollRef} class="flex flex-col px-1 pb-1">
@@ -400,7 +401,7 @@ function DeviceDetails(props: { device: Node }) {
         {(channels) => (
           <Show when={channels().length > 0} fallback={<p class="px-2 py-1 text-[13px] text-neutral-400">No channels yet</p>}>
             <div class="relative shrink-0" style={{ height: rowsHeight(channels().length) }}>
-              <For each={shown()} keyed={(channel) => channel.id}>
+              <For each={inView()} keyed={(channel) => channel.id}>
                 {(channel, index) => (
                   <button
                     type="button"
@@ -410,7 +411,7 @@ function DeviceDetails(props: { device: Node }) {
                   >
                     <OverflowText class="flex-1">{channel().name}</OverflowText>
                     <span class="flex max-w-1/2 shrink-0 gap-1.5 text-neutral-200">
-                      <LiveValue channel={channelKey(channel())} staleClass="text-danger" />
+                      <ChannelValue channel={channelKey(channel())} from={shown} staleClass="text-danger" />
                       <Show when={channel().unit}>
                         <span class="shrink-0 text-neutral-500">{channel().unit}</span>
                       </Show>

@@ -46,9 +46,9 @@ const TIME_UNITS = [
 
 // 5400 seconds are 1h 30m.
 export function formatDuration(seconds: number): string {
-  let rest = seconds;
+  let rest = roundTo(seconds, 3);
   const parts = TIME_UNITS.flatMap(([unit, length]) => {
-    const count = Math.floor(rest / length);
+    const count = unit === "s" ? roundTo(rest, 3) : Math.floor(rest / length);
     rest -= count * length;
     return count > 0 ? [`${count}${unit}`] : [];
   });

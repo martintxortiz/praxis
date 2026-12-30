@@ -22,8 +22,9 @@ import type { Point, Rect } from "@/features/schematic/model/geometry";
 import { loadFont } from "@/features/schematic/model/text";
 import type { CommandRequest } from "@/features/schematic/widgets/command";
 import { defaultTitle, MAX_CURVES, withChannels, withNewCurve } from "@/features/schematic/widgets/chart";
-import { ChartTime } from "@/features/schematic/widgets/chart-time";
+import { ChartTime, isZoomable } from "@/features/schematic/widgets/chart-time";
 import type { Widget } from "@/features/schematic/widgets/registry";
+import { clock } from "@/features/timeline/clock";
 import { timeline } from "@/features/timeline/timeline";
 import { subscribeTheme } from "@/lib/theme";
 import { lowestBy } from "@/lib/values";
@@ -100,6 +101,7 @@ export class GridView implements EditorView {
     window.addEventListener("paste", (e) => this.handlePaste(e, ask), { signal });
     const stopWatchingEditor = this.editor.subscribe(this.sync);
     const stopWatchingTheme = subscribeTheme(() => this.redraw());
+    const stopWatchingClock = clock.subscribe(() => this.redraw());
     this.sync();
     void loadFont().then(() => {
       if (!signal.aborted) this.redraw();
@@ -108,6 +110,8 @@ export class GridView implements EditorView {
       listening.abort();
       stopWatchingEditor();
       stopWatchingTheme();
+      stopWatchingClock();
+      this.chartTime.reset();
       this.chartTime.leave();
       this.channels.stop();
       if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -139,7 +143,8 @@ export class GridView implements EditorView {
     if (!api) return;
     const { document, isEditing } = this.editor.getState();
     const { widgets, layout } = document;
-    if (isEditing) this.chartTime.resetRange();
+    // In edit mode the charts look as they are saved.
+    if (isEditing) this.chartTime.reset();
     if (layout !== this.shown) this.load();
     const ids = new Set(widgets.map(({ id }) => id));
     for (const panel of api.panels) if (!ids.has(panel.id)) api.removePanel(panel);
@@ -286,9 +291,9 @@ export class GridView implements EditorView {
     this.redraw();
   }
 
-  private canMoveTime(id: string) {
+  private isFixedChart(id: string) {
     const widget = this.widget(id);
-    return widget?.kind === "chart" && !widget.hasFixedTime && widget.timeWindow === "sliding";
+    return widget?.kind === "chart" && widget.timeWindow === "fixed";
   }
 
   startDrag(id: string, start: MouseEvent) {
@@ -299,7 +304,7 @@ export class GridView implements EditorView {
     const { point } = this.pointed;
     chartTime.stopMeasuring();
     const measure = start.shiftKey ? chartTime.measure(id, point) : null;
-    const drag = measure ? { move: measure, cancel: () => chartTime.stopMeasuring() } : this.canMoveTime(id) ? chartTime.pan(id, point) : null;
+    const drag = measure ? { move: measure, cancel: () => chartTime.stopMeasuring() } : chartTime.drag(id, point, this.isFixedChart(id));
     if (!drag) return;
     const stop = trackDrag(start, {
       move: (pointer) => {
@@ -315,7 +320,8 @@ export class GridView implements EditorView {
   }
 
   wheel(id: string, e: WheelEvent) {
-    if (this.editor.getState().isEditing || !this.canMoveTime(id)) return;
+    const widget = this.widget(id);
+    if (this.editor.getState().isEditing || widget?.kind !== "chart" || !isZoomable(widget)) return;
     e.preventDefault();
     this.chartTime.zoom(id, { x: e.offsetX, y: e.offsetY }, wheelZoomFactor(e));
   }
@@ -336,8 +342,10 @@ export class GridView implements EditorView {
 
   private press(id: string, point: Point) {
     const widget = this.widget(id);
-    const control = widget && !this.editor.getState().isEditing ? this.tiles.get(id)?.controlAt(widget, point) : undefined;
+    if (!widget || this.editor.getState().isEditing) return;
+    const control = this.tiles.get(id)?.controlAt(widget, point);
     if (control) this.pressControl(id, control);
+    else if (this.isFixedChart(id)) this.chartTime.seek(id, point);
   }
 
   controlsOf(widget: Widget) {

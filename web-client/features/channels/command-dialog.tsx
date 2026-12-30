@@ -90,7 +90,7 @@ export function CommandDialog(
                   <OverflowText class="text-neutral-300">{stateKey()}</OverflowText>
                   {/* The key gives way first, so a short value such as FALSE is never cut off. */}
                   <span class="flex max-w-1/2 shrink-0">
-                    <LiveValue channel={stateKey()} />
+                    <ChannelValue channel={stateKey()} from={telemetry} />
                   </span>
                 </div>
               </FieldRow>
@@ -154,17 +154,21 @@ const ValueControl = (props: { id: string; dataType: DataType; text: string; isI
   </Show>
 );
 
-export function LiveValue(props: { channel: string; staleClass?: string }) {
-  const channel = untrack(() => props.channel);
+export function ChannelValue(props: {
+  channel: string;
+  from: Pick<typeof telemetry, "latest" | "isStale" | "subscribe">;
+  staleClass?: string;
+}) {
+  const { channel, readings } = untrack(() => ({ channel: props.channel, readings: props.from }));
   const [tick, setTick] = createSignal(0);
-  onCleanup(telemetry.subscribe(channel, () => setTick((count) => count + 1)));
+  onCleanup(readings.subscribe(channel, () => setTick((count) => count + 1)));
   const text = createMemo(() => {
     tick();
-    return formatTelemetry(telemetry.latest(channel));
+    return formatTelemetry(readings.latest(channel));
   });
   const isStale = createMemo(() => {
     tick();
-    return telemetry.isStale(channel) && !telemetry.isLoading(channel);
+    return readings.isStale(channel) && !telemetry.isLoading(channel);
   });
   return (
     <span class={cn("min-w-0", isStale() && (props.staleClass ?? "outline-2 outline-offset-3 outline-danger outline-dotted"))}>

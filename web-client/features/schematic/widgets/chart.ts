@@ -2,7 +2,7 @@ import { clamp, parseDuration } from "../../../lib/values.ts";
 import type { TimeSpan } from "../../channels/history.ts";
 import { formatTelemetry, telemetry } from "../../channels/telemetry.ts";
 import { channelTypes, channelUnits } from "../../channels/units.ts";
-import { clockParts } from "../../timeline/labels.ts";
+import { clockTime, momentLabel } from "../../timeline/labels.ts";
 import { choice, color, flag, list, number, readFields, text, type ValuesOf } from "../model/fields.ts";
 import { pointInRect, type Rect } from "../model/geometry.ts";
 import { LIMITS, canvasColors, type SizePreset } from "../model/style.ts";
@@ -130,6 +130,7 @@ export const chartWidget = defineWidget({
     });
     let reading: Reading | null = isLive ? null : new Map();
     let isPointed = false;
+    let decimals: number | undefined;
     if (plotted.length > 0) {
       const histories = plotted.map(({ history }) => history);
       const longest = Math.max(...histories.map((history) => history.range));
@@ -145,9 +146,10 @@ export const chartWidget = defineWidget({
         valueRoom: chartTime.valueRoom,
       });
       if (plot) {
+        ({ decimals } = plot);
         chartTime.place(w.id, plot);
         isPointed = pointer !== null && pointedRow === -1 && pointInRect(pointer, plot.inside);
-        reading = drawTime(painter, plotted, plot, w.size, { isPointed, isLive });
+        reading = drawTime(painter, plotted, plot, w.size, { isPointed, isLive, moment: span ? chartTime.at : null });
       }
     } else {
       const histories = visible.flatMap(({ channel }) => (channel ? [historyOf(channel)] : []));
@@ -155,7 +157,8 @@ export const chartWidget = defineWidget({
       const text = visible.length === 0 ? "All curves hidden" : histories.length === 0 ? "No channel" : isLoading ? "Loading" : "No data";
       painter.text(text, { ...area, y: area.y + (area.height - titleSize) / 2, size: titleSize, color: colors.muted, align: "center" });
     }
-    if (w.showLegend || isPointed || (reading && chartTime.measured)) drawLegend(painter, w, rows ?? legendRows(w, rect, unit), unit, reading, isLive);
+    if (w.showLegend || isPointed || (reading && chartTime.measured))
+      drawLegend(painter, w, rows ?? legendRows(w, rect, unit), { unit, reading, isLive, decimals });
   },
 
   controls(w, rect) {
@@ -211,7 +214,14 @@ function legendRows(w: ChartLook, rect: Rect, unit: string): readonly Rect[] {
 
 const namedCount = (rows: number, curves: number) => (rows < curves ? rows - 1 : rows);
 
-function drawLegend(painter: Painter, { curves, size }: ChartLook, rows: readonly Rect[], unit: string, reading: Reading | null, isLive: boolean) {
+interface LegendValues {
+  readonly unit: string;
+  readonly reading: Reading | null;
+  readonly isLive: boolean;
+  readonly decimals?: number;
+}
+
+function drawLegend(painter: Painter, { curves, size }: ChartLook, rows: readonly Rect[], { unit, reading, isLive, decimals }: LegendValues) {
   const colors = canvasColors();
   const fontSize = axisFontSize(size);
   const hasUnits = unit === "";
@@ -231,7 +241,7 @@ function drawLegend(painter: Painter, { curves, size }: ChartLook, rows: readonl
     }
     const curve = curves[index];
     const { channel, isVisible, lineColor } = curve;
-    const number = reading ? (reading.get(curve) ?? formatTelemetry(null)) : formatTelemetry(channel ? telemetry.latest(channel) : null);
+    const number = reading ? (reading.get(curve) ?? formatTelemetry(null)) : formatTelemetry(channel ? telemetry.latest(channel) : null, decimals);
     const value = hasUnits ? number + unitSuffix(channelUnits.get(channel)) : number;
     const color = !reading && isStale(curve) ? colors.stale : !isVisible ? colors.hidden : reading && isLive ? colors.reading : colors.text;
     const nameX = x + pad + fontSize * 1.5;
@@ -247,18 +257,22 @@ function drawTime(
   curves: readonly PlottedCurve[],
   plot: PlacedPlot,
   size: SizePreset,
-  { isPointed, isLive }: { readonly isPointed: boolean; readonly isLive: boolean },
+  { isPointed, isLive, moment }: { readonly isPointed: boolean; readonly isLive: boolean; readonly moment: number | null },
 ): Reading | null {
   const { pointer, chartTime } = painter;
   const { cursor, measured } = chartTime;
   const { inside, timeAt, xOf } = plot;
   const right = inside.x + inside.width;
+  // A sliding chart ends at the shown moment, so only a fixed chart has to mark it.
+  const marked = moment !== null && xOf(moment) >= inside.x && xOf(moment) <= right ? moment : null;
+  if (marked !== null) painter.fillRect({ x: xOf(marked), y: inside.y, width: 1 / painter.scale, height: inside.height }, 0, canvasColors().text);
   if (measured && xOf(measured.end) > inside.x && xOf(measured.start) < right) return drawMeasured(painter, curves, plot, size, measured);
   if (isPointed && pointer) return drawCursor(painter, curves, plot, size, { time: timeAt(pointer.x), x: pointer.x, isPointed });
   if (cursor !== null && xOf(cursor) >= inside.x && xOf(cursor) <= right) {
     return drawCursor(painter, curves, plot, size, { time: cursor, x: xOf(cursor), isPointed });
   }
-  return isLive ? null : readAt(curves, timeAt(right), plot.decimals);
+  if (marked !== null) drawDots(painter, curves, plot, [marked]);
+  return isLive && marked === null ? null : readAt(curves, marked ?? timeAt(right), plot.decimals);
 }
 
 const isSwitchCurve = ({ channel }: ChartCurve) => channelTypes.get(channel) === "bool";
@@ -282,12 +296,10 @@ function drawCursor(
   painter.fillRect({ x, y: inside.y, width: 1 / painter.scale, height: inside.height }, 0, canvasColors().muted);
   drawDots(painter, curves, plot, [time]);
   if (isPointed) {
-    const { date, value, zone } = clockParts(time, 1, painter.chartTime.clock);
-    const clock = zone ? `${value} ${zone}` : value;
-    const full = date ? `${date} ${clock}` : clock;
+    const { clock } = painter.chartTime;
+    const label = momentLabel(time, 1, clock);
     const font = axisFontSize(size);
-    const label = [full, clock].find((text) => textWidth(text, font) + font <= inside.width) ?? value;
-    drawTimeLabel(painter, plot, x, label, size);
+    drawTimeLabel(painter, plot, x, textWidth(label, font) + font <= inside.width ? label : clockTime(time, clock, 12), size);
   }
   return readAt(curves, time, plot.decimals);
 }

@@ -1,4 +1,5 @@
 import { subscribeTheme } from "../../../lib/theme.ts";
+import { clock } from "../../timeline/clock.ts";
 import { timeline } from "../../timeline/timeline.ts";
 import type { Draft } from "../editing/connect.ts";
 import type { SchematicDocument } from "../model/document.ts";
@@ -48,7 +49,11 @@ export class CanvasView implements EditorView {
   focused: (() => Rect | null) | null = null;
   // The parts that are dragged here from a panel, at the place where they will land.
   arriving: SchematicDocument | null = null;
-  readonly chartTime = new ChartTime(() => this.redraw(), timeline);
+  readonly chartTime = new ChartTime(
+    () => this.redraw(),
+    timeline,
+    () => this.watchChannels(),
+  );
 
   private canvas: HTMLCanvasElement | null = null;
   private screenPosition: Point | null = null;
@@ -85,6 +90,7 @@ export class CanvasView implements EditorView {
     const stopWatchingEditor = this.editor.subscribe(() => this.handleEditorChange());
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
     const stopWatchingTheme = subscribeTheme(() => this.redraw());
+    const stopWatchingClock = clock.subscribe(() => this.redraw());
     const stopWatchingGrid = snapToGrid.subscribe(() => this.updateHover());
     this.handleEditorChange();
     void loadFont().then(() => {
@@ -97,6 +103,7 @@ export class CanvasView implements EditorView {
       stopWatchingEditor();
       stopWatchingSymbols();
       stopWatchingTheme();
+      stopWatchingClock();
       stopWatchingGrid();
       this.endDrag();
       clearTimeout(this.guideTimer);
@@ -104,6 +111,7 @@ export class CanvasView implements EditorView {
       if (this.frame !== null) cancelAnimationFrame(this.frame);
       this.frame = null;
       this.channels.stop();
+      this.chartTime.reset();
       this.chartTime.leave();
       this.editor.flush();
       this.canvas = null;
@@ -119,10 +127,15 @@ export class CanvasView implements EditorView {
     const { isEditing } = this.editor.getState();
     if (this.wasEditing && !isEditing) this.endDrag();
     if (this.wasEditing !== isEditing) this.updateHover();
-    if (isEditing) this.chartTime.stopMeasuring();
+    // In edit mode the charts look as they are saved.
+    if (isEditing) this.chartTime.reset();
     this.wasEditing = isEditing;
-    this.channels.update(this.editor.getState().document.widgets);
+    this.watchChannels();
     this.redraw();
+  }
+
+  private watchChannels() {
+    this.channels.update(this.editor.getState().document.widgets, this.chartTime.liveRanges);
   }
 
   readonly redraw = () => {

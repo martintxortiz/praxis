@@ -1,20 +1,21 @@
 import { Popover } from "@kobalte/core/popover";
-import { createMemo, createSignal, createUniqueId, flush, For, onSettled, untrack } from "solid-js";
+import { createMemo, createSignal, createUniqueId, flush, For, onSettled, Show, untrack } from "solid-js";
 import { createDraft } from "@/components/ui/draft";
 import { FieldRow } from "@/components/ui/form-controls";
 import { Icon } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, TimeIcon } from "@/components/ui/icons";
-import { BARE_INPUT, BUTTON, CLEAR_BUTTON, DIALOG_FIELD, DIALOG_INPUT, FOCUS_RING, INPUT_BOX } from "@/components/ui/styles";
+import { BARE_INPUT, BUTTON, CLEAR_BUTTON, DIALOG_FIELD, FOCUS_RING, INPUT, INPUT_BOX } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
+import { formatDay } from "@/lib/values";
+import type { Clock } from "./clock";
 import { clockParts, monthStart, parseMoment, shiftMonth } from "./labels";
-import { DAY, UTC, type Clock } from "./timeline";
+import { DAY } from "./timeline";
 
 const PICKER =
   "z-50 max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-[2px] bg-surface-dialog p-3 text-[13px] text-neutral-200 tabular-nums shadow-xl shadow-black/50 outline-none [--color-accent-light:white]";
 const SELECTED = "rounded-[2px] text-surface bg-neutral-100";
 const WEEK = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const shortDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
 
 function Calendar(props: { date: string; today: string; bounded: boolean; onPick: (date: string) => void }) {
@@ -73,7 +74,7 @@ function Calendar(props: { date: string; today: string; bounded: boolean; onPick
             {(day) => (
               <button
                 type="button"
-                aria-label={shortDate.format(day)}
+                aria-label={formatDay(day, "UTC")}
                 aria-current={day === today ? "date" : undefined}
                 aria-pressed={day === selected ? "true" : "false"}
                 disabled={day > max}
@@ -152,13 +153,29 @@ function TimePicker(props: { value: string; valid: (text: string) => boolean; on
   );
 }
 
-export function MomentRow(props: { label: string; time: number; clock: Clock; onChange: (time: number) => void; max?: number }) {
+// A popup with this row stays open while its calendar or time picker is in use.
+export function keepOpenForPickers(e: CustomEvent<{ originalEvent: Event }>) {
+  const { target } = e.detail.originalEvent;
+  if (target instanceof Element && target.closest("[data-time-picker]")) e.preventDefault();
+}
+
+// A date and a time of day. A mission clock counts from T0, so it has one field without a date.
+export function MomentRow(props: {
+  label: string;
+  times: readonly number[];
+  clock: Clock;
+  max?: number;
+  surface?: string;
+  onChange: (time: number) => void;
+}) {
   const id = createUniqueId();
   const [dateOpen, setDateOpen] = createSignal(false);
   const [timeOpen, setTimeOpen] = createSignal(false);
-  const clock = () => (props.clock.mode === "mission" ? UTC : props.clock);
-  const parts = createMemo(() => clockParts(props.time, 500, clock()));
-  const parse = (value: string, date = parts().date) => parseMoment(`${date} ${value}`, clock(), props.time);
+  const isMixed = createMemo(() => props.times.some((time) => time !== props.times[0]));
+  const isMission = () => props.clock.mode === "mission";
+  const surface = () => props.surface ?? DIALOG_FIELD;
+  const parts = createMemo(() => clockParts(props.times[0], 500, props.clock));
+  const parse = (value: string, date = parts().date) => parseMoment(`${date} ${value}`, props.clock, props.times[0]);
   const readTime = (value: string) => {
     const time = parse(value);
     return time !== null && time <= (props.max ?? Infinity) ? time : null;
@@ -166,47 +183,53 @@ export function MomentRow(props: { label: string; time: number; clock: Clock; on
   const valid = (value: string) => readTime(value) !== null;
   const commit = (value: string) => {
     const time = readTime(value);
-    if (time !== null && value !== parts().value) props.onChange(time);
+    if (time !== null && (isMixed() || value !== parts().value)) props.onChange(time);
   };
   const { draft, handlers } = createDraft(commit);
   return (
     <FieldRow label={props.label} id={id}>
-      <div class="grid grid-cols-[minmax(0,1.4fr)_minmax(6.5rem,1fr)] gap-1.5 max-[340px]:grid-cols-1">
-        <Popover open={dateOpen()} onOpenChange={setDateOpen} placement="bottom-start" gutter={6} overflowPadding={8} overlap>
-          <Popover.Trigger
-            id={id}
-            aria-label={`${props.label} date, ${parts().date}`}
-            class={cn(DIALOG_INPUT, "flex cursor-pointer items-center justify-between gap-1 data-[expanded]:bg-surface-raised")}
-          >
-            <span class="truncate">{shortDate.format(Date.parse(parts().date)).replace(",", "")}</span>
-            <Icon icon={ChevronDownIcon} class="text-neutral-400" />
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Calendar
-              date={parts().date}
-              today={clockParts(props.max ?? Date.now(), 500, clock()).date}
-              bounded={props.max !== undefined}
-              onPick={(date) => {
-                const time = parse(parts().value, date);
-                if (time !== null && date !== parts().date) props.onChange(Math.min(time, props.max ?? Infinity));
-                setDateOpen(false);
-              }}
-            />
-          </Popover.Portal>
-        </Popover>
-        <Popover open={timeOpen()} onOpenChange={setTimeOpen} placement="bottom-start" gutter={6} overflowPadding={8} overlap>
-          <div class={cn(DIALOG_FIELD, INPUT_BOX, "gap-0.5 pr-2 has-data-[expanded]:bg-surface-raised")}>
-            <Popover.Trigger aria-label={`Pick ${props.label} time`} class={CLEAR_BUTTON}>
-              <Icon icon={TimeIcon} size={14} />
+      {/* The time goes below the date where there is no room beside it. */}
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-1.5">
+        <Show when={!isMission()}>
+          <Popover open={dateOpen()} onOpenChange={setDateOpen} placement="bottom-start" gutter={6} overflowPadding={8} overlap>
+            <Popover.Trigger
+              aria-label={`${props.label} date, ${isMixed() ? "Mixed" : parts().date}`}
+              class={cn(surface(), INPUT, "flex h-7 cursor-pointer items-center justify-between gap-1 data-[expanded]:bg-surface-raised")}
+            >
+              <span class="truncate">{isMixed() ? "Mixed" : formatDay(parts().date, "UTC")}</span>
+              <Icon icon={ChevronDownIcon} class="text-neutral-400" />
             </Popover.Trigger>
+            <Popover.Portal>
+              <Calendar
+                date={parts().date}
+                today={clockParts(props.max ?? Date.now(), 500, props.clock).date}
+                bounded={props.max !== undefined}
+                onPick={(date) => {
+                  const time = parse(parts().value, date);
+                  if (time !== null && (isMixed() || date !== parts().date)) props.onChange(Math.min(time, props.max ?? Infinity));
+                  setDateOpen(false);
+                }}
+              />
+            </Popover.Portal>
+          </Popover>
+        </Show>
+        <Popover open={timeOpen()} onOpenChange={setTimeOpen} placement="bottom-start" gutter={6} overflowPadding={8} overlap>
+          <div class={cn(surface(), INPUT_BOX, "gap-0.5 has-data-[expanded]:bg-surface-raised", isMission() ? "px-2" : "pr-2")}>
+            <Show when={!isMission()}>
+              <Popover.Trigger aria-label={`Pick ${props.label.toLowerCase()}`} class={CLEAR_BUTTON}>
+                <Icon icon={TimeIcon} size={14} />
+              </Popover.Trigger>
+            </Show>
             <input
+              id={id}
               type="text"
-              aria-label={`${props.label} time`}
+              aria-label={props.label}
               aria-invalid={draft() !== null && !valid(draft() ?? "") ? "true" : undefined}
               autocomplete="off"
               spellcheck="false"
-              class={cn(BARE_INPUT, "font-mono aria-invalid:text-danger")}
-              value={draft() ?? parts().value}
+              placeholder="Mixed"
+              class={cn(BARE_INPUT, "font-mono placeholder:font-sans aria-invalid:text-danger")}
+              value={draft() ?? (isMixed() ? "" : parts().value)}
               {...handlers}
             />
           </div>

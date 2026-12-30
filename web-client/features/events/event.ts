@@ -1,5 +1,7 @@
 import { LEVELS } from "../../lib/rules.ts";
-import { isFiniteNumber, isRecord, isText, uniqueById } from "../../lib/values.ts";
+import { formatDay, isFiniteNumber, isRecord, isText, uniqueById } from "../../lib/values.ts";
+import type { Clock } from "../timeline/clock.ts";
+import { clockParts } from "../timeline/labels.ts";
 
 export type Level = (typeof LEVELS)[number];
 
@@ -59,9 +61,9 @@ export const grouped = (events: readonly LiveEvent[]): RepeatedEvent[] =>
     firstStart: Math.min(...same.map(({ start }) => start)),
   }));
 
-export function formatEventTime(moment: number) {
-  const [weekday, day, month, , time] = new Date(moment).toUTCString().replace(",", "").split(" ");
-  return { time, date: `${weekday} ${day} ${month}` };
+export function formatEventTime(moment: number, clock: Clock) {
+  const { date, value } = clockParts(moment, 500, clock);
+  return { time: value, date: date && formatDay(date, "UTC") };
 }
 
 export function formatAgo(ms: number): string {

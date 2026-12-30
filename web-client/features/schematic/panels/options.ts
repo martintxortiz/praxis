@@ -49,12 +49,12 @@ export const SIZES: readonly Option<SizePreset>[] = [
 
 export const labelSizeFor = (preset: SizePreset, medium: number) => Math.max(LIMITS.labelSize[0], Math.round(medium * SIZE_SCALE[preset]));
 
-export const TIME_WINDOWS: readonly Option<TimeWindow["timeWindow"]>[] = [
+export const TIME_RANGES: readonly Option<TimeWindow["timeWindow"]>[] = [
   { value: "sliding", label: "Sliding" },
   { value: "fixed", label: "Fixed" },
 ];
 
-export const VALUE_SCALES: Options<"valueScale"> = [
+export const VALUE_RANGES: Options<"valueScale"> = [
   { value: "auto", label: "Auto" },
   { value: "fixed", label: "Fixed" },
 ];

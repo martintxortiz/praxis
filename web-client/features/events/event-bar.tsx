@@ -8,6 +8,7 @@ import { BUTTON, FOCUS_RING } from "@/components/ui/styles";
 import { telemetry } from "@/features/channels/telemetry";
 import { deviceName } from "@/features/nodes/nodes";
 import { onTick } from "@/features/shell/clock";
+import { clock } from "@/features/timeline/clock";
 import { cn } from "@/lib/cn";
 import { follow } from "@/lib/follow";
 import { countActive, formatAgo, formatEventTime, grouped, inOrder, isActive, systemsOf, type Level, type LiveEvent } from "./event";
@@ -120,8 +121,8 @@ function EventTable(props: { events: readonly LiveEvent[] }) {
             <th class={cn(CELL, "w-[11%]")}>Time</th>
             <th class={CELL}>Event</th>
             <th class={cn(CELL, "w-[15%]")}>Device</th>
-            <th class={cn(CELL, "w-[18%]")}>First fired (UTC)</th>
-            <th class={cn(CELL, "w-[18%]")}>Last fired (UTC)</th>
+            <th class={cn(CELL, "w-[18%]")}>First fired</th>
+            <th class={cn(CELL, "w-[18%]")}>Last fired</th>
             <td class="w-28" />
           </tr>
         </thead>
@@ -167,7 +168,8 @@ function EventTable(props: { events: readonly LiveEvent[] }) {
 }
 
 function Moment(props: { at: number }) {
-  const parts = createMemo(() => formatEventTime(props.at));
+  const shown = follow(clock.subscribe, () => clock.current);
+  const parts = createMemo(() => formatEventTime(props.at, shown()));
   return (
     <>
       <span class="font-medium">{parts().time}</span> <span class="ml-1 font-normal">{parts().date}</span>

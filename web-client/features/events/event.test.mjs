@@ -65,8 +65,10 @@ test("what happens again and again is one row, with its first and last start", (
   );
 });
 
-test("times are in UTC, with the day and the date", () => {
-  assert.deepEqual(formatEventTime(Date.UTC(2026, 11, 26, 17, 1, 53)), { time: "17:01:53", date: "Sat 26 Dec" });
+test("times follow the clock of the app, with the day and the date", () => {
+  const moment = Date.UTC(2026, 11, 26, 17, 1, 53);
+  assert.deepEqual(formatEventTime(moment, { mode: "utc", zero: null }), { time: "17:01:53", date: "26 Dec 2026" });
+  assert.deepEqual(formatEventTime(moment, { mode: "mission", zero: moment - 5000 }), { time: "T+00:00:05", date: "" });
   assert.deepEqual([-5, 59_999, 60_000, 47.9 * 3_600_000, 72 * 3_600_000].map(formatAgo), [
     "Just now",
     "Just now",

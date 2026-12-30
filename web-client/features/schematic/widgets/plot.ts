@@ -3,7 +3,7 @@ import { lowestBy } from "../../../lib/values.ts";
 import type { ChannelHistory } from "../../channels/history.ts";
 import { formatTelemetry } from "../../channels/telemetry.ts";
 import { clockOrigin, clockTime } from "../../timeline/labels.ts";
-import type { Clock } from "../../timeline/timeline.ts";
+import type { Clock } from "../../timeline/clock.ts";
 import type { Rect } from "../model/geometry.ts";
 import { canvasColors } from "../model/style.ts";
 import { fontOf } from "../model/text.ts";

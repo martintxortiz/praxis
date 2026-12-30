@@ -1,11 +1,12 @@
 import { Dynamic } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, For, Show, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from "solid-js";
 import { ContainedPage } from "@/components/contained";
 import { PageFrame } from "@/components/page-frame";
 import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
 import { loadNode } from "@/features/nodes/api";
 import type { LeafType, StoredNode } from "@/features/nodes/node";
 import { loadedNodes, onNodesRefresh, refreshNodes } from "@/features/nodes/nodes";
+import { timeline } from "@/features/timeline/timeline";
 import { failure, success, type Result } from "@/lib/result";
 import { currentPath } from "@/lib/router";
 import { parseItemPath } from "@/lib/routes";
@@ -40,9 +41,11 @@ export function WorkspacePage() {
     const item = parseItemPath(currentPath());
     return item?.tab === "explorer" ? item.id : undefined;
   };
+  // Workspaces share the shown moment. Every other page is live.
+  onCleanup(() => timeline.goLive());
   const [workspace, setWorkspace] = createSignal<Awaited<ReturnType<typeof loadWorkspace>>>();
   createEffect(id, (id) => {
-    if (id === undefined) return;
+    if (id === undefined) return timeline.goLive();
     let isLeft = false;
     let generation = 0;
     // The last workspace stays until this one is loaded, unless that takes long.

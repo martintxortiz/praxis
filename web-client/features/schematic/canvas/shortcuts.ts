@@ -1,5 +1,6 @@
 import { canTurn } from "../editing/arrange.ts";
 import type { SchematicEditor } from "../editing/editor.ts";
+import { timelineShortcut } from "../../timeline/shortcuts.ts";
 import type { Axis } from "../model/geometry.ts";
 import { snapToGrid } from "../model/steps.ts";
 import type { CanvasView } from "./canvas-view.ts";
@@ -24,7 +25,7 @@ const FAST_NUDGE = { steps: 5, pixels: 10 };
 
 export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefined {
   if (e.defaultPrevented) return undefined;
-  if (e.code === "Space") return isIn(e, IGNORED_BY_SPACE) ? undefined : () => view.setSpaceHeld(true);
+  if (e.code === "Space" && view.editor.getState().isEditing) return isIn(e, IGNORED_BY_SPACE) ? undefined : () => view.setSpaceHeld(true);
   if (view.isDragging && e.code !== "Escape") return undefined;
   const shared = editorShortcut(view.editor, e);
   if (shared || isIn(e, IGNORED)) return shared;
@@ -39,7 +40,8 @@ export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Actio
   if (isIn(e, IGNORED)) return undefined;
   const key = e.key.toLowerCase();
   if (key === "e" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) return () => editor.toggleEditing();
-  if (!editor.getState().isEditing || isIn(e, IGNORED_BY_EDITING)) return undefined;
+  if (isIn(e, e.code === "Space" ? IGNORED_BY_SPACE : IGNORED_BY_EDITING)) return undefined;
+  if (!editor.getState().isEditing) return timelineShortcut(e);
   if (hasCommandKey(e) && key === "a") return () => editor.selectAll();
   if (hasCommandKey(e) && key === "z") return () => (e.shiftKey ? editor.redo() : editor.undo());
   if (hasCommandKey(e) && key === "y" && !e.shiftKey) return () => editor.redo();

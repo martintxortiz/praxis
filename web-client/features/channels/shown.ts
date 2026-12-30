@@ -88,7 +88,7 @@ function entryAt(channel: string, at: number): Recorded {
   const { loader } = entry;
   const margin = MARGIN_MS * timeline.speed;
   const point = { start: at, end: at, step: stepNow() };
-  loader.need(point, margin, timeline.window.end);
+  loader.need(point, margin);
   if (loader.covers(point)) keep(entry, at);
   else
     entry.timer ??= setTimeout(() => {
@@ -110,14 +110,21 @@ function sampleOf({ samples, time }: Recorded): Sample<TelemetryValue> | undefin
   return samples[low - 1];
 }
 
-const displayedValue = (entry: Recorded) => (performance.now() < entry.rightUntil ? sampleOf(entry)?.[1] : undefined);
+function displayed(channel: string, at: number): Sample<TelemetryValue> | undefined {
+  const entry = entryAt(channel, at);
+  return performance.now() < entry.rightUntil ? sampleOf(entry) : undefined;
+}
 
-// Only workspace widgets use recorded values. Channel panels always read telemetry.
+// The readings at the shown moment, for everything in a workspace. A command dialog reads telemetry, because a command acts now.
 export const shown = {
   latest(channel: string): TelemetryValue | undefined {
     const { at } = timeline;
     if (at === null) return telemetry.latest(channel);
-    return displayedValue(entryAt(channel, at));
+    return displayed(channel, at)?.[1];
+  },
+  time(channel: string): number | undefined {
+    const { at } = timeline;
+    return at === null ? telemetry.time(channel) : displayed(channel, at)?.[0];
   },
   isStale(channel: string, staleMs = STALE_MS): boolean {
     const { at } = timeline;

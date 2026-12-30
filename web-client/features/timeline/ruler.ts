@@ -1,5 +1,7 @@
+import { formatDay } from "../../lib/values.ts";
+import type { Clock } from "./clock.ts";
 import { clockOrigin, clockParts, clockTime } from "./labels.ts";
-import { DAY, HOUR, MINUTE, SECOND, type Clock } from "./timeline.ts";
+import { DAY, HOUR, MINUTE, SECOND } from "./timeline.ts";
 
 const LABEL_PIXELS = 110;
 // IBM Plex Mono at 13 pixels.
@@ -42,8 +44,8 @@ export const halfWidth = (text: string) => (text.length * LETTER_PIXELS) / 2;
 function labelAt(time: number, step: number, clock: Clock): string {
   const text = clockTime(time, clock, step < MINUTE ? 8 : 5);
   if (clock.mode === "mission" || (step < DAY && !/^00:00(:00)?$/.test(text))) return text;
-  // Midnight shows the day that starts there.
-  return clockParts(time, SECOND, clock).date.slice(5);
+  // Midnight shows the day that starts there, without its year.
+  return formatDay(clockParts(time, SECOND, clock).date, "UTC").replace(/ \d+$/, "");
 }
 
 // Labels at round times of the clock, with small ticks between them. A label that does not fit is left out.
