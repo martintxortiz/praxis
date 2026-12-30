@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { flush, onCleanup, onSettled, Show } from "solid-js";
 import { Icon } from "@/components/ui/icon";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { OverflowText } from "@/components/ui/overflow-text";
@@ -8,7 +8,34 @@ import { TreeBranch, treeIndent } from "@/components/ui/tree-row";
 import { cn } from "@/lib/cn";
 
 const DEPTH_STEP = 16;
+const SCROLL_MARGIN = 8;
 const indentFor = (depth: number) => treeIndent(0) + depth * DEPTH_STEP;
+
+function scrollContainerOf(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const overflowY = getComputedStyle(parent).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") return parent;
+  }
+  return null;
+}
+
+function revealSection(element: HTMLElement) {
+  const scroller = scrollContainerOf(element);
+  if (!scroller) return;
+  const view = scroller.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  const behavior: ScrollBehavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  const overflow = box.bottom - view.bottom + SCROLL_MARGIN;
+  if (overflow > 0) {
+    // Keep the section header visible when the expanded content is taller than the panel.
+    const delta = Math.min(overflow, Math.max(0, box.top - view.top));
+    if (delta > 0) scroller.scrollBy({ top: delta, behavior });
+    return;
+  }
+  if (box.top < view.top) {
+    scroller.scrollBy({ top: box.top - view.top - SCROLL_MARGIN, behavior });
+  }
+}
 
 // A collapsible group in the properties panel that shares the chevron and branch line of the tree.
 export function PropertySection(props: {
@@ -17,15 +44,44 @@ export function PropertySection(props: {
   isOpen: boolean;
   canExpand?: boolean;
   isContainer?: boolean;
+  revealOnMount?: boolean;
   titleClass?: string;
   lead?: JSX.Element;
   actions?: JSX.Element;
   onToggle: () => void;
   children: JSX.Element;
 }) {
+  let section: HTMLElement | undefined;
+  let frame: number | null = null;
   const indent = () => indentFor(props.depth ?? 0);
   const canExpand = () => props.canExpand ?? true;
   const isOpen = () => canExpand() && props.isOpen;
+
+  const cancelReveal = () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+  };
+  onCleanup(cancelReveal);
+
+  const scheduleReveal = () => {
+    cancelReveal();
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (section && isOpen()) revealSection(section);
+    });
+  };
+
+  onSettled(() => {
+    if (props.revealOnMount && isOpen()) scheduleReveal();
+  });
+
+  const toggle = () => {
+    const willOpen = !isOpen();
+    props.onToggle();
+    if (!willOpen) return;
+    flush();
+    scheduleReveal();
+  };
 
   const headerContent = () => (
     <>
@@ -38,7 +94,7 @@ export function PropertySection(props: {
   );
 
   return (
-    <section aria-label={props.title} class="flex flex-col gap-px">
+    <section ref={(element) => (section = element)} aria-label={props.title} class="flex flex-col gap-px">
       <div class="flex h-6.5 items-center rounded-[2px] hover:bg-surface-hover">
         <Show
           when={canExpand()}
@@ -54,11 +110,11 @@ export function PropertySection(props: {
           <button
             type="button"
             aria-expanded={isOpen() ? "true" : "false"}
-            onClick={() => props.onToggle()}
+            onClick={toggle}
             onKeyDown={(e) => {
               if (e.key !== (isOpen() ? "ArrowLeft" : "ArrowRight")) return;
               e.preventDefault();
-              props.onToggle();
+              toggle();
             }}
             style={{ "padding-left": `${indent()}px` }}
             class={cn(

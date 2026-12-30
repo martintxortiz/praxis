@@ -39,10 +39,16 @@ export function ListSections<T extends object>(props: {
     return Array.from({ length: Number.isFinite(count) ? count : 0 }, (_, index) => props.values.map((items) => items[index]));
   });
   const [open, setOpen] = createSignal<ReadonlySet<number>>(new Set([0]));
+  let pendingReveal: number | null = null;
 
   const add = () => {
+    const nextIndex = sections().length;
+    pendingReveal = nextIndex;
+    queueMicrotask(() => {
+      if (pendingReveal === nextIndex) pendingReveal = null;
+    });
     props.onOpen();
-    setOpen(new Set([sections().length]));
+    setOpen(new Set([nextIndex]));
     props.onChange(props.values.map(props.withNew));
   };
   const remove = (index: number) => {
@@ -98,11 +104,14 @@ export function ListSections<T extends object>(props: {
       <For each={sections()} keyed={false}>
         {(items, index) => {
           const section = sectionOf(index, () => items());
+          const revealOnMount = pendingReveal === index;
+          if (revealOnMount) pendingReveal = null;
           return (
             <PropertySection
               title={section.name}
               depth={1}
               isOpen={open().has(index)}
+              revealOnMount={revealOnMount}
               onToggle={() => setOpen((current) => toggled(current, index))}
               titleClass={cn(props.isFaded?.(section) && "text-neutral-500")}
               lead={
