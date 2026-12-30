@@ -1,13 +1,11 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Icon } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { AddIcon, ChevronRightIcon, TrashCanIcon } from "@/components/ui/icons";
-import { OverflowText } from "@/components/ui/overflow-text";
-import { FOCUS_RING, SECTION_HEADER } from "@/components/ui/styles";
+import { AddIcon, TrashCanIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { toggled } from "@/lib/values";
 import { commonValue } from "./fields";
+import { PropertySection } from "./property-section";
 
 // One item of the list, with the version of it that each selected widget has.
 export interface Section<T> {
@@ -22,6 +20,9 @@ export interface Section<T> {
 export function ListSections<T extends object>(props: {
   heading: string;
   itemName: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
   values: readonly (readonly T[])[];
   min: number;
   max: number;
@@ -40,6 +41,7 @@ export function ListSections<T extends object>(props: {
   const [open, setOpen] = createSignal<ReadonlySet<number>>(new Set([0]));
 
   const add = () => {
+    props.onOpen();
     setOpen(new Set([sections().length]));
     props.onChange(props.values.map(props.withNew));
   };
@@ -77,54 +79,57 @@ export function ListSections<T extends object>(props: {
   };
 
   return (
-    <>
-      <div class={cn(SECTION_HEADER, "mt-2 justify-between bg-surface-section/50 pr-0")}>
-        <h3>{props.heading}</h3>
+    <PropertySection
+      title={props.heading}
+      isOpen={props.isOpen}
+      canExpand={sections().length > 0}
+      isContainer
+      onToggle={props.onToggle}
+      actions={
         <IconButton
           icon={AddIcon}
           label={`Add ${props.itemName.toLowerCase()}`}
+          class="size-6.5!"
           disabled={props.values.some((items) => items.length >= props.max)}
           onClick={add}
         />
-      </div>
+      }
+    >
       <For each={sections()} keyed={false}>
         {(items, index) => {
           const section = sectionOf(index, () => items());
-          const isOpen = () => open().has(index);
           return (
-            <section aria-label={section.name} class="flex flex-col gap-2">
-              <div class="flex h-7 items-center rounded-[2px] hover:bg-surface-hover">
-                <button
-                  type="button"
-                  aria-expanded={isOpen() ? "true" : "false"}
-                  onClick={() => setOpen((current) => toggled(current, index))}
-                  class={cn(
-                    FOCUS_RING,
-                    "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[2px] px-1 text-[13px] text-neutral-200",
+            <PropertySection
+              title={section.name}
+              depth={1}
+              isOpen={open().has(index)}
+              onToggle={() => setOpen((current) => toggled(current, index))}
+              titleClass={cn(props.isFaded?.(section) && "text-neutral-500")}
+              lead={
+                <Show when={props.colorOf}>
+                  {(colorOf) => (
+                    <span
+                      aria-hidden="true"
+                      class="h-0.5 w-3 shrink-0 bg-neutral-500"
+                      style={{ "background-color": commonValue(items().map(colorOf())) }}
+                    />
                   )}
-                >
-                  <Icon icon={ChevronRightIcon} class={cn("text-neutral-400", isOpen() && "rotate-90")} />
-                  <Show when={props.colorOf}>
-                    {(colorOf) => (
-                      <span
-                        aria-hidden="true"
-                        class="h-0.5 w-3 shrink-0 bg-neutral-500"
-                        style={{ "background-color": commonValue(items().map(colorOf())) }}
-                      />
-                    )}
-                  </Show>
-                  <OverflowText class={cn(props.isFaded?.(section) && "text-neutral-500")}>{section.name}</OverflowText>
-                </button>
-                {props.actions?.(section)}
-                <Show when={sections().length > props.min}>
-                  <IconButton icon={TrashCanIcon} label={`Remove ${section.name}`} onClick={() => remove(index)} />
                 </Show>
-              </div>
-              <Show when={isOpen()}>{props.children(section)}</Show>
-            </section>
+              }
+              actions={
+                <>
+                  {props.actions?.(section)}
+                  <Show when={sections().length > props.min}>
+                    <IconButton icon={TrashCanIcon} label={`Remove ${section.name}`} class="size-6.5!" onClick={() => remove(index)} />
+                  </Show>
+                </>
+              }
+            >
+              {props.children(section)}
+            </PropertySection>
           );
         }}
       </For>
-    </>
+    </PropertySection>
   );
 }

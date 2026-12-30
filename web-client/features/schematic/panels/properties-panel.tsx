@@ -11,6 +11,7 @@ import {
   AlignRightIcon,
   AlignTopIcon,
   ArrowLeftIcon,
+  CollapseAllIcon,
   DistributeHorizontalIcon,
   DistributeVerticalIcon,
   FlipHorizontalIcon,
@@ -21,11 +22,14 @@ import {
 } from "@/components/ui/icons";
 import { OverflowText } from "@/components/ui/overflow-text";
 import { PaddedScrollArea } from "@/components/ui/scroll-area";
-import { PANEL_FIELD, SECTION_HEADER } from "@/components/ui/styles";
+import { PANEL_FIELD } from "@/components/ui/styles";
 import { channelUnits } from "@/features/channels/units";
 import { channelKey, isSwitch, readbackKey } from "@/features/nodes/node";
 import { nodesOf } from "@/features/nodes/nodes";
 import { cn } from "@/lib/cn";
+import { follow } from "@/lib/follow";
+import { readStored, subscribeStored, writeStored } from "@/lib/storage";
+import { toggled } from "@/lib/values";
 import { canTurn } from "../editing/arrange";
 import type { SchematicEditor } from "../editing/editor";
 import { editorState } from "../editor-state";
@@ -43,6 +47,7 @@ import { isValve, symbolPreset, symbolStrokeWidth } from "../widgets/symbol";
 import { toggleWidget } from "../widgets/toggle";
 import { CurveSections } from "./curve-sections";
 import { ChannelSelect } from "./channel-select";
+import { PropertySection } from "./property-section";
 import { RuleSections } from "./rule-sections";
 import { CheckboxRow, ChoiceRow, ColorRow, NumberRow, TextRow, commonValue } from "./fields";
 import {
@@ -59,12 +64,67 @@ import {
 } from "./options";
 import { TimeWindowRows } from "./time-window-rows";
 
+const COLLAPSED_KEY = "praxis:properties-collapsed";
+const readCollapsed = (raw: unknown): ReadonlySet<string> =>
+  new Set(Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : []);
+const saveCollapsed = (closed: ReadonlySet<string>) => void writeStored(COLLAPSED_KEY, [...closed]);
+
+// Opens a collapsed section before focusing a field inside it.
+export function openPropertySection(name: string) {
+  const closed = readCollapsed(readStored(COLLAPSED_KEY));
+  if (!closed.has(name)) return;
+  saveCollapsed(toggled(closed, name));
+}
+
+function visibleSectionsOf(editor: SchematicEditor, items: readonly SchematicItem[]): readonly string[] {
+  const hasConnections = items.some((item) => item.kind === "connection");
+  const widgets = items.flatMap((item) => (item.kind === "connection" ? [] : [item]));
+  const canArrange = editor.type === "schematic" && canTurn(widgets);
+  const allAre = (kind: SchematicItem["kind"]) => items.every((item) => item.kind === kind);
+  const allHave = (key: keyof ItemPatch) => items.every((item) => key in item);
+  const sendsCommands = items.every((item) => "command" in item && (item.kind !== "symbol" || isValve(item)));
+  const hasChannel = items.some((item) => "channel" in item && Boolean(item.channel));
+  const hasRules = allHave("rules") && hasChannel && items.every((item) => "rules" in item && item.rules.length > 0);
+  return [
+    "Label",
+    "Appearance",
+    ...(allAre("connection") ? ["Connection"] : []),
+    ...(!hasConnections || canArrange ? ["Element"] : []),
+    ...(allAre("chart") ? ["Curves"] : []),
+    ...(sendsCommands ? ["Command"] : []),
+    ...(allHave("channel") && !sendsCommands ? ["Source"] : []),
+    ...(hasRules ? ["Rules"] : []),
+  ];
+}
+
 export function PropertiesPanel(props: { editor: SchematicEditor }) {
   const editor = untrack(() => props.editor);
   const document = editorState(editor, (state) => state.document);
   const selectedIds = editorState(editor, (state) => state.selectedIds);
   const connections = createMemo(() => document().connections.filter(({ id }) => selectedIds().has(id)));
   const items = createMemo((): readonly SchematicItem[] => [...document().widgets.filter(({ id }) => selectedIds().has(id)), ...connections()]);
+  const closedSections = follow(
+    (listener) => subscribeStored(COLLAPSED_KEY, listener),
+    () => readCollapsed(readStored(COLLAPSED_KEY)),
+  );
+  const visibleSections = createMemo(() => visibleSectionsOf(editor, items()));
+  const hasOpenSection = () => visibleSections().some((name) => !closedSections().has(name));
+
+  const toggleSection = (name: string) => saveCollapsed(toggled(closedSections(), name));
+  const openSection = (name: string) => {
+    if (closedSections().has(name)) toggleSection(name);
+  };
+  const toggleAll = () => {
+    const visible = visibleSections();
+    const next = new Set(closedSections());
+    if (hasOpenSection()) {
+      for (const name of visible) next.add(name);
+    } else {
+      for (const name of visible) next.delete(name);
+    }
+    saveCollapsed(next);
+  };
+
   return (
     <>
       <div class="flex shrink-0 items-center gap-1 px-1 pt-1 pb-px">
@@ -75,10 +135,19 @@ export function PropertiesPanel(props: { editor: SchematicEditor }) {
         <Show when={items().length === connections().length && connections().some((connection) => connection.waypoints)}>
           <IconButton icon={ResetIcon} label="Reset path" onClick={() => editor.resetSelectedPaths()} />
         </Show>
+        <IconButton icon={CollapseAllIcon} label={hasOpenSection() ? "Collapse all" : "Expand all"} onClick={toggleAll} />
       </div>
-      <PaddedScrollArea>
+      <PaddedScrollArea class="pt-px pb-2 pl-1" right="0.5rem">
         <For each={[items()]} keyed={(selected) => selected.map(({ id }) => id).join()}>
-          {(selected) => <Properties editor={editor} items={selected()} />}
+          {(selected) => (
+            <Properties
+              editor={editor}
+              items={selected()}
+              closedSections={closedSections()}
+              onToggleSection={toggleSection}
+              onOpenSection={openSection}
+            />
+          )}
         </For>
       </PaddedScrollArea>
     </>
@@ -100,7 +169,13 @@ const mediumLabelSize = (item: SchematicItem) => (item.kind === "connection" ? c
 const labelPreset = (item: SchematicItem) =>
   SIZES.find(({ value }) => "labelSize" in item && item.labelSize === labelSizeFor(value, mediumLabelSize(item)))?.value ?? null;
 
-function Properties(props: { editor: SchematicEditor; items: readonly SchematicItem[] }) {
+function Properties(props: {
+  editor: SchematicEditor;
+  items: readonly SchematicItem[];
+  closedSections: ReadonlySet<string>;
+  onToggleSection: (name: string) => void;
+  onOpenSection: (name: string) => void;
+}) {
   type Key = keyof ItemPatch;
   type Value<K extends Key> = Exclude<ItemPatch[K], undefined>;
 
@@ -169,145 +244,165 @@ function Properties(props: { editor: SchematicEditor; items: readonly SchematicI
     </Show>
   );
 
-  return (
-    <div class="flex flex-col gap-2 pt-2">
-      <Heading>Label</Heading>
-      <TextRow isLabelField label="Text" values={valuesOf("label")} placeholder={labelPlaceholder()} onChange={setLabels} />
-      <Show when={allAre("sequence")}>
-        <TextRow label="Subtitle" placeholder={sequenceWidget.fields.subtitle.fallback} {...bindEach("subtitle")} />
-      </Show>
-      <Show when={valuesOf("showLabel").length > 0}>
-        <CheckboxRow label={allAre("sequence") ? "Show subtitle" : "Show"} {...bind("showLabel")} />
-      </Show>
-      <Show when={allHave("labelPosition")}>
-        <ChoiceRow label="Position" options={LABEL_POSITIONS} {...bind("labelPosition")} />
-      </Show>
-      <Show when={allHave("labelSize")}>
-        <ChoiceRow
-          label="Size"
-          options={SIZES}
-          values={props.items.map(labelPreset)}
-          onChange={(size) => editor.edit((item) => ({ labelSize: labelSizeFor(size, mediumLabelSize(item)) }))}
-        />
-      </Show>
+  const isSectionOpen = (name: string) => !props.closedSections.has(name);
+  const sectionProps = (name: string) => ({
+    get isOpen() {
+      return isSectionOpen(name);
+    },
+    onToggle: () => props.onToggleSection(name),
+    onOpen: () => props.onOpenSection(name),
+  });
 
-      <Heading>Appearance</Heading>
-      <Show when={allHave("fillColor")}>
-        <ColorRow label="Fill color" fallback={COLORS.card} canClear={!props.items.every(hasCard)} {...bindEach("fillColor")} />
-      </Show>
-      <Show when={allHave("textColor")}>
-        <ColorRow label="Text color" fallback={COLORS.text} canClear emptyText="Auto" {...bindEach("textColor")} />
-      </Show>
-      <ColorRow label="Stroke color" fallback={COLORS.line} {...bindEach("strokeColor")} />
-      <NumberRow
-        label="Stroke width"
-        values={props.items.map((item) => (item.kind === "symbol" ? symbolStrokeWidth(item) : item.strokeWidth))}
-        onChange={(widths) => editKey(props.items, "strokeWidth", widths)}
-      />
-      <Show when={!hasConnections() && rounded().length > 0}>
+  return (
+    <div class="flex flex-col gap-px [&_.grid>label]:text-neutral-400">
+      <PropertySection title="Label" isOpen={isSectionOpen("Label")} onToggle={() => props.onToggleSection("Label")}>
+        <TextRow isLabelField label="Text" values={valuesOf("label")} placeholder={labelPlaceholder()} onChange={setLabels} />
+        <Show when={allAre("sequence")}>
+          <TextRow label="Subtitle" placeholder={sequenceWidget.fields.subtitle.fallback} {...bindEach("subtitle")} />
+        </Show>
+        <Show when={valuesOf("showLabel").length > 0}>
+          <CheckboxRow label={allAre("sequence") ? "Show subtitle" : "Show"} {...bind("showLabel")} />
+        </Show>
+        <Show when={allHave("labelPosition")}>
+          <ChoiceRow label="Position" options={LABEL_POSITIONS} {...bind("labelPosition")} />
+        </Show>
+        <Show when={allHave("labelSize")}>
+          <ChoiceRow
+            label="Size"
+            options={SIZES}
+            values={props.items.map(labelPreset)}
+            onChange={(size) => editor.edit((item) => ({ labelSize: labelSizeFor(size, mediumLabelSize(item)) }))}
+          />
+        </Show>
+      </PropertySection>
+
+      <PropertySection title="Appearance" isOpen={isSectionOpen("Appearance")} onToggle={() => props.onToggleSection("Appearance")}>
+        <Show when={allHave("fillColor")}>
+          <ColorRow label="Fill color" fallback={COLORS.card} canClear={!props.items.every(hasCard)} {...bindEach("fillColor")} />
+        </Show>
+        <Show when={allHave("textColor")}>
+          <ColorRow label="Text color" fallback={COLORS.text} canClear emptyText="Auto" {...bindEach("textColor")} />
+        </Show>
+        <ColorRow label="Stroke color" fallback={COLORS.line} {...bindEach("strokeColor")} />
         <NumberRow
-          label="Border radius"
-          values={rounded().map(({ borderRadius }) => borderRadius)}
-          onChange={(radii) => editKey(rounded(), "borderRadius", radii)}
+          label="Stroke width"
+          values={props.items.map((item) => (item.kind === "symbol" ? symbolStrokeWidth(item) : item.strokeWidth))}
+          onChange={(widths) => editKey(props.items, "strokeWidth", widths)}
         />
-      </Show>
+        <Show when={!hasConnections() && rounded().length > 0}>
+          <NumberRow
+            label="Border radius"
+            values={rounded().map(({ borderRadius }) => borderRadius)}
+            onChange={(radii) => editKey(rounded(), "borderRadius", radii)}
+          />
+        </Show>
+      </PropertySection>
 
       <Show when={allAre("connection")}>
-        <Heading>Connection</Heading>
-        <ChoiceRow label="Line style" options={LINE_STYLES} {...bind("lineStyle")} />
-        <ChoiceRow label="Arrows" options={ARROWS} {...bind("arrow")} />
+        <PropertySection title="Connection" isOpen={isSectionOpen("Connection")} onToggle={() => props.onToggleSection("Connection")}>
+          <ChoiceRow label="Line style" options={LINE_STYLES} {...bind("lineStyle")} />
+          <ChoiceRow label="Arrows" options={ARROWS} {...bind("arrow")} />
+        </PropertySection>
       </Show>
+
       <Show when={!hasConnections() || canArrange()}>
-        <Heading>Element</Heading>
-        <Show when={canArrange()}>
-          <ArrangeRows editor={editor} count={widgets().length} />
-        </Show>
-        <Show when={!hasConnections() && editor.type === "schematic"}>
-          <PositionRow axis="x" editor={editor} widgets={widgets()} />
-          <PositionRow axis="y" editor={editor} widgets={widgets()} />
-        </Show>
+        <PropertySection title="Element" isOpen={isSectionOpen("Element")} onToggle={() => props.onToggleSection("Element")}>
+          <Show when={canArrange()}>
+            <ArrangeRows editor={editor} count={widgets().length} />
+          </Show>
+          <Show when={!hasConnections() && editor.type === "schematic"}>
+            <PositionRow axis="x" editor={editor} widgets={widgets()} />
+            <PositionRow axis="y" editor={editor} widgets={widgets()} />
+          </Show>
+          <Show when={haveOwnSize()}>
+            <NumberRow label="Width" fastStep={10} {...bindEach("width")} />
+            <NumberRow label="Height" fastStep={10} {...bindEach("height")} />
+          </Show>
+          <Show when={props.items.every((item) => item.kind === "symbol" || hasCard(item))}>
+            <ChoiceRow
+              label={allAre("chart") ? "Text size" : "Size"}
+              options={SIZES}
+              values={props.items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null))}
+              onChange={(size) => editor.edit({ size })}
+            />
+          </Show>
+          <Show when={allHave("direction")}>
+            <ChoiceRow label="Shape" options={LABEL_SHAPES} {...bind("direction")} />
+          </Show>
+          <Show when={allHave("align")}>
+            <ChoiceRow label="Text align" options={TEXT_ALIGNMENTS} {...bind("align")} />
+          </Show>
+          <Show when={allHave("precision")}>
+            <NumberRow label="Decimals" unit="" {...bindEach("precision")} />
+          </Show>
+          <Show when={allAre("symbol")}>
+            <NumberRow label="Rotation" unit="°" fastStep={15} {...bindEach("rotation")}>
+              <ActionButton
+                icon={RotateCounterclockwiseIcon}
+                label="Rotate 90° counterclockwise"
+                onClick={() => editor.turnSelected("counterclockwise")}
+              />
+              <ActionButton icon={RotateClockwiseIcon} label="Rotate 90° clockwise" onClick={() => editor.turnSelected("clockwise")} />
+            </NumberRow>
+          </Show>
+          <Show when={allAre("toggle")}>
+            <TextRow label="Left" placeholder={toggleWidget.fields.leftLabel.fallback} {...bindEach("leftLabel")} />
+            <TextRow label="Right" placeholder={toggleWidget.fields.rightLabel.fallback} {...bindEach("rightLabel")} />
+          </Show>
+          <Show when={allAre("sequence")}>
+            <ChoiceRow label="State" options={SEQUENCE_STATES} {...bind("state")} />
+          </Show>
+          <Show when={allAre("chart")}>
+            <TimeWindowRows
+              values={props.items.flatMap((item) => (item.kind === "chart" ? [timeWindowOf(item)] : []))}
+              onChange={(windows) => editEach(props.items, windows)}
+            />
+            {/* A fixed window cannot be zoomed. */}
+            <Show when={!valuesOf("timeWindow").includes("fixed")}>
+              <CheckboxRow label="Ignore zoom" {...bind("hasFixedTime")} />
+            </Show>
+            <ChoiceRow label="Scale" options={VALUE_SCALES} {...bind("valueScale")} />
+            <Show when={commonValue(valuesOf("valueScale")) === "fixed"}>
+              <NumberRow label="Min" unit={chartUnit()} fastStep={10} {...bindEach("minValue")} />
+              <NumberRow label="Max" unit={chartUnit()} fastStep={10} {...bindEach("maxValue")} />
+            </Show>
+            <CheckboxRow label="Legend" {...bind("showLegend")} />
+          </Show>
+        </PropertySection>
       </Show>
-      <Show when={haveOwnSize()}>
-        <NumberRow label="Width" fastStep={10} {...bindEach("width")} />
-        <NumberRow label="Height" fastStep={10} {...bindEach("height")} />
-      </Show>
-      <Show when={props.items.every((item) => item.kind === "symbol" || hasCard(item))}>
-        <ChoiceRow
-          label={allAre("chart") ? "Text size" : "Size"}
-          options={SIZES}
-          values={props.items.map((item) => (item.kind === "symbol" ? symbolPreset(item) : "size" in item ? item.size : null))}
-          onChange={(size) => editor.edit({ size })}
-        />
-      </Show>
-      <Show when={allHave("direction")}>
-        <ChoiceRow label="Shape" options={LABEL_SHAPES} {...bind("direction")} />
-      </Show>
-      <Show when={allHave("align")}>
-        <ChoiceRow label="Text align" options={TEXT_ALIGNMENTS} {...bind("align")} />
-      </Show>
-      <Show when={allHave("precision")}>
-        <NumberRow label="Decimals" unit="" {...bindEach("precision")} />
-      </Show>
-      <Show when={allAre("symbol")}>
-        <NumberRow label="Rotation" unit="°" fastStep={15} {...bindEach("rotation")}>
-          <ActionButton
-            icon={RotateCounterclockwiseIcon}
-            label="Rotate 90° counterclockwise"
-            onClick={() => editor.turnSelected("counterclockwise")}
-          />
-          <ActionButton icon={RotateClockwiseIcon} label="Rotate 90° clockwise" onClick={() => editor.turnSelected("clockwise")} />
-        </NumberRow>
-      </Show>
-      <Show when={allAre("toggle")}>
-        <TextRow label="Left" placeholder={toggleWidget.fields.leftLabel.fallback} {...bindEach("leftLabel")} />
-        <TextRow label="Right" placeholder={toggleWidget.fields.rightLabel.fallback} {...bindEach("rightLabel")} />
-      </Show>
-      <Show when={allAre("sequence")}>
-        <ChoiceRow label="State" options={SEQUENCE_STATES} {...bind("state")} />
-      </Show>
+
       <Show when={allAre("chart")}>
-        <TimeWindowRows
-          values={props.items.flatMap((item) => (item.kind === "chart" ? [timeWindowOf(item)] : []))}
-          onChange={(windows) => editEach(props.items, windows)}
-        />
-        {/* A fixed window cannot be zoomed. */}
-        <Show when={!valuesOf("timeWindow").includes("fixed")}>
-          <CheckboxRow label="Ignore zoom" {...bind("hasFixedTime")} />
-        </Show>
-        <ChoiceRow label="Scale" options={VALUE_SCALES} {...bind("valueScale")} />
-        <Show when={commonValue(valuesOf("valueScale")) === "fixed"}>
-          <NumberRow label="Min" unit={chartUnit()} fastStep={10} {...bindEach("minValue")} />
-          <NumberRow label="Max" unit={chartUnit()} fastStep={10} {...bindEach("maxValue")} />
-        </Show>
-        <CheckboxRow label="Legend" {...bind("showLegend")} />
-        <CurveSections {...bindEach("curves")} />
+        <CurveSections {...sectionProps("Curves")} {...bindEach("curves")} />
       </Show>
+
       <Show when={sendsCommands()}>
-        <Heading>Command</Heading>
-        <CommandRows editor={editor} widgets={props.items.filter((item) => "command" in item)} />
-        <StaleRow />
-        <Show when={allHave("actuation")}>
-          <ChoiceRow label="Sends" options={ACTUATIONS} {...bind("actuation")} />
-        </Show>
+        <PropertySection title="Command" isOpen={isSectionOpen("Command")} onToggle={() => props.onToggleSection("Command")}>
+          <CommandRows editor={editor} widgets={props.items.filter((item) => "command" in item)} />
+          <StaleRow />
+          <Show when={allHave("actuation")}>
+            <ChoiceRow label="Sends" options={ACTUATIONS} {...bind("actuation")} />
+          </Show>
+        </PropertySection>
       </Show>
+
       <Show when={usesChannels() && !sendsCommands()}>
-        <Heading>Source</Heading>
-        <ChannelRow editor={editor} widgets={props.items.filter((item) => "channel" in item)} />
-        <StaleRow />
-        <Show when={allAre("box") && hasChannel()}>
-          <ColorRow label="Level color" fallback={COLORS.accent} {...bindEach("levelColor")} />
-          <NumberRow label="Min" unit={levelUnit()} fastStep={10} {...bindEach("minValue")} />
-          <NumberRow label="Max" unit={levelUnit()} fastStep={10} {...bindEach("maxValue")} />
-        </Show>
+        <PropertySection title="Source" isOpen={isSectionOpen("Source")} onToggle={() => props.onToggleSection("Source")}>
+          <ChannelRow editor={editor} widgets={props.items.filter((item) => "channel" in item)} />
+          <StaleRow />
+          <Show when={allAre("box") && hasChannel()}>
+            <ColorRow label="Level color" fallback={COLORS.accent} {...bindEach("levelColor")} />
+            <NumberRow label="Min" unit={levelUnit()} fastStep={10} {...bindEach("minValue")} />
+            <NumberRow label="Max" unit={levelUnit()} fastStep={10} {...bindEach("maxValue")} />
+          </Show>
+        </PropertySection>
       </Show>
+
       <Show when={allHave("rules") && hasChannel()}>
-        <RuleSections widgets={props.items.filter((item) => "rules" in item)} {...bindEach("rules")} />
+        <RuleSections {...sectionProps("Rules")} widgets={props.items.filter((item) => "rules" in item)} {...bindEach("rules")} />
       </Show>
     </div>
   );
 }
-
-const Heading = (props: { children: JSX.Element }) => <h3 class={cn(SECTION_HEADER, "mt-2 bg-surface-section/50 first:mt-0")}>{props.children}</h3>;
 
 const PositionRow = (props: { axis: Axis; editor: SchematicEditor; widgets: readonly Widget[] }) => (
   <NumberRow

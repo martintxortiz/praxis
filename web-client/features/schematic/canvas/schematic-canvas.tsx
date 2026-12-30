@@ -5,6 +5,7 @@ import { assetDrag, createAsset, type DraggedAsset } from "../assets";
 import { settle } from "../editing/moving";
 import { createChannelWidgets, type SchematicDocument } from "../model/document";
 import type { Point } from "../model/geometry";
+import { openPropertySection } from "../panels/properties-panel";
 import { CanvasContents } from "./canvas-contents";
 import { CanvasMenu } from "./canvas-menu";
 import type { CanvasView } from "./canvas-view";
@@ -100,6 +101,7 @@ export function SchematicCanvas(props: { view: CanvasView }) {
 }
 
 function focusLabelField() {
+  openPropertySection("Label");
   flush();
   const field = document.querySelector<HTMLInputElement>("[data-label-field]");
   field?.focus();

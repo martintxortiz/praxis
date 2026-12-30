@@ -15,12 +15,18 @@ type CurveSection = Section<ChartCurve>;
 const isVisible = ({ items }: CurveSection) => items.some((curve) => curve.isVisible);
 
 export const CurveSections = (props: {
+  isOpen: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
   values: readonly (readonly ChartCurve[])[];
   onChange: (values: readonly (readonly ChartCurve[])[]) => void;
 }) => (
   <ListSections
     heading="Curves"
     itemName="Curve"
+    isOpen={props.isOpen}
+    onToggle={props.onToggle}
+    onOpen={props.onOpen}
     min={1}
     max={MAX_CURVES}
     values={props.values}
@@ -33,6 +39,7 @@ export const CurveSections = (props: {
       <IconButton
         icon={isVisible(section) ? ViewIcon : ViewOffIcon}
         label={`${isVisible(section) ? "Hide" : "Show"} ${section.name}`}
+        class="size-6.5!"
         onClick={() => section.edit({ isVisible: !isVisible(section) })}
       />
     )}

@@ -18,6 +18,9 @@ const hasVisibleStroke = (widget: RuledItem) => widget.kind !== "toggle" && widg
 
 // The rules that change the look of a widget with the value of its channel. A rule reads as a sentence: when the value is this, show that.
 export function RuleSections(props: {
+  isOpen: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
   widgets: readonly RuledItem[];
   values: readonly (readonly Rule[])[];
   onChange: (values: readonly (readonly Rule[])[]) => void;
@@ -64,6 +67,9 @@ export function RuleSections(props: {
     <ListSections
       heading="Rules"
       itemName="Rule"
+      isOpen={props.isOpen}
+      onToggle={props.onToggle}
+      onOpen={props.onOpen}
       min={0}
       max={type() === "bool" ? SWITCH_STATES.length : MAX_RULES}
       values={props.values}
