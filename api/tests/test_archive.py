@@ -87,7 +87,6 @@ class ArchiveTests(DeviceTestCase):
         with self.recorded("2000000201", "u_a", seq=1) as device:
             device.send(json.dumps({"commands": {"u_set": {"type": "bool"}}}))
             self.wait_until(lambda: {"u_a", "u_set", "Device 2000000201"} <= self.nodes_of("2000000201").keys())
-            self.assertIn({"id": 2000000201, "name": "Device 2000000201"}, self.http.get("/devices").json())
         self.assertEqual(self.count("channel = 'u_a'"), 2)
 
     def test_recorded_data_is_only_deleted_when_asked(self) -> None:

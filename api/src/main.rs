@@ -122,8 +122,6 @@ fn router(app: Shared) -> Router {
         .route("/nodes", get(nodes::list_nodes).post(nodes::create_node).patch(nodes::update_nodes))
         .route("/nodes/{id}", get(nodes::get_node).patch(nodes::update_node))
         .route("/archive", get(archive::list))
-        .route("/devices", get(nodes::list_devices))
-        .route("/devices/{id}", get(nodes::get_device))
         .route("/channels", get(history::list_channels))
         .route("/channels/{key}/history", get(history::channel_history))
         .route("/commands", get(commands::list_commands))

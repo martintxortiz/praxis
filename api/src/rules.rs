@@ -110,6 +110,14 @@ text_enum! {
     }
 }
 
+text_enum! {
+    Outcome {
+        Succeeded = "succeeded",
+        Failed = "failed",
+        Unknown = "unknown",
+    }
+}
+
 pub fn list<T: fmt::Display>(all: &[T]) -> String {
     all.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
 }

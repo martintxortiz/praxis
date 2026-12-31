@@ -118,55 +118,21 @@ pub async fn lock_roots(connection: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
-struct Filter {
+#[derive(Deserialize)]
+pub struct NodesQuery {
     tree: Option<Tree>,
-    types: Vec<&'static str>,
-    archived: bool,
 }
 
-impl Filter {
-    fn read(query: Vec<(String, String)>) -> ApiResult<Self> {
-        let mut filter = Self::default();
-        for (name, value) in query {
-            match name.as_str() {
-                "tree" => {
-                    filter.tree =
-                        Some(Tree::parse(&value).ok_or_else(|| ApiError::invalid(format!("tree is one of: {}", list(Tree::ALL))))?)
-                }
-                "type" => {
-                    let node_type =
-                        NodeType::parse(&value).ok_or_else(|| ApiError::invalid(format!("type is one of: {}", list(NodeType::ALL))))?;
-                    filter.types.push(node_type.as_str());
-                }
-                "archived" => {
-                    filter.archived = match value.to_ascii_lowercase().as_str() {
-                        "true" | "1" => true,
-                        "false" | "0" => false,
-                        _ => return Err(ApiError::invalid("archived is true or false")),
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(filter)
-    }
-}
-
-pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> ApiResult<Json<Vec<Node>>> {
-    let filter = Filter::read(query)?;
+pub async fn list_nodes(State(app): State<Shared>, Query(query): Query<NodesQuery>) -> ApiResult<Json<Vec<Node>>> {
     let nodes = sqlx::query_as(
         "WITH RECURSIVE subtree AS (
              SELECT id FROM node WHERE type = 'ROOT' AND ($1::text IS NULL OR name = $1)
              UNION ALL
-             SELECT node.id FROM node JOIN subtree ON node.parent_id = subtree.id WHERE $2 OR NOT node.archived
+             SELECT node.id FROM node JOIN subtree ON node.parent_id = subtree.id WHERE NOT node.archived
          )
-         SELECT node.* FROM node JOIN subtree USING (id)
-         WHERE node.archived = $2 AND (cardinality($3::text[]) = 0 OR node.type = ANY($3)) ORDER BY node.created_at, node.name",
+         SELECT node.* FROM node JOIN subtree USING (id) ORDER BY node.created_at, node.name",
     )
-    .bind(filter.tree.map(Tree::as_str))
-    .bind(filter.archived)
-    .bind(filter.types)
+    .bind(query.tree.map(Tree::as_str))
     .fetch_all(&app.pools.requests)
     .await?;
     Ok(Json(nodes))
@@ -442,24 +408,4 @@ fn check_priority(node_type: NodeType, content: &Content) -> ApiResult<()> {
         return Err(ApiError::invalid(format!("The priority of a command is one of: {}", list(Priority::ALL))));
     }
     Ok(())
-}
-
-#[derive(Serialize)]
-pub struct DeviceName {
-    id: DeviceId,
-    name: String,
-}
-
-pub async fn list_devices(State(app): State<Shared>) -> Json<Vec<DeviceName>> {
-    let catalog = app.catalog.get();
-    let visible = catalog.devices.iter().filter(|(_, device)| !device.is_archived);
-    let mut devices: Vec<DeviceName> = visible.map(|(&id, device)| DeviceName { id, name: device.name.clone() }).collect();
-    devices.sort_unstable_by_key(|device| device.id);
-    Json(devices)
-}
-
-pub async fn get_device(State(app): State<Shared>, Path(id): Path<DeviceId>) -> ApiResult<Json<DeviceName>> {
-    let catalog = app.catalog.get();
-    let device = catalog.devices.get(&id).ok_or_else(|| ApiError::not_found("Device not found"))?;
-    Ok(Json(DeviceName { id, name: device.name.clone() }))
 }

@@ -10,11 +10,10 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    commands::Outcome,
     db::{self, column},
     events::Event,
     protocol::{ChannelKey, DeviceId},
-    rules::Priority,
+    rules::{Outcome, Priority},
 };
 
 const RETRY: Duration = Duration::from_secs(1);

@@ -39,7 +39,7 @@ class ApiTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         name = f"praxis_test_{uuid4().hex[:8]}"
-        server = os.environ["DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://")
+        server = os.environ["DATABASE_URL"]
         cls.admin_url = make_conninfo(server, dbname="postgres")
         with psycopg.connect(cls.admin_url, autocommit=True) as admin:
             admin.execute(f"CREATE DATABASE {name}")

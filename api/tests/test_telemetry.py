@@ -106,7 +106,8 @@ class TelemetryTests(DeviceTestCase):
 
     def test_devices_are_created_by_a_user_or_when_they_connect(self) -> None:
         def devices() -> dict:
-            return {device["id"]: device["name"] for device in self.http.get("/devices").json()}
+            nodes = self.http.get("/nodes", params={"tree": "Devices"}).json()
+            return {int(node["content"]["key"]): node["name"] for node in nodes if node["type"] == "DEVICE"}
 
         root = next(n for n in self.http.get("/nodes", params={"tree": "Devices"}).json() if n["type"] == "ROOT")
         with self.viewer() as viewer:
@@ -115,16 +116,15 @@ class TelemetryTests(DeviceTestCase):
             node = self.http.post("/nodes", json=body).raise_for_status().json()
             receive_until(viewer, lambda seen: seen["treeChanged"])
         id = int(node["content"]["key"])
-        self.assertEqual(self.http.get(f"/devices/{id}").json(), {"id": id, "name": "Pad controller"})
-        self.assertEqual(self.http.get("/devices/2999999999").status_code, 404)
+        self.assertEqual(devices()[id], "Pad controller")
 
         for device_id in (id, 2_000_000_011):
             with self.device(str(device_id)) as device:
                 self.send(device, 0, {f"v_{device_id}": 1})
                 self.wait_for_ack(device, 0)
         self.assertEqual((devices()[id], devices()[2_000_000_011]), ("Pad controller", "Device 2000000011"))
-        channels = self.http.get("/nodes", params={"tree": "Channels", "type": "GROUP"}).json()
-        self.assertIn("Pad controller", [folder["name"] for folder in channels])
+        channels = self.http.get("/nodes", params={"tree": "Channels"}).json()
+        self.assertIn("Pad controller", [node["name"] for node in channels if node["type"] == "GROUP"])
 
         self.http.patch(f"/nodes/{node['id']}", json={"archived": True}).raise_for_status()
         with self.device(str(id)) as device:
@@ -382,7 +382,7 @@ class TelemetryTests(DeviceTestCase):
         with self.viewer() as viewer, self.device("1000000001") as device, ThreadPoolExecutor() as pool:
             self.announce(device, c_lamp="bool")
             receive_until(viewer, lambda seen: seen["treeChanged"])
-            nodes = self.http.get("/nodes", params={"tree": "Channels", "type": "COMMAND"}).json()
+            nodes = self.http.get("/nodes", params={"tree": "Channels"}).json()
             node = next(node for node in nodes if node["name"] == "c_lamp")
             self.assertEqual(node["content"], {"key": "c_lamp", "type": "bool", "devices": ["1000000001"]})
             for priority, ok, error, outcome in [("normal", True, None, "succeeded"), ("critical", False, "stuck", "failed")]:
@@ -484,7 +484,7 @@ class TelemetryTests(DeviceTestCase):
             self.announce(device, c_moved="bool")
             root = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["type"] == "ROOT")
             folder = self.http.post("/nodes", json={"name": "Old", "type": "GROUP", "parent_id": root["id"]}).raise_for_status().json()
-            node = next(n for n in self.http.get("/nodes", params={"type": "COMMAND"}).json() if n["name"] == "c_moved")
+            node = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["name"] == "c_moved")
             self.http.patch(f"/nodes/{node['id']}", json={"parent_id": folder["id"]}).raise_for_status()
             self.assertEqual(self.command("c_moved", 1).status_code, 422)
             self.http.patch(f"/nodes/{folder['id']}", json={"archived": True}).raise_for_status()
@@ -537,7 +537,7 @@ class TelemetryTests(DeviceTestCase):
             return command
 
         def devices() -> list[str]:
-            nodes = self.http.get("/nodes", params={"type": "COMMAND"}).json()
+            nodes = self.http.get("/nodes", params={"tree": "Channels"}).json()
             return next(node["content"]["devices"] for node in nodes if node["name"] == "c_abort")
 
         with ThreadPoolExecutor() as pool, self.device("1000000001") as first:
@@ -545,7 +545,7 @@ class TelemetryTests(DeviceTestCase):
             with self.device("1000000002") as second:
                 self.announce(second, c_abort="bool")
                 self.assertEqual(devices(), ["1000000001", "1000000002"])
-                node = next(n for n in self.http.get("/nodes", params={"type": "COMMAND"}).json() if n["name"] == "c_abort")
+                node = next(n for n in self.http.get("/nodes", params={"tree": "Channels"}).json() if n["name"] == "c_abort")
                 old = {"content": node["content"] | {"devices": ["1000000001"], "description": "Stops everything"}}
                 self.http.patch(f"/nodes/{node['id']}", json=old).raise_for_status()
                 self.assertEqual(devices(), ["1000000001", "1000000002"])
@@ -558,8 +558,8 @@ class TelemetryTests(DeviceTestCase):
                 self.assertEqual(response.result().json()["devices"], 1)
 
                 # An archived device takes no commands, even while it is connected.
-                nodes = self.http.get("/nodes", params={"type": "DEVICE"}).json()
-                archived = next(n["id"] for n in nodes if n["content"]["key"] == "1000000002")
+                nodes = self.http.get("/nodes", params={"tree": "Devices"}).json()
+                archived = next(n["id"] for n in nodes if n["content"].get("key") == "1000000002")
                 self.http.patch(f"/nodes/{archived}", json={"archived": True}).raise_for_status()
                 self.assertEqual(self.command("c_abort", True, devices=both).status_code, 409)
                 self.http.patch(f"/nodes/{archived}", json={"archived": False}).raise_for_status()

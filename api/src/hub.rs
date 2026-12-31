@@ -246,6 +246,14 @@ impl Hub {
         });
 
         let received_at = Instant::now();
+        let reading = |time: &i64, value: &Value, samples: u64| Reading {
+            value: value.clone(),
+            time: *time,
+            received_at: is_live.then_some(received_at),
+            device: link.device,
+            samples,
+            journey: is_live.then_some(journey),
+        };
         frame.values.retain(|key, values| {
             if let Some(channel) = self.channels.get(key) {
                 if let Some(owner) = channel.other_owner(link) {
@@ -266,14 +274,7 @@ impl Hub {
                     if channel.viewers.is_empty() {
                         channel.samples = channel.samples.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
                         if let Some((time, value)) = frame.times.last().zip(values.last()) {
-                            channel.latest = Some(Reading {
-                                value: value.clone(),
-                                time: *time,
-                                received_at: Some(received_at),
-                                device: link.device,
-                                samples: channel.samples,
-                                journey: Some(journey),
-                            });
+                            channel.latest = Some(reading(time, value, channel.samples));
                         }
                     } else {
                         let readings: Vec<Reading> = frame
@@ -282,14 +283,7 @@ impl Hub {
                             .zip(values)
                             .map(|(time, value)| {
                                 channel.samples = channel.samples.saturating_add(1);
-                                Reading {
-                                    value: value.clone(),
-                                    time: *time,
-                                    received_at: Some(received_at),
-                                    device: link.device,
-                                    samples: channel.samples,
-                                    journey: Some(journey),
-                                }
+                                reading(time, value, channel.samples)
                             })
                             .collect();
                         for viewer in &channel.viewers {
@@ -304,14 +298,7 @@ impl Hub {
             } else if let Some((time, value)) = frame.times.last().zip(values.last())
                 && channel.latest.as_ref().is_none_or(|latest| *time > latest.time)
             {
-                channel.latest = Some(Reading {
-                    value: value.clone(),
-                    time: *time,
-                    received_at: None,
-                    device: link.device,
-                    samples: channel.samples,
-                    journey: None,
-                });
+                channel.latest = Some(reading(time, value, channel.samples));
             }
             true
         });

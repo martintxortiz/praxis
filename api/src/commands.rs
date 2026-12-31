@@ -20,31 +20,13 @@ use crate::{
     journal::Record,
     lock,
     protocol::{self, ChannelKey, CommandResult, DeviceId},
-    rules::{DataType, MAX_TEXT_LENGTH},
+    rules::{DataType, MAX_TEXT_LENGTH, Outcome},
 };
 
 const START_WITHIN: Duration = Duration::from_secs(3);
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ERROR_LENGTH: usize = 1024;
 const LOST: &str = "the connection was lost before it answered";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Outcome {
-    Succeeded,
-    Failed,
-    Unknown,
-}
-
-impl Outcome {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::Failed => "failed",
-            Self::Unknown => "unknown",
-        }
-    }
-}
 
 fn read_result(result: CommandResult) -> (Outcome, Option<String>) {
     if result.ok {
@@ -153,7 +135,7 @@ pub async fn send_command(
         })
         .collect();
     let details: Vec<String> = problems.iter().map(|problem| format!("{}: {}", problem.device, problem.text)).collect();
-    tracing::info!("Command {id} ({}) of {}: {key} = {value} {} {}", command.priority, login.user, outcome.as_str(), details.join(", "));
+    tracing::info!("Command {id} ({}) of {}: {key} = {value} {outcome} {}", command.priority, login.user, details.join(", "));
     Ok(Json(CommandResponse { id, outcome, devices, confirmed: devices - problems.len(), problems }))
 }
 

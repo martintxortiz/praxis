@@ -104,7 +104,7 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
         () = send(&mut sink, &link, outgoing) => None,
         () = app.auth.until_refused(|access| access.has_key(&key)) => Some("has a key that was replaced or removed"),
     };
-    session.clock.stop(&app);
+    session.clock.record(&app);
     drop(membership);
     tracing::warn!("Device {device} {}", problem.unwrap_or("disconnected"));
     if let Some(problem) = problem {

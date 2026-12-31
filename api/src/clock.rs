@@ -15,7 +15,7 @@ pub fn event_key(device: DeviceId) -> String {
     format!("clock:{device}")
 }
 
-pub fn is_impossible(measured_at: i64, received_at: i64) -> bool {
+fn is_impossible(measured_at: i64, received_at: i64) -> bool {
     measured_at < MIN_PLAUSIBLE_NS || measured_at.saturating_sub(received_at) > MAX_FUTURE_NS
 }
 
@@ -37,13 +37,16 @@ impl ClockWatch {
             return;
         }
         self.warned_impossible = true;
-        let now = Utc::now();
         let name = app.catalog.get().device_name(self.device);
         tracing::warn!("Device {} sent a timestamp that cannot be right", self.device);
         lock(&app.events).add(Some(self.device), Level::Warning, format!("{name} sent a timestamp that cannot be right"));
-        let key = event_key(self.device);
+        self.start_alert(app);
+    }
+
+    fn start_alert(&self, app: &App) {
+        let name = app.catalog.get().device_name(self.device);
         let text = format!("The clock of {name} is off by more than {} second", WARN_MS / 1000.0);
-        lock(&app.events).start(&key, Some(self.device), PRAXIS, Level::Warning, text, now);
+        lock(&app.events).start(&event_key(self.device), Some(self.device), PRAXIS, Level::Warning, text, Utc::now());
     }
 
     pub fn add(&mut self, app: &App, measured_at: i64, received_at: i64) {
@@ -55,11 +58,7 @@ impl ClockWatch {
         }
     }
 
-    pub fn stop(&mut self, app: &App) {
-        self.record(app);
-    }
-
-    fn record(&mut self, app: &App) {
+    pub fn record(&mut self, app: &App) {
         let Some(ahead) = self.furthest_ahead.take() else { return };
         let offset_ms = ahead as f64 / 1_000_000.0;
         if self.recorded_ms.is_some_and(|recorded| (offset_ms - recorded).abs() < CHANGE_MS) {
@@ -68,14 +67,11 @@ impl ClockWatch {
         self.recorded_ms = Some(offset_ms);
         let now = Utc::now();
         app.journal.write(Record::ClockOffset { device: self.device, measured_at: now, offset_ms });
-        let key = event_key(self.device);
         if offset_ms.abs() >= WARN_MS {
             tracing::warn!("The clock of device {} is off by {:.1} seconds", self.device, offset_ms / 1000.0);
-            let text =
-                format!("The clock of {} is off by more than {} second", app.catalog.get().device_name(self.device), WARN_MS / 1000.0);
-            lock(&app.events).start(&key, Some(self.device), PRAXIS, Level::Warning, text, now);
+            self.start_alert(app);
         } else {
-            lock(&app.events).end(&key, now);
+            lock(&app.events).end(&event_key(self.device), now);
         }
     }
 }

@@ -78,9 +78,6 @@ class NodesApiTests(ApiTestCase):
             {"Channels", "Propulsion", "lox_tank_pressure", "lox_main_valve_cmd", "mixture_ratio"},
         )
 
-        data_only = self.client.get("/api/v1/nodes", params={"tree": "Channels", "type": ["DATA"]}).json()
-        self.assertEqual([n["name"] for n in data_only], ["lox_tank_pressure"])
-
     def test_the_login_decides_who_made_a_change(self) -> None:
         body = {"name": "bus_a_voltage", "type": "DATA", "parent_id": self.channels_root["id"], "content": {"type": "float"}}
         created = self.client.post("/api/v1/nodes", json=body | {"created_by": "alice"}).json()
@@ -89,6 +86,9 @@ class NodesApiTests(ApiTestCase):
         self.sql("UPDATE node SET created_by = 'alice', updated_by = 'alice' WHERE type <> 'ROOT'")
         changed = self.client.patch(f"/api/v1/nodes/{created['id']}", json={"archived": True, "updated_by": "bob"}).json()
         self.assertEqual((changed["created_by"], changed["updated_by"]), ("alice", "tester"))
+
+    def archived(self) -> set[tuple[str, str]]:
+        return {(n["tree"], n["name"]) for n in self.client.get("/api/v1/archive").json() if n["archived"]}
 
     def test_archive_toggle_and_filtering_with_groups(self) -> None:
         group = self.client.post(
@@ -120,11 +120,7 @@ class NodesApiTests(ApiTestCase):
         active_channels = self.client.get("/api/v1/nodes", params={"tree": "Channels"}).json()
         self.assertEqual({n["name"] for n in active_channels}, {"Channels", "Propulsion", "lox_tank_pressure"})
 
-        archived_channels = self.client.get("/api/v1/nodes", params={"tree": "Channels", "archived": True}).json()
-        self.assertEqual([n["name"] for n in archived_channels], ["old_sensor"])
-
-        all_archived = self.client.get("/api/v1/nodes", params={"archived": True}).json()
-        self.assertEqual({n["name"] for n in all_archived}, {"old_sensor", "Overview"})
+        self.assertEqual(self.archived(), {("Channels", "old_sensor"), ("Workspaces", "Overview")})
 
         direct = self.client.get(f"/api/v1/nodes/{archived_child['id']}")
         self.assertEqual(direct.status_code, 200)
@@ -139,17 +135,10 @@ class NodesApiTests(ApiTestCase):
             ["Channels"],
         )
         self.assertEqual(
-            [n["name"] for n in self.client.get("/api/v1/nodes", params={"tree": "Channels", "type": ["DATA"]}).json()],
-            [],
-        )
-        self.assertEqual(
             {n["name"] for n in self.client.get("/api/v1/nodes").json()},
             {"Workspaces", "Channels", "Devices"},
         )
-        self.assertEqual(
-            {n["name"] for n in self.client.get("/api/v1/nodes", params={"tree": "Channels", "archived": True}).json()},
-            {"Propulsion", "old_sensor"},
-        )
+        self.assertEqual(self.archived(), {("Channels", "Propulsion"), ("Channels", "old_sensor"), ("Workspaces", "Overview")})
 
         unarchived = self.client.patch(f"/api/v1/nodes/{group['id']}", json={"archived": False})
         self.assertEqual(unarchived.status_code, 200)
@@ -158,10 +147,7 @@ class NodesApiTests(ApiTestCase):
             {n["name"] for n in self.client.get("/api/v1/nodes", params={"tree": "Channels"}).json()},
             {"Channels", "Propulsion", "lox_tank_pressure"},
         )
-        self.assertEqual(
-            [n["name"] for n in self.client.get("/api/v1/nodes", params={"tree": "Channels", "archived": True}).json()],
-            ["old_sensor"],
-        )
+        self.assertEqual(self.archived(), {("Channels", "old_sensor"), ("Workspaces", "Overview")})
         self.assertEqual(
             self.client.patch(f"/api/v1/nodes/{archived_child['id']}", json={"archived": False}).status_code,
             200,

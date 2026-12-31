@@ -55,8 +55,8 @@ class AuthTests(ApiTestCase):
         client = self.client()
         self.assertEqual(client.get("/health").status_code, 200)
         for method, path in [
-            ("GET", "/nodes"), ("POST", "/nodes"), ("PATCH", "/nodes"), ("GET", "/nodes/x"), ("PATCH", "/nodes/x"), ("GET", "/devices"),
-            ("GET", "/devices/1"), ("GET", "/channels"), ("GET", "/channels/a/history"), ("GET", "/commands"), ("POST", "/commands/a"),
+            ("GET", "/nodes"), ("POST", "/nodes"), ("PATCH", "/nodes"), ("GET", "/nodes/x"), ("PATCH", "/nodes/x"),
+            ("GET", "/channels"), ("GET", "/channels/a/history"), ("GET", "/commands"), ("POST", "/commands/a"),
             ("GET", "/archive"), ("GET", "/ws/live"), ("POST", "/logout"), ("GET", "/session"), *ADMIN_ONLY,
         ]:
             for cookie in ({}, {"Cookie": "praxis_session="}, {"Cookie": "praxis_session=wrong"}):

@@ -64,7 +64,7 @@ pub async fn update_channels(
         }
         let has_type = node.content.get("type").and_then(Json::as_str).is_some_and(|name| !name.is_empty());
         let is_defined = definition.is_some_and(|definition| definition.data_type.is_some());
-        if let Some(data_type) = types.get(key).filter(|_| node.node_type != NodeType::Command && (is_defined || !has_type)) {
+        if let Some(data_type) = types.get(key).filter(|_| is_defined || !has_type) {
             node.content.insert("type".into(), data_type.as_str().into());
         }
         let is_renamed = definition.is_some() && node.name != key.as_str();

@@ -59,7 +59,7 @@ pub async fn limit<T>(limit: Duration, work: impl Future<Output = sqlx::Result<T
 
 fn connect_options() -> Result<PgConnectOptions, Box<dyn Error>> {
     if let Some(url) = env::var("DATABASE_URL").ok().filter(|url| !url.is_empty()) {
-        return Ok(url.replacen("postgresql+psycopg://", "postgresql://", 1).parse()?);
+        return Ok(url.parse()?);
     }
     let required = |name: &str| env::var(name).map_err(|_| format!("Set DATABASE_URL or {name}"));
     Ok(PgConnectOptions::new_without_pgpass()
