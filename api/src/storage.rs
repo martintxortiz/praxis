@@ -369,7 +369,7 @@ async fn delete_records(app: &App, deletion: &Deletion) -> sqlx::Result<()> {
 async fn has_earlier(pool: &PgPool, moment: DateTime<Utc>, is_writing: bool) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND xact_start <= $1 AND (
-             backend_xid IS NOT NULL OR backend_xmin IS NOT NULL OR (state = 'active' AND $2)))",
+             backend_xid IS NOT NULL OR (backend_xmin IS NOT NULL AND NOT $2) OR (state = 'active' AND $2)))",
     )
     .bind(moment)
     .bind(is_writing)

@@ -460,6 +460,25 @@ class TelemetryTests(DeviceTestCase):
             self.wait_until(lambda: self.sent("c_urgent") == [("1000000001", True, "normal", "succeeded", None, True)])
             self.assertEqual(self.query("SELECT sender FROM command_log WHERE key = 'c_urgent'"), [("tester",)])
 
+    def test_a_late_answer_is_recorded_when_the_database_was_away(self) -> None:
+        with self.device("1000000001") as device, ThreadPoolExecutor() as pool:
+            self.announce(device, c_slow="bool")
+            self.sql("ALTER TABLE command_log RENAME TO command_log_away")
+            try:
+                response = pool.submit(self.command, "c_slow", True)
+                id = json.loads(device.recv(timeout=5))["command"]["id"]
+                for seq in range(1, 8):
+                    self.send(device, seq, {})
+                    time.sleep(0.8)
+                self.assertEqual(response.result().json()["outcome"], "unknown")
+                # The timeout and this answer wait together, so the journal writes them in one batch.
+                device.send(json.dumps({"result": {"id": id, "ok": True}}))
+                self.send(device, 8, {})
+                self.wait_for_ack(device, 8)
+            finally:
+                self.sql("ALTER TABLE command_log_away RENAME TO command_log")
+            self.wait_until(lambda: self.sent("c_slow") == [("1000000001", True, "normal", "succeeded", None, True)])
+
     def test_commands_follow_changes_of_the_tree(self) -> None:
         with self.device("1000000001") as device:
             self.announce(device, c_moved="bool")

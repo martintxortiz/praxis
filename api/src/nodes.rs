@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::{
     App, Shared,
     auth::Login,
+    db::column,
     http::{ApiError, ApiResult, Json, Path, Query},
     protocol::{ChannelKey, DeviceId},
     rules::{DataType, NodeType, Priority, Tree, list},
@@ -56,10 +57,6 @@ impl Node {
 
 pub fn now() -> DateTime<Utc> {
     Utc::now().trunc_subsecs(6)
-}
-
-fn column<'a, T>(nodes: &'a [Node], read: impl Fn(&'a Node) -> T) -> Vec<T> {
-    nodes.iter().map(read).collect()
 }
 
 pub async fn insert(connection: &mut PgConnection, nodes: &[Node]) -> sqlx::Result<()> {

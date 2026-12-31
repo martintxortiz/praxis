@@ -108,6 +108,11 @@ pub async fn migrate(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// One field of every row, as the array that `unnest` takes.
+pub fn column<'a, R, T>(rows: &'a [R], read: impl Fn(&'a R) -> T) -> Vec<T> {
+    rows.iter().map(read).collect()
+}
+
 pub fn is_bad_data(error: &sqlx::Error) -> bool {
     match error {
         sqlx::Error::Database(error) => error.code().is_some_and(|code| code.starts_with("22") || code.starts_with("23")),
