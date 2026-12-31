@@ -4,8 +4,10 @@ import { telemetry } from "@/features/channels/telemetry";
 import { channelTypes, channelUnits } from "@/features/channels/units";
 import { parseNumber, roundTo } from "@/lib/values";
 import type { SchematicItem } from "../model/document";
+import { follow } from "@/lib/follow";
+import { readTheme, subscribeTheme } from "@/lib/theme";
 import { COLORS } from "../model/style";
-import { cardFill, textColorsOn } from "../widgets/card";
+import { cardFill, strokeOf, textOn } from "../widgets/card";
 import { MAX_RULES, withColorsOf, withNewRule, type Rule } from "../widgets/rules";
 import { ChoiceRow, ColorRow, NumberRow, TextRow, commonValue } from "./fields";
 import { ListSections, type Section } from "./list-sections";
@@ -107,12 +109,13 @@ export function RuleSections(props: {
 
 // What the rule makes of the widget. The canvas shows it only while the value matches.
 function RulePreview(props: { widget: RuledItem; rule: Rule; value: string }) {
-  const look = createMemo(() => withColorsOf(props.rule, props.widget));
+  const theme = follow(subscribeTheme, readTheme);
+  const look = createMemo(() => (theme(), withColorsOf(props.rule, props.widget)));
   const fill = () => ("levelColor" in look() ? props.rule.levelColor : null) ?? look().fillColor;
   const text = () => ("textColor" in props.widget ? props.rule.text || (props.widget.kind === "channel" ? props.value : props.widget.label) : "");
   const textColor = () => {
     const shownLook = look();
-    return ("textColor" in shownLook ? shownLook.textColor : null) ?? textColorsOn(fill() ?? COLORS.card).text;
+    return textOn("textColor" in shownLook ? shownLook.textColor : null, fill() ?? COLORS.card);
   };
   return (
     <span
@@ -121,7 +124,7 @@ function RulePreview(props: { widget: RuledItem; rule: Rule; value: string }) {
       style={{
         "background-color": cardFill(fill() ?? "transparent"),
         color: textColor(),
-        "box-shadow": hasVisibleStroke(props.widget) ? `inset 0 0 0 1px ${look().strokeColor}` : undefined,
+        "box-shadow": hasVisibleStroke(props.widget) ? `inset 0 0 0 1px ${strokeOf(look())}` : undefined,
       }}
     >
       {text()}

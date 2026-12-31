@@ -1,7 +1,6 @@
 import { Dynamic } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from "solid-js";
-import { ContainedPage } from "@/components/contained";
-import { PageFrame } from "@/components/page-frame";
+import { ContainedPage, PageFrame } from "@/components/page-frame";
 import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
 import { loadNode } from "@/features/nodes/api";
 import type { LeafType, StoredNode } from "@/features/nodes/node";

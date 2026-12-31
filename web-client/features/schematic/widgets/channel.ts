@@ -4,7 +4,7 @@ import { channelUnits } from "../../channels/units.ts";
 import { choice, number } from "../model/fields.ts";
 import { LIMITS } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
-import { cardMetrics, cardTextFields, cardWidth, drawCard, keepAboveMinimum, textColorsOn, titledCardFields, titledMinSize } from "./card.ts";
+import { cardMetrics, cardTextFields, cardWidth, colorsOn, drawCard, keepAboveMinimum, textOn, titledCardFields, titledMinSize } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 import { activeRule, rulesField, withRule } from "./rules.ts";
 import { sourceFields } from "./source.ts";
@@ -42,7 +42,7 @@ export const channelWidget = defineWidget({
   draw(painter, widget, rect) {
     const w = withRule(widget);
     const ruleText = activeRule(w)?.text;
-    const colors = textColorsOn(w.fillColor);
+    const colors = colorsOn(w.fillColor);
     drawCard(painter, w, rect);
     const m = cardMetrics(w.size, w.fitsGrid);
     const x = rect.x + m.padX;
@@ -59,7 +59,7 @@ export const channelWidget = defineWidget({
     const room = Math.max(0, width - valueWidth - (unit ? m.gap + unitWidth : 0));
     const rowX = x + (w.align === "center" ? room / 2 : w.align === "right" ? room : 0);
     const baselineShift = fontMetrics(m.textSize).baseline - fontMetrics(m.unitSize).baseline;
-    painter.text(value, { x: rowX, y, width: valueWidth, size: m.textSize, color: w.textColor ?? colors.text });
+    painter.text(value, { x: rowX, y, width: valueWidth, size: m.textSize, color: textOn(w.textColor, w.fillColor) });
     painter.text(unit, { x: rowX + valueWidth + m.gap, y: y + baselineShift, width: unitWidth, size: m.unitSize, color: colors.muted });
   },
 });

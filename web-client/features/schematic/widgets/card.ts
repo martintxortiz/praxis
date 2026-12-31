@@ -1,8 +1,8 @@
-import { alphaOf, luminanceOf } from "../../../lib/color.ts";
+import { alphaOf, readableOn } from "../../../lib/color.ts";
 import { choice, color, flag, number, text } from "../model/fields.ts";
 import type { Rect, Size } from "../model/geometry.ts";
 import { STEP, upToStep } from "../model/steps.ts";
-import { COLORS, CORNER_RADIUS, LIMITS, SIZES, SIZE_LENGTH, SIZE_SCALE, canvasColors, type SizePreset } from "../model/style.ts";
+import { COLORS, CORNER_RADIUS, LIMITS, SIZES, SIZE_LENGTH, SIZE_SCALE, canvasColors, lineOn, type CanvasColors, type SizePreset } from "../model/style.ts";
 import type { WidgetBase } from "./definition.ts";
 import type { Painter } from "./painter.ts";
 
@@ -31,22 +31,30 @@ interface CardStyle {
 
 export const cardFill = (fillColor: string) => (fillColor === COLORS.card ? canvasColors().card : fillColor);
 
-const DARK_TEXT = "#101010";
-// Above this luminance, dark text has more contrast than light text.
-const LIGHT_FILL = 0.18;
-const SOFTER = "d9";
+const GRID = "33";
+export const isPicked = (fillColor: string) => fillColor !== COLORS.card && alphaOf(fillColor) >= 0.5;
 
-// The colors of text that can be read on the fill.
-export function textColorsOn(fillColor: string): { readonly text: string; readonly title: string; readonly muted: string } {
+// The colors of the theme, with text that can be read on the fill.
+export function colorsOn(fillColor: string): CanvasColors {
   const colors = canvasColors();
-  if (fillColor === COLORS.card || alphaOf(fillColor) < 0.5) return colors;
-  const text = luminanceOf(fillColor) > LIGHT_FILL ? DARK_TEXT : colors.text;
-  return { text, title: text + SOFTER, muted: text + SOFTER };
+  if (!isPicked(fillColor)) return colors;
+  const text = readableOn(fillColor);
+  return { ...colors, text, title: text, muted: text, grid: text + GRID };
 }
+
+// The text color that was picked. On a fill that was picked too it stays, and on one of the theme it must be readable.
+export function textOn(textColor: string | null, fillColor: string): string {
+  if (!textColor) return colorsOn(fillColor).text;
+  return isPicked(fillColor) ? textColor : lineOn(textColor, canvasColors().card, 4.5);
+}
+
+// A stroke in the color of the fill stays hidden.
+export const strokeOf = ({ strokeColor, fillColor }: Pick<CardStyle, "strokeColor"> & { readonly fillColor: string | null }) =>
+  strokeColor === fillColor ? cardFill(fillColor) : lineOn(strokeColor);
 
 export function drawCard(painter: Painter, card: CardStyle, rect: Rect) {
   painter.fillRect(rect, card.borderRadius, cardFill(card.fillColor));
-  painter.strokeRect(rect, card.borderRadius, card.strokeWidth, card.strokeColor);
+  painter.strokeRect(rect, card.borderRadius, card.strokeWidth, strokeOf(card));
 }
 
 export const scaled = (length: number, size: SizePreset, min = 0) => Math.max(min, Math.round(length * SIZE_SCALE[size]));

@@ -1,11 +1,13 @@
+import { contrastOf } from "../../../lib/color.ts";
 import { isFiniteNumber, roundTo } from "../../../lib/values.ts";
 import { color, flag, number, point, text, type Field } from "../model/fields.ts";
 import { LENGTH, OUTWARD, SIDES, axisOfDirection, centerOf, samePoint, type Point, type Rect, type Side, type Size } from "../model/geometry.ts";
 import { STEP, toStep } from "../model/steps.ts";
-import { COLORS, LIMITS, SIZES, SIZE_LENGTH, STATE_COLORS, type SizePreset } from "../model/style.ts";
+import { COLORS, LIMITS, SIZES, SIZE_LENGTH, STATE_COLORS, canvasColors, isLine, lineOn, type SizePreset } from "../model/style.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { REFERENCE_SIZE, readSymbol, stepFrame, type SchematicSymbol } from "../symbols/symbol.ts";
 import type { Matrix, SvgDrawing, SvgShape } from "../symbols/svg.ts";
+import { cardFill, isPicked } from "./card.ts";
 import { commandFields, reportedState, toggleRequest } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 import { labelFields, outsideLabel } from "./outside-label.ts";
@@ -118,12 +120,13 @@ export const symbolWidget = defineWidget({
     if (!symbol) return;
     const isOpen = isValve(w) ? reportedState(w) : undefined;
     const rule = activeRule(w);
+    // A symbol without closed shapes has no area for the color of a state, so a rule fills the space behind its lines.
+    const fillColor = symbol.drawing.shapes.some(isOutline) ? w.fillColor : (rule?.fillColor ?? w.fillColor);
     drawSymbol(painter.ctx, symbol, rect, {
       rotation: w.rotation + (isOpen === false ? 90 : 0),
       mirror: w.mirror,
-      // A symbol without closed shapes has no area for the color of a state, so a rule fills the space behind its lines.
-      fillColor: symbol.drawing.shapes.some(isOutline) ? w.fillColor : (rule?.fillColor ?? w.fillColor),
-      strokeColor: rule?.strokeColor ?? w.strokeColor,
+      fillColor: fillColor && cardFill(fillColor),
+      strokeColor: strokeOnFill(rule?.strokeColor ?? w.strokeColor, fillColor),
       strokeWidth: symbolStrokeWidth(w),
       flow: w.flow ?? symbol.flow,
       stateColor: rule?.fillColor ?? (isOpen === undefined ? null : isOpen ? STATE_COLORS.on : STATE_COLORS.off),
@@ -131,6 +134,12 @@ export const symbolWidget = defineWidget({
   },
   outsideLabel,
 });
+
+// The default line is dark in the light theme. On a dark fill that was picked, it keeps its white.
+function strokeOnFill(strokeColor: string, fillColor: string | null): string {
+  const isHidden = fillColor !== null && isPicked(fillColor) && contrastOf(canvasColors().line, fillColor) < 3;
+  return isHidden && isLine(strokeColor) ? COLORS.line : lineOn(strokeColor);
+}
 
 interface SymbolSource {
   readonly symbolId: string;
@@ -206,6 +215,9 @@ function rotatedSize({ width, height }: Size, rotation: number): Size {
   return { width: width * cos + height * sin, height: width * sin + height * cos };
 }
 
+// Separates the lines from the color of the state.
+const HALO = "c7";
+
 const pathCache = new WeakMap<SvgShape, Path2D>();
 const outlineCache = new WeakMap<SvgDrawing, Path2D>();
 
@@ -277,7 +289,7 @@ function drawSymbol(
     ctx.fillStyle = style.stateColor;
     ctx.fill(area, "evenodd");
     ctx.clip(area, "evenodd");
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
+    ctx.strokeStyle = canvasColors().surface + HALO;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.setLineDash([]);
@@ -295,15 +307,14 @@ function drawSymbol(
     ctx.restore();
   }
 
-  const paint = (value: string) => (value === "currentColor" ? style.strokeColor : value);
   for (const shape of shapes) {
     inShape(shape, (path, shapeScale) => {
       if (shape.fill !== "none") {
-        ctx.fillStyle = paint(shape.fill);
+        ctx.fillStyle = shape.fill === "currentColor" ? style.strokeColor : shape.fill;
         ctx.fill(path);
       }
       if (shape.stroke !== "none" && strokeWidth > 0) {
-        ctx.strokeStyle = paint(shape.stroke);
+        ctx.strokeStyle = shape.stroke === "currentColor" ? style.strokeColor : lineOn(shape.stroke);
         ctx.lineWidth = strokeWidth / shapeScale;
         ctx.lineCap = shape.cap;
         ctx.lineJoin = shape.join;

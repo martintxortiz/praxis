@@ -28,8 +28,7 @@ import { clock } from "@/features/timeline/clock";
 import { momentLabel } from "@/features/timeline/labels";
 import { timeline } from "@/features/timeline/timeline";
 import { cn } from "@/lib/cn";
-import { follow, visibilityInterval } from "@/lib/follow";
-import type { Result } from "@/lib/result";
+import { createLoader, follow, visibilityInterval } from "@/lib/follow";
 import { subscribeTheme } from "@/lib/theme";
 import { loadDeviceChannels } from "./api";
 import { channelKey, isLeaf, readbackKey, type Node } from "./node";
@@ -366,25 +365,12 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
 
 function DeviceDetails(props: { device: Node }) {
   const id = untrack(() => props.device.key);
-  const [keys, setKeys] = createSignal<Result<ReadonlySet<string>>>();
-  let isLeft = false;
-  let generation = 0;
-  const load = async () => {
-    const current = ++generation;
-    const loaded = await loadDeviceChannels(id);
-    if (isLeft || current !== generation) return;
-    setKeys(loaded);
-  };
-  void load();
-  const stopRefresh = onNodesRefresh(load);
-  onCleanup(() => {
-    isLeft = true;
-    stopRefresh();
-  });
+  const { state: keys, data: keySet, reload: load } = createLoader(() => loadDeviceChannels(id));
+  onCleanup(onNodesRefresh(load));
 
   const channels = createMemo(() => {
-    const loaded = keys();
-    return loaded?.ok ? nodesOf("Channels").filter((channel) => isLeaf(channel) && loaded.value.has(channelKey(channel))) : null;
+    const loaded = keySet();
+    return loaded ? nodesOf("Channels").filter((channel) => isLeaf(channel) && loaded.has(channelKey(channel))) : null;
   });
   const events = follow(telemetry.onEventsChange, telemetry.events);
   const active = createMemo(() => inOrder(events().filter((event) => isActive(event) && event.device === id)));

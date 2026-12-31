@@ -2,7 +2,7 @@ import { Popover } from "@kobalte/core/popover";
 import { Show } from "solid-js";
 import { Icon } from "@/components/ui/icon";
 import { CalendarIcon } from "@/components/ui/icons";
-import { DIALOG_FIELD, FOCUS_RING } from "@/components/ui/styles";
+import { DIALOG_FIELD, FOCUS_RING, POPUP } from "@/components/ui/styles";
 import { NumberRow } from "@/features/schematic/panels/fields";
 import { cn } from "@/lib/cn";
 import { follow } from "@/lib/follow";
@@ -37,7 +37,10 @@ function TimeRangeFields(props: { now: number }) {
         if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
       }}
       onInteractOutside={keepOpenForPickers}
-      class="z-50 flex max-h-[calc(100dvh-3.5rem)] w-92 max-w-[calc(100vw-1rem)] flex-col gap-1.5 overflow-y-auto rounded-[2px] bg-surface-dialog p-2 text-[13px] text-neutral-200 tabular-nums shadow-xl shadow-black/50 outline-none [--color-accent-light:white] [--field-label:4rem]"
+      class={cn(
+        POPUP,
+        "z-50 max-h-[calc(100dvh-3.5rem)] w-92 max-w-[calc(100vw-1rem)] gap-1.5 overflow-y-auto bg-surface-dialog p-2 tabular-nums [--color-accent-light:var(--color-neutral-50)] [--field-label:4rem]",
+      )}
     >
       <MomentRow label="Time" times={[at() ?? props.now]} clock={shownClock()} max={timeline.now()} onChange={(time) => timeline.goTo(time)} />
       <MomentRow label="Start" times={[start()]} clock={shownClock()} max={timeline.now()} onChange={(time) => timeline.setRange(time, end())} />

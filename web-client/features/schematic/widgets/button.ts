@@ -1,7 +1,7 @@
 import { choice } from "../model/fields.ts";
 import type { SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
-import { cardFields, cardMetrics, cardTextFields, cardWidth, drawCard, gridHeight, keepAboveMinimum, scaled, textColorsOn, type CardShape } from "./card.ts";
+import { cardFields, cardMetrics, cardTextFields, cardWidth, drawCard, gridHeight, keepAboveMinimum, scaled, textOn, type CardShape } from "./card.ts";
 import { commandFields, reportedState, toggleRequest } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 import { activeRule, rulesField, withRule } from "./rules.ts";
@@ -36,7 +36,7 @@ export const buttonWidget = defineWidget({
       y: rect.y + (rect.height - m.textSize) / 2,
       width: Math.max(0, rect.width - m.padX * 2),
       size: m.textSize,
-      color: w.textColor ?? textColorsOn(w.fillColor).text,
+      color: textOn(w.textColor, w.fillColor),
       align: "center",
     });
   },

@@ -20,7 +20,7 @@ export function SearchHeader(props: {
       <label
         class={cn(
           INPUT_BOX,
-          "flex-1 cursor-text gap-2 rounded-[2px] px-1.5 hover:bg-surface-hover hover:text-neutral-200 focus-within:bg-surface-hover focus-within:text-white",
+          "flex-1 cursor-text gap-2 rounded-[2px] px-1.5 hover:bg-surface-hover hover:text-neutral-200 focus-within:bg-surface-hover focus-within:text-neutral-50",
         )}
       >
         <Icon icon={SearchIcon} />

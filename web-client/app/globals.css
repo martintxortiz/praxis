@@ -1,26 +1,38 @@
 @import "tailwindcss";
 
+/* The dark theme. Each theme is checked by app/theme.test.mjs. A higher neutral number is closer to the background in every theme. */
 @theme {
   --color-surface: #101010;
-  --color-surface-hover: #1e1e1e;
-  --color-surface-active: #272727;
-  --color-surface-control: #303030;
-  --color-surface-raised: #383838;
-  --color-surface-raised-hover: #575757;
-  --color-surface-dialog: #242424;
-  --color-surface-section: #292929;
-  --color-field: #151515;
+  --color-surface-hover: #222222;
+  --color-surface-active: #2c2c2c;
+  --color-surface-control: #353535;
+  --color-surface-raised: #3c3c3c;
+  --color-surface-raised-hover: #5a5a5a;
+  --color-surface-dialog: #262626;
+  --color-surface-section: #343434;
+  --color-popup: #2e2e2e;
+  --color-popup-hover: #4a4a4a;
+  --color-field: #0f0f0f;
   --color-field-hover: #181818;
-  --color-line-subtle: #242424;
-  --color-line: #303030;
+  --color-line-subtle: #2e2e2e;
+  --color-line: #3a3a3a;
+  /* The edge of everything that floats above the page. */
+  --color-line-strong: #5c5c5c;
+  --color-shade: #00000080;
   --color-accent: #325dcd;
   /* Focus outlines and text need more contrast than the accent has: 3:1 for lines and 4.5:1 for text. */
   --color-accent-light: #6b9bff;
-  --color-neutral-500: #8e8e8e;
-  --color-danger: #f84d4d;
+  --color-neutral-50: #ffffff;
+  --color-neutral-100: #f5f5f5;
+  --color-neutral-200: #e5e5e5;
+  --color-neutral-300: #d4d4d4;
+  --color-neutral-400: #a6a6a6;
+  --color-neutral-500: #939393;
+  --color-neutral-600: #7e7e7e;
+  --color-danger: #ff6464;
   --color-connected: #22c55e;
   --color-connecting: #facc15;
-  --color-disconnected: #ef4444;
+  --color-reading: #facc15;
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
@@ -32,40 +44,73 @@
   }
 }
 
-html[data-theme="high-contrast"] {
-  --color-surface: #000000;
-  --color-surface-hover: #101010;
-  --color-surface-active: #1b1b1b;
-  --color-surface-control: #252525;
-  --color-surface-raised: #2f2f2f;
-  --color-surface-raised-hover: #535353;
-  --color-surface-dialog: #171717;
-  --color-surface-section: #1d1d1d;
-  --color-field: #060606;
-  --color-field-hover: #090909;
-  --color-line-subtle: #171717;
-  --color-line: #252525;
-  --color-accent: #295ad9;
-  --color-danger: #ff4848;
-  --color-connected: #18d15c;
-  --color-connecting: #ffdb0a;
-  --color-disconnected: #ff3e3e;
+html {
+  color-scheme: dark;
 }
 
-html[data-theme="high-contrast"] body {
-  color: #ffffff;
+html[data-theme="darker"] {
+  --color-surface: #000000;
+  --color-surface-hover: #1a1a1a;
+  --color-surface-active: #262626;
+  --color-surface-control: #2e2e2e;
+  --color-surface-raised: #363636;
+  --color-surface-raised-hover: #565656;
+  --color-surface-dialog: #1c1c1c;
+  --color-surface-section: #2b2b2b;
+  --color-popup: #242424;
+  --color-popup-hover: #424242;
+  --color-field: #000000;
+  --color-field-hover: #0a0a0a;
+  --color-line-subtle: #2b2b2b;
+  --color-line: #363636;
+  --color-accent: #295ad9;
+  --color-connected: #18d15c;
+  --color-connecting: #ffdb0a;
+  --color-reading: #ffdb0a;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-surface: #ffffff;
+  --color-surface-hover: #eeeeee;
+  --color-surface-active: #e0e0e0;
+  --color-surface-control: #d4d4d4;
+  --color-surface-raised: #d0d0d0;
+  --color-surface-raised-hover: #b8b8b8;
+  --color-surface-dialog: #e8e8e8;
+  --color-surface-section: #d4d4d4;
+  --color-popup: #ffffff;
+  --color-popup-hover: #e0e0e0;
+  --color-field: #ffffff;
+  --color-field-hover: #f8f8f8;
+  --color-line-subtle: #d8d8d8;
+  --color-line: #c6c6c6;
+  --color-line-strong: #a0a0a0;
+  --color-shade: #00000033;
+  --color-accent-light: #2450b8;
+  --color-neutral-50: #000000;
+  --color-neutral-100: #171717;
+  --color-neutral-200: #262626;
+  --color-neutral-300: #404040;
+  --color-neutral-400: #4d4d4d;
+  --color-neutral-500: #5e5e5e;
+  --color-neutral-600: #747474;
+  --color-danger: #b91c1c;
+  --color-connected: #15803d;
+  --color-connecting: #a16207;
+  --color-reading: #7d5100;
 }
 
 body {
   background: var(--color-surface);
-  color: #ededed;
-  caret-color: #fff;
+  color: var(--color-neutral-100);
+  caret-color: var(--color-neutral-50);
 }
 
 @layer base {
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-neutral-700) transparent;
+    scrollbar-color: var(--color-neutral-600) transparent;
   }
 }
 
@@ -75,6 +120,7 @@ body {
 }
 
 .dockview-theme-dark.dockview-theme-praxis {
+  color-scheme: inherit;
   --dv-group-view-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-background-color: transparent;
   --dv-inactivegroup-visiblepanel-tab-background-color: transparent;

@@ -46,4 +46,4 @@ export const MenuItem = (props: { icon: IconShape; label: string; shortcut?: str
   </ContextMenu.Item>
 );
 
-export const MenuSeparator = () => <ContextMenu.Separator class="mx-1 my-1 h-px border-0 bg-white/10" />;
+export const MenuSeparator = () => <ContextMenu.Separator class="mx-1 my-1 h-px border-0 bg-line-strong" />;

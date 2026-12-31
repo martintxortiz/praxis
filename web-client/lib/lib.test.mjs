@@ -137,11 +137,12 @@ test("without a browser, nothing is kept", async () => {
 });
 
 test("theme selection updates storage, the document attribute, and the canvas palette", async (t) => {
-  assert.equal(parseTheme("high-contrast"), "high-contrast");
-  assert.equal(parseTheme("unknown"), "default");
-  assert.equal(canvasColors("default").surface, "#101010");
-  assert.equal(canvasColors("high-contrast").surface, "#000000");
-  assert.equal(canvasColors("high-contrast").card, "#101010");
+  assert.equal(parseTheme("light"), "light");
+  assert.equal(parseTheme("unknown"), "dark");
+  assert.equal(parseTheme("high-contrast"), "darker", "the old name still works");
+  assert.equal(canvasColors("light").surface, "#ffffff");
+  assert.equal(canvasColors("dark").surface, "#101010");
+  assert.equal(canvasColors("darker").surface, "#000000");
 
   const dataset = {};
   const previousDocument = globalThis.document;
@@ -155,18 +156,18 @@ test("theme selection updates storage, the document attribute, and the canvas pa
   const seen = [];
   const stop = module.subscribeTheme(() => seen.push(module.readTheme()));
 
-  module.setTheme("high-contrast");
-  assert.equal(dataset.theme, "high-contrast");
-  assert.equal(values.get(module.THEME_KEY), '"high-contrast"');
-  assert.equal(module.readTheme(), "high-contrast");
+  module.setTheme("light");
+  assert.equal(dataset.theme, "light");
+  assert.equal(values.get(module.THEME_KEY), '"light"');
+  assert.equal(module.readTheme(), "light");
 
-  module.setTheme("default");
+  module.setTheme("dark");
   assert.equal(dataset.theme, undefined);
   assert.equal(values.has(module.THEME_KEY), false);
 
-  changeInOtherTab(module.THEME_KEY, '"high-contrast"');
-  assert.equal(dataset.theme, "high-contrast");
-  assert.deepEqual(seen, ["high-contrast", "default", "high-contrast"]);
+  changeInOtherTab(module.THEME_KEY, '"darker"');
+  assert.equal(dataset.theme, "darker");
+  assert.deepEqual(seen, ["light", "dark", "darker"]);
   stop();
 });
 

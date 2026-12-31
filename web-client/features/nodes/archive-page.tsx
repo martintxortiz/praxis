@@ -10,9 +10,11 @@ import { ResetIcon, TrashCanIcon } from "@/components/ui/icons";
 import { LoadError, LoadingState } from "@/components/ui/status";
 import { DIALOG_FIELD } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
+import { loadJson, request } from "@/lib/api";
+import { createLoader } from "@/lib/follow";
 import type { Result } from "@/lib/result";
 import { formatCount, formatDay, isFiniteNumber, isRecord } from "@/lib/values";
-import { loadJson, patchNodes, request } from "./api";
+import { patchNodes } from "./api";
 import { describe, describeUsed, hasData, planDelete, planRestore, readArchive, type ArchivedNode } from "./archive";
 import { TREE_NAMES } from "./node";
 import { NODE_TREES, NODE_TYPES } from "./node-trees";
@@ -21,34 +23,18 @@ import { isPending, onNodesRefresh, refreshNodes, whilePending } from "./nodes";
 export const notRestoredToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t restore ${what}`, text: error });
 
 export function ArchivePage() {
-  const [archive, setArchive] = createSignal<Result<readonly ArchivedNode[]>>();
   const [prefs, setPrefs] = createSignal(NO_PREFS);
   const [selected, setSelected] = createSignal<readonly TreeNode[]>([]);
   const [dialog, open] = createDialog<{ readonly nodes: readonly ArchivedNode[]; readonly ids: readonly string[] }>();
-  let isLeft = false;
-  let generation = 0;
-  const load = async () => {
-    const current = ++generation;
-    const loaded = await loadJson("/archive", readArchive);
-    if (isLeft || current !== generation) return;
-    if (loaded.ok && !untrack(archive)) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
-    setArchive(loaded);
-  };
-  void load();
-  const stop = onNodesRefresh(load);
-  onCleanup(() => {
-    isLeft = true;
-    stop();
-  });
+  const { data: nodes, error: failure, reload: load } = createLoader(
+    () => loadJson("/archive", readArchive),
+    (loaded, previous) => {
+      if (loaded.ok && !previous) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
+    },
+  );
+  onCleanup(onNodesRefresh(load));
 
-  const nodes = () => {
-    const loaded = archive();
-    return loaded?.ok ? loaded.value : null;
-  };
-  const problem = () => {
-    const loaded = archive();
-    return loaded && !loaded.ok ? loaded.error : null;
-  };
+  const problem = () => failure()?.error ?? null;
 
   const tree = createMemo(() => {
     const all = nodes() ?? [];

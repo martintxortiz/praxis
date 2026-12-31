@@ -116,3 +116,32 @@ export function formatBytes(bytes: number): string {
   const power = Math.min(units.length - 1, Math.floor(Math.log10(Math.max(1, bytes)) / 3));
   return `${(bytes / 1000 ** power).toFixed(power > 0 ? 1 : 0)} ${units[power]}`;
 }
+
+export function defineDragData<T>(mimeType: string, read: (raw: unknown) => T | null) {
+  const isIn = (transfer: DataTransfer) => transfer.types.includes(mimeType);
+  let dragged: T | null = null;
+  const forget = () => (dragged = null);
+  return {
+    write(transfer: DataTransfer, data: T) {
+      transfer.setData(mimeType, JSON.stringify(data));
+      dragged = data;
+      if (typeof window !== "undefined") window.addEventListener("dragend", forget, { once: true });
+    },
+    isIn,
+    // Until the drop, the browser hides what is dragged. Only the window that started the drag knows it.
+    peek: (transfer: DataTransfer) => (isIn(transfer) ? dragged : null),
+    read(transfer: DataTransfer) {
+      forget();
+      return read(parseJson(transfer.getData(mimeType)));
+    },
+  };
+}
+
+export const lineHeightOf = ({ deltaMode }: WheelEvent) =>
+  deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
+
+// Browsers turn the wheel sideways while Shift is held.
+export function wheelZoomFactor(wheel: WheelEvent, perPixel = 0.002): number {
+  const delta = wheel.shiftKey && wheel.deltaY === 0 ? wheel.deltaX : wheel.deltaY;
+  return Math.exp(clamp(delta * lineHeightOf(wheel), -300, 300) * perPixel);
+}

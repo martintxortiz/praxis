@@ -94,9 +94,9 @@ export function FolderPicker(props: { root: RootFolder; value: string; excludedI
           class={cn(
             TREE_ROW,
             isSelected()
-              ? "bg-surface-active text-white"
+              ? "bg-surface-active text-neutral-50"
               : isHighlighted()
-                ? "text-white hover:bg-surface-hover"
+                ? "text-neutral-50 hover:bg-surface-hover"
                 : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
           )}
           style={{ "padding-left": `${indent()}px` }}
@@ -111,13 +111,13 @@ export function FolderPicker(props: { root: RootFolder; value: string; excludedI
                 }}
                 class={cn(
                   "relative flex h-6.5 w-4 items-center before:absolute before:-inset-x-1 before:inset-y-0",
-                  isHighlighted() ? "text-white" : "text-neutral-500 hover:text-neutral-200",
+                  isHighlighted() ? "text-neutral-50" : "text-neutral-500 hover:text-neutral-200",
                 )}
               >
                 <Icon icon={ChevronRightIcon} class={cn(isOpen() && "rotate-90")} />
               </span>
             </Show>
-            <Icon icon={FolderIcon} class={isHighlighted() ? "text-white" : "text-neutral-400"} />
+            <Icon icon={FolderIcon} class={isHighlighted() ? "text-neutral-50" : "text-neutral-400"} />
           </span>
           <OverflowText>{row.folder.name}</OverflowText>
         </div>

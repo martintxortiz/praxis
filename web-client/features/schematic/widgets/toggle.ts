@@ -1,8 +1,8 @@
 import { text } from "../model/fields.ts";
 import type { Rect } from "../model/geometry.ts";
-import { canvasColors } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
-import { cardMetrics, cardWidth, drawCard, gridHeight, keepAboveMinimum, scaled, textColorsOn, titledCardFields, type TitledCardShape } from "./card.ts";
+import { canvasColors } from "../model/style.ts";
+import { cardMetrics, cardWidth, colorsOn, drawCard, gridHeight, keepAboveMinimum, scaled, titledCardFields, type TitledCardShape } from "./card.ts";
 import { commandFields, reportedState } from "./command.ts";
 import { defineWidget } from "./definition.ts";
 import { activeRule, rulesField } from "./rules.ts";
@@ -35,11 +35,12 @@ export const toggleWidget = defineWidget({
 
   draw(painter, w, rect) {
     const colors = canvasColors();
+    const onFill = colorsOn(w.fillColor);
     drawCard(painter, w, rect);
     const m = toggleMetrics(w);
     const { track, left, right } = toggleLayout(w, rect);
     if (w.showLabel) {
-      painter.text(w.label, { x: track.x, y: rect.y + m.padY, width: track.width, size: m.titleSize, color: colors.title });
+      painter.text(w.label, { x: track.x, y: rect.y + m.padY, width: track.width, size: m.titleSize, color: onFill.title });
     }
     if (track.width <= 0 || track.height <= 0) return;
 
@@ -58,7 +59,7 @@ export const toggleWidget = defineWidget({
         y: half.y + (half.height - m.optionSize) / 2,
         width: Math.max(0, half.width - m.optionPad),
         size: m.optionSize,
-        color: value !== state ? colors.muted : activeColor ? textColorsOn(activeColor).text : colors.text,
+        color: value !== state ? (w.showLabel ? colors : onFill).muted : activeColor ? colorsOn(activeColor).text : colors.text,
         align: "center",
       });
     }

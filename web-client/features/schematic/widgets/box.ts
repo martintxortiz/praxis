@@ -4,7 +4,8 @@ import { shown } from "../../channels/shown.ts";
 import { formatTelemetry } from "../../channels/telemetry.ts";
 import { color, flag, number } from "../model/fields.ts";
 import { growRect, pointInRect, type Point, type Rect } from "../model/geometry.ts";
-import { COLORS, CORNER_RADIUS, LIMITS, canvasColors } from "../model/style.ts";
+import { COLORS, CORNER_RADIUS, LIMITS } from "../model/style.ts";
+import { cardFill, colorsOn, strokeOf } from "./card.ts";
 import { labelFields, outsideLabel } from "./outside-label.ts";
 import { defineWidget } from "./definition.ts";
 import { rulesField, withRule } from "./rules.ts";
@@ -38,7 +39,7 @@ export const boxWidget = defineWidget({
 
   draw(painter, widget, rect) {
     const w = withRule(widget);
-    if (w.fillColor) painter.fillRect(rect, w.borderRadius, w.fillColor);
+    if (w.fillColor) painter.fillRect(rect, w.borderRadius, cardFill(w.fillColor));
     const level = w.channel ? levelOf(shown.latest(w.channel), w.minValue, w.maxValue) : 0;
     if (level) {
       const height = w.strokeWidth + Math.max(0, rect.height - w.strokeWidth * 2) * level;
@@ -51,10 +52,10 @@ export const boxWidget = defineWidget({
       ctx.fillRect(rect.x, rect.y + rect.height - height, rect.width, height);
       ctx.restore();
     }
-    painter.strokeRect(rect, w.borderRadius, w.strokeWidth, w.strokeColor);
+    painter.strokeRect(rect, w.borderRadius, w.strokeWidth, strokeOf(w));
     if (level === null) {
       const y = rect.y + (rect.height - NO_VALUE_SIZE) / 2;
-      painter.text(formatTelemetry(null), { x: rect.x, y, width: rect.width, size: NO_VALUE_SIZE, color: canvasColors().muted, align: "center" });
+      painter.text(formatTelemetry(null), { x: rect.x, y, width: rect.width, size: NO_VALUE_SIZE, color: colorsOn(w.fillColor ?? COLORS.card).muted, align: "center" });
     }
   },
   outsideLabel,

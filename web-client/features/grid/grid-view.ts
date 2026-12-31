@@ -286,8 +286,15 @@ export class GridView implements EditorView {
     if (!tile || !widget) return;
     tile.pointer = pointer;
     const isPressable = pointer !== null && !this.editor.getState().isEditing && tile.controlAt(widget, pointer) !== undefined;
-    this.pointed = pointer && !isPressable ? { id, point: pointer } : null;
-    if (!this.pointed) timeline.point(null);
+    if (pointer === null) {
+      if (this.pointed?.id === id) {
+        this.pointed = null;
+        timeline.point(null);
+      }
+    } else {
+      this.pointed = isPressable ? null : { id, point: pointer };
+      if (!this.pointed) timeline.point(null);
+    }
     const hasTool = this.pointed !== null && this.chartTime.toolOf(id) !== null;
     tile.canvas.style.cursor = isPressable ? "pointer" : hasTool ? "crosshair" : "";
     this.redraw();

@@ -45,7 +45,7 @@ export function SelectControl<T extends string>(
         }}
         class={cn(
           FOCUS_RING,
-          "flex h-7 w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-2 text-[13px] text-neutral-100 disabled:cursor-not-allowed disabled:opacity-60",
+          "flex h-7 w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-2 text-[13px] text-neutral-100 disabled:cursor-not-allowed disabled:opacity-65",
           props.surface ?? PANEL_FIELD,
         )}
       >
@@ -198,7 +198,7 @@ function OptionList<T extends string>(props: ListProps<T> & { onChoose: (option?
                 >
                   <span class="flex min-w-0 items-center gap-2">
                     <Show when={option.icon}>{(icon) => <Icon icon={icon()} class={option.iconClass ?? POPUP_ICON} />}</Show>
-                    <OverflowText class={option.labelClass}>{option.label}</OverflowText>
+                    <OverflowText class={cn(option.labelClass, "group-data-[highlighted]:text-neutral-100")}>{option.label}</OverflowText>
                   </span>
                   <Show when={option.value === props.value}>
                     <Icon icon={CheckmarkIcon} class="text-neutral-100" />

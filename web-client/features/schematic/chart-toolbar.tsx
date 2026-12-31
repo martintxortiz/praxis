@@ -25,7 +25,7 @@ export function ChartToolbar(props: {
   };
   const quiet = "bg-surface-hover aria-[pressed=false]:not-group-hover/chart:not-group-focus-within/tools:opacity-0";
   return (
-    <div class="group/tools absolute top-0.5 right-0.5 z-10 flex [--color-accent-light:white]">
+    <div class="group/tools absolute top-0.5 right-0.5 z-10 flex [--color-accent-light:var(--color-neutral-50)]">
       <Show when={props.onLegend}>
         {(onLegend) => (
           <IconButton

@@ -1,9 +1,10 @@
+import { readableOn } from "../../../lib/color.ts";
 import { choice, text } from "../model/fields.ts";
 import { centerOf, type Point, type Rect } from "../model/geometry.ts";
 import { HALF_STEP, upToStep } from "../model/steps.ts";
 import { canvasColors, type SizePreset } from "../model/style.ts";
 import { fontMetrics, textWidth, truncate } from "../model/text.ts";
-import { cardMetrics, cardWidth, drawCard, gridHeight, keepAboveMinimum, scaled, titledCardFields, type TitledCardShape } from "./card.ts";
+import { cardMetrics, cardWidth, colorsOn, drawCard, gridHeight, keepAboveMinimum, scaled, titledCardFields, type TitledCardShape } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 import type { Painter } from "./painter.ts";
 
@@ -40,7 +41,7 @@ export const sequenceWidget = defineWidget({
   afterEdit: (before, after) => keepAboveMinimum(before, after, minSizeOf),
 
   draw(painter, w, rect) {
-    const colors = canvasColors();
+    const colors = colorsOn(w.fillColor);
     drawCard(painter, w, rect);
     const m = sequenceMetrics(w.size);
     const buttons = buttonRects(w.size, rect);
@@ -70,7 +71,7 @@ export const sequenceWidget = defineWidget({
     for (const button of buttons) {
       const isActive = button.state === w.state;
       painter.fillRect(button.rect, Math.min(w.borderRadius, button.rect.width / 2), isActive ? SEQUENCE_COLORS[button.state] : colors.sequenceIdle);
-      drawButtonIcon(painter, button.state, button.rect, isActive ? "#ffffff" : colors.muted);
+      drawButtonIcon(painter, button.state, button.rect, isActive ? readableOn(SEQUENCE_COLORS[button.state]) : canvasColors().muted);
     }
   },
 

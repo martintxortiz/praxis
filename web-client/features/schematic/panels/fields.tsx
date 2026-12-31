@@ -7,9 +7,12 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { CheckboxControl, FieldRow, SegmentedControl, type Option } from "@/components/ui/form-controls";
 import { BARE_INPUT, FOCUS_RING, INPUT, INPUT_BOX, PANEL_FIELD } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
+import { follow } from "@/lib/follow";
 import { holdInteraction } from "@/lib/interaction";
+import { readTheme, subscribeTheme } from "@/lib/theme";
 import { parseNumber } from "@/lib/values";
 import { CLICK_TOLERANCE, horizontalEdgeAt, trackDrag } from "../canvas/drag";
+import { themeColor } from "../model/style";
 
 interface FieldProps<T> {
   readonly label: string;
@@ -85,18 +88,25 @@ export function ColorRow(props: {
   onChange: (values: readonly string[]) => void;
 }) {
   const id = createUniqueId();
+  const theme = follow(subscribeTheme, readTheme);
+  // The field shows the color that the theme draws for the default one.
+  const fallback = createMemo(() => (theme(), themeColor(props.fallback, props.fallback)));
+  const value = () => {
+    const color = commonValue(props.values);
+    return color === props.fallback ? fallback() : color;
+  };
   let valuesBefore: readonly (string | null)[] = [];
   return (
     <FieldRow label={props.label} id={id}>
       <ColorField
         id={id}
         label={props.label}
-        value={commonValue(props.values)}
-        fallback={props.fallback}
+        value={value()}
+        fallback={fallback()}
         canClear={props.canClear ?? false}
         emptyText={props.emptyText}
         onOpen={() => (valuesBefore = props.values)}
-        onChange={(color) => props.onChange(props.values.map(() => color))}
+        onChange={(color) => props.onChange(props.values.map(() => (color === fallback() ? props.fallback : color)))}
         onCancel={() => props.onChange(valuesBefore.map((color) => color ?? ""))}
       />
     </FieldRow>

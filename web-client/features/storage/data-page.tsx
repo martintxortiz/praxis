@@ -9,38 +9,33 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
 import { DIALOG_INPUT, LIST_ROW } from "@/components/ui/styles";
-import { loadJson, request } from "@/features/nodes/api";
+import { loadJson, request } from "@/lib/api";
+import { createLoader } from "@/lib/follow";
 import type { Result } from "@/lib/result";
 import { formatBytes } from "@/lib/values";
-import { describe, OTHER_COLOR, readStoredData, segmentsOf, totalBytes, withColors, type Source, type StoredData } from "./data";
+import { describe, OTHER_COLOR, readStoredData, segmentsOf, totalBytes, withColors, type Source } from "./data";
 
 const REFRESH_MS = 1000;
 const NO_COLORS: ReadonlyMap<string, string> = new Map();
 
 export function DataPage() {
-  const [data, setData] = createSignal<Result<StoredData>>();
   const [colors, setColors] = createSignal(NO_COLORS);
   const [dialog, open] = createDialog<Source | null>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let isLeft = false;
-  let generation = 0;
-  const load = async () => {
-    const current = ++generation;
-    clearTimeout(timer);
-    const result = await loadJson("/data", readStoredData);
-    if (isLeft || current !== generation) return;
-    clearTimeout(timer);
-    setData(result);
-    if (!result.ok) return;
-    const { sources, isBusy } = result.value;
-    if (sources) setColors((current) => withColors(current, sources));
-    if (isBusy) timer = setTimeout(() => void load(), REFRESH_MS);
-  };
-  void load();
-  onCleanup(() => {
-    isLeft = true;
-    clearTimeout(timer);
-  });
+  const { data, error: problem, reload: load } = createLoader(
+    () => {
+      clearTimeout(timer);
+      return loadJson("/data", readStoredData);
+    },
+    (result) => {
+      clearTimeout(timer);
+      if (!result.ok) return;
+      const { sources, isBusy } = result.value;
+      if (sources) setColors((current) => withColors(current, sources));
+      if (isBusy) timer = setTimeout(() => void load(), REFRESH_MS);
+    },
+  );
+  onCleanup(() => clearTimeout(timer));
 
   const remove = async (source: Source | null): Promise<Result<unknown>> => {
     const result = await request(source ? `/data/${encodeURIComponent(source.device)}` : "/data", "DELETE");
@@ -48,14 +43,7 @@ export function DataPage() {
     return result;
   };
 
-  const sources = () => {
-    const loaded = data();
-    return loaded?.ok ? loaded.value.sources : null;
-  };
-  const problem = () => {
-    const loaded = data();
-    return loaded && !loaded.ok ? loaded : null;
-  };
+  const sources = () => data()?.sources ?? null;
   return (
     <PageFrame>
       <Switch fallback={<LoadingState label="Measuring the recorded data" />}>
