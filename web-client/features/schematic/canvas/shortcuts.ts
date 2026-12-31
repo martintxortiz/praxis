@@ -36,7 +36,8 @@ export function shortcutFor(view: CanvasView, e: KeyboardEvent): Action | undefi
 
 export function editorShortcut(editor: SchematicEditor, e: KeyboardEvent): Action | undefined {
   if (e.defaultPrevented) return undefined;
-  if (e.code === "Escape") return isIn(e, IGNORED_BY_ESCAPE) ? undefined : () => editor.select(new Set());
+  // An open popup closes first, also when the focus is not in it.
+  if (e.code === "Escape") return isIn(e, IGNORED_BY_ESCAPE) || document.querySelector(POPUPS) ? undefined : () => editor.select(new Set());
   if (isIn(e, IGNORED)) return undefined;
   const key = e.key.toLowerCase();
   if (key === "e" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) return () => editor.toggleEditing();

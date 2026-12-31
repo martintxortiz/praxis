@@ -49,17 +49,17 @@ import { CurveSections } from "./curve-sections";
 import { ChannelSelect } from "./channel-select";
 import { PropertySection } from "./property-section";
 import { RuleSections, strokeName } from "./rule-sections";
-import { CheckboxRow, ChoiceRow, ColorRow, NumberRow, TextRow, commonValue } from "./fields";
+import { AutoNumberRow, CheckboxRow, ChoiceRow, ColorRow, NumberRow, TextRow, commonValue } from "./fields";
 import {
   ACTUATIONS,
   ARROWS,
   LABEL_POSITIONS,
   LABEL_SHAPES,
+  LEGEND_POSITIONS,
   LINE_STYLES,
   SEQUENCE_STATES,
   SIZES,
   TEXT_ALIGNMENTS,
-  VALUE_RANGES,
   labelSizeFor,
 } from "./options";
 import { TimeAxisRows } from "./time-axis-rows";
@@ -69,15 +69,15 @@ const readCollapsed = (raw: unknown): ReadonlySet<string> =>
   new Set(Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : []);
 const saveCollapsed = (closed: ReadonlySet<string>) => void writeStored(COLLAPSED_KEY, [...closed]);
 
-// Opens a collapsed section before focusing a field inside it.
-export function openPropertySection(name: string) {
+// Opens the section with the label of a widget, so that its field can take the focus.
+export function openLabelSection() {
   const closed = readCollapsed(readStored(COLLAPSED_KEY));
-  if (!closed.has(name)) return;
-  saveCollapsed(toggled(closed, name));
+  const next = new Set([...closed].filter((name) => name !== "Label" && name !== "General"));
+  if (next.size < closed.size) saveCollapsed(next);
 }
 
 // Every selection has its sections in this order: what it is called, what it shows, how it looks and where it is.
-type SectionName = "Label" | "Data" | "Curves" | "Time axis" | "Value axis" | "Level" | "Appearance" | "Rules" | "Layout";
+type SectionName = "Label" | "General" | "Legend" | "X-axis" | "Y-axis" | "Series" | "Data" | "Level" | "Appearance" | "Rules" | "Layout";
 
 const sendsCommand = (item: SchematicItem) => "command" in item && (item.kind !== "symbol" || isValve(item));
 
@@ -87,11 +87,13 @@ function sectionsOf(editor: SchematicEditor, items: readonly SchematicItem[]): r
   const widgets = items.filter((item) => item.kind !== "connection");
   const hasChannel = items.some((item) => "channel" in item && item.channel !== "");
   const isShown: Record<SectionName, boolean> = {
-    Label: true,
+    Label: !allAre("chart"),
+    General: allAre("chart"),
+    Legend: allAre("chart"),
+    "X-axis": allAre("chart"),
+    "Y-axis": allAre("chart"),
+    Series: allAre("chart"),
     Data: allHave("channel") || allAre("sequence"),
-    Curves: allAre("chart"),
-    "Time axis": allAre("chart"),
-    "Value axis": allAre("chart"),
     Level: allAre("box") && hasChannel,
     Appearance: true,
     Rules: allHave("rules") && hasChannel,
@@ -167,7 +169,13 @@ function titleOf(items: readonly SchematicItem[]): string {
   return isNamed ? `${items.length} ${name}s` : `${items.length} selected`;
 }
 
-const timeWindowOf = ({ timeWindow, timeRange, startTime, endTime }: TimeWindow): TimeWindow => ({ timeWindow, timeRange, startTime, endTime });
+const timeWindowOf = ({ timeWindow, timeRange, playhead, startTime, endTime }: TimeWindow): TimeWindow => ({
+  timeWindow,
+  timeRange,
+  playhead,
+  startTime,
+  endTime,
+});
 
 const mediumLabelSize = (item: SchematicItem) => (item.kind === "connection" ? connectionFields : labelFields).labelSize.fallback;
 
@@ -267,6 +275,41 @@ function Properties(props: {
 
   return (
     <div class="flex flex-col gap-px [&_.grid>label]:text-neutral-400">
+      <Section name="General">
+        <TextRow isLabelField label="Title" values={valuesOf("label")} placeholder={labelPlaceholder()} onChange={setLabels} />
+        <CheckboxRow label="Show title" {...bind("showLabel")} />
+        {/* A fixed chart always shows its own time. */}
+        <Show when={!valuesOf("timeWindow").includes("fixed")}>
+          <CheckboxRow
+            label="Sync charts"
+            values={valuesOf("hasFixedTime").map((isAlone) => !isAlone)}
+            onChange={(isSynced) => editor.edit({ hasFixedTime: !isSynced })}
+          />
+        </Show>
+      </Section>
+
+      <Section name="Legend">
+        <CheckboxRow label="Show legend" {...bind("showLegend")} />
+        <CheckboxRow label="Show values" {...bind("showValues")} />
+        <ChoiceRow label="Position" options={LEGEND_POSITIONS} {...bind("legendPosition")} />
+      </Section>
+
+      <Section name="X-axis">
+        <TimeAxisRows
+          values={props.items.flatMap((item) => (item.kind === "chart" ? [timeWindowOf(item)] : []))}
+          onChange={(windows) => editEach(props.items, windows)}
+        />
+      </Section>
+
+      <Section name="Y-axis">
+        <AutoNumberRow label="Min" unit={chartUnit()} {...bindEach("yMin")} />
+        <AutoNumberRow label="Max" unit={chartUnit()} {...bindEach("yMax")} />
+      </Section>
+
+      <Show when={props.sections.includes("Series")}>
+        <CurveSections {...listProps("Series")} {...bindEach("curves")} />
+      </Show>
+
       <Section name="Label">
         <TextRow isLabelField label="Text" values={valuesOf("label")} placeholder={labelPlaceholder()} onChange={setLabels} />
         <Show when={allAre("sequence")}>
@@ -312,33 +355,6 @@ function Properties(props: {
         </Show>
       </Section>
 
-      <Show when={props.sections.includes("Curves")}>
-        <CurveSections {...listProps("Curves")} {...bindEach("curves")} />
-      </Show>
-
-      <Section name="Time axis">
-        <TimeAxisRows
-          values={props.items.flatMap((item) => (item.kind === "chart" ? [timeWindowOf(item)] : []))}
-          onChange={(windows) => editEach(props.items, windows)}
-        />
-        {/* A fixed axis has nothing to zoom. */}
-        <Show when={!valuesOf("timeWindow").includes("fixed")}>
-          <CheckboxRow
-            label="Sync zoom"
-            values={valuesOf("hasFixedTime").map((isAlone) => !isAlone)}
-            onChange={(isSynced) => editor.edit({ hasFixedTime: !isSynced })}
-          />
-        </Show>
-      </Section>
-
-      <Section name="Value axis">
-        <ChoiceRow label="Range" options={VALUE_RANGES} {...bind("valueScale")} />
-        <Show when={commonValue(valuesOf("valueScale")) === "fixed"}>
-          <NumberRow label="Min" unit={chartUnit()} fastStep={10} {...bindEach("minValue")} />
-          <NumberRow label="Max" unit={chartUnit()} fastStep={10} {...bindEach("maxValue")} />
-        </Show>
-      </Section>
-
       <Section name="Level">
         <NumberRow label="Min" unit={levelUnit()} fastStep={10} {...bindEach("minValue")} />
         <NumberRow label="Max" unit={levelUnit()} fastStep={10} {...bindEach("maxValue")} />
@@ -377,9 +393,6 @@ function Properties(props: {
         <Show when={allAre("connection")}>
           <ChoiceRow label="Line style" options={LINE_STYLES} {...bind("lineStyle")} />
           <ChoiceRow label="Arrows" options={ARROWS} {...bind("arrow")} />
-        </Show>
-        <Show when={allAre("chart")}>
-          <CheckboxRow label="Legend" {...bind("showLegend")} />
         </Show>
       </Section>
 

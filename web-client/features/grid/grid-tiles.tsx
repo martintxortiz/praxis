@@ -7,6 +7,7 @@ import { ariaPressed, createReadingsTick, Readings } from "@/features/schematic/
 import { EditMenu } from "@/features/schematic/canvas/canvas-menu";
 import { createEnableEditDialog } from "@/features/schematic/canvas/enable-edit-dialog";
 import { editorState } from "@/features/schematic/editor-state";
+import { ChartToolbar } from "@/features/schematic/chart-toolbar";
 import type { Widget } from "@/features/schematic/widgets/registry";
 import { toggled } from "@/lib/values";
 import { tileTitle, type GridView } from "./grid-view";
@@ -137,6 +138,10 @@ function Tile(props: { id: string; view: GridView; isEditing: boolean }) {
   let canvas: HTMLCanvasElement | undefined;
   const widget = editorState(view.editor, ({ document }) => document.widgets.find((other) => other.id === id));
   const isSelected = editorState(view.editor, ({ selectedIds }) => selectedIds.has(id));
+  const chart = () => {
+    const current = widget();
+    return current?.kind === "chart" && !props.isEditing ? current : undefined;
+  };
   const title = () => {
     const current = widget();
     return current && tileTitle(current);
@@ -144,7 +149,7 @@ function Tile(props: { id: string; view: GridView; isEditing: boolean }) {
   onSettled(() => (canvas ? view.mountTile(id, canvas) : undefined));
 
   return (
-    <div data-tile={id} class="relative h-full w-full select-none">
+    <div data-tile={id} class="group/chart relative h-full w-full select-none">
       <canvas
         ref={(element) => (canvas = element)}
         role="group"
@@ -152,9 +157,9 @@ function Tile(props: { id: string; view: GridView; isEditing: boolean }) {
         onMouseMove={({ offsetX: x, offsetY: y }) => view.movePointer(id, { x, y })}
         onMouseLeave={() => view.movePointer(id, null)}
         onMouseDown={(e) => view.startDrag(id, e)}
-        onDblClick={() => view.doubleClick()}
-        onClick={({ target, currentTarget, offsetX: x, offsetY: y }) => {
-          if (target === currentTarget) view.click(id, { x, y });
+        onDblClick={() => view.doubleClick(id)}
+        onClick={({ target, currentTarget, offsetX: x, offsetY: y, detail }) => {
+          if (target === currentTarget) view.click(id, { x, y }, detail);
         }}
         class="absolute inset-0 h-full w-full"
       >
@@ -162,6 +167,16 @@ function Tile(props: { id: string; view: GridView; isEditing: boolean }) {
           {(widget) => <TileContents view={view} widget={widget()} isEditing={props.isEditing} isSelected={isSelected()} />}
         </Show>
       </canvas>
+      <Show when={chart()}>
+        {(chart) => (
+          <ChartToolbar
+            chart={chart()}
+            chartTime={view.chartTime}
+            gestures={view.gestures}
+            onLegend={(showLegend) => view.editor.edit({ showLegend }, new Set([id]))}
+          />
+        )}
+      </Show>
       <Show when={isSelected()}>
         <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-accent" />
       </Show>

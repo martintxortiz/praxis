@@ -30,6 +30,12 @@ export const number = (fallback: number, [min, max]: readonly [number, number], 
   read: (raw) => (isFiniteNumber(raw) ? roundTo(clamp(raw, min, max), decimals) : undefined),
 });
 
+// Null means that the user has not set it.
+export const optionalNumber = ([min, max]: readonly [number, number], decimals = 0): Field<number | null> => ({
+  fallback: null,
+  read: (raw) => (raw === null ? null : isFiniteNumber(raw) ? roundTo(clamp(raw, min, max), decimals) : undefined),
+});
+
 export const color = <T extends string | null>(fallback: T): Field<string | T> => ({
   fallback,
   read: (raw) => {

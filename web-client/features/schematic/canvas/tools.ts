@@ -43,10 +43,10 @@ function snapReach({ guides, viewport }: CanvasView, axis?: Axis): number {
   return (isLinedUp ? SCREEN.alignHold : SCREEN.alignSnap) / viewport.scale;
 }
 
-function startPan(view: CanvasView, start: PointerInput, click?: () => void) {
+function startPan(view: CanvasView, start: PointerInput, click?: () => void, cursor = click ? "pointer" : "grabbing") {
   let last = start;
   view.startDrag(start, {
-    cursor: click ? "pointer" : "grabbing",
+    cursor,
     keepsView: true,
     move(pointer) {
       const { x, y } = view.viewport;
@@ -79,7 +79,11 @@ export function press(view: CanvasView, start: PointerInput & { readonly button:
   if (start.button === 0) view.chartTime.stopMeasuring();
   if (start.button === 1) startPan(view, start);
   else if (start.button !== 0 || startMeasuring(view, start)) return;
-  else if (view.isPanning) startPan(view, start, view.clickActionAt(start) ?? undefined);
+  else if (view.isPanning) {
+    const control = view.clickActionAt(start);
+    if (control) startPan(view, start, control);
+    else startPan(view, start, view.seekActionAt(start) ?? undefined, "grabbing");
+  }
   else if (view.hover) pressTarget(view, start, view.hover.target);
 }
 

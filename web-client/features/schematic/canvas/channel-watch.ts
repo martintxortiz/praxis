@@ -1,7 +1,7 @@
 import { channelHistory } from "../../channels/history.ts";
 import { shown } from "../../channels/shown.ts";
 import { timeline } from "../../timeline/timeline.ts";
-import { fixedSpan, isOpen, openRange } from "../widgets/chart-time.ts";
+import type { TimedChart } from "../widgets/chart-time.ts";
 import type { Widget } from "../widgets/registry.ts";
 import { sourcesOf, staleMs } from "../widgets/source.ts";
 
@@ -17,7 +17,8 @@ export class ChannelWatch {
     if (timeline.isLive) this.redraw();
   };
 
-  update(widgets: readonly Widget[], liveRanges: readonly number[] = []) {
+  // `lengthsOf` tells which lengths of live samples a chart needs.
+  update(widgets: readonly Widget[], lengthsOf: (chart: TimedChart) => readonly number[] = () => []) {
     const wanted = new Map<string, () => () => void>();
     for (const w of widgets) {
       for (const source of sourcesOf(w)) {
@@ -25,9 +26,7 @@ export class ChannelWatch {
         // Charts use the same freshness check as values, even when their plot loads a different range.
         wanted.set(`${channel} stale ${source.staleAfter}`, () => shown.subscribe(channel, this.redraw, staleMs(source)));
         if (w.kind === "chart") {
-          const span = fixedSpan(w);
-          const sliding = [w.timeRange * 1000, ...(w.hasFixedTime ? [] : liveRanges)];
-          for (const range of !span ? sliding : isOpen(span) ? [openRange(span)] : []) {
+          for (const range of lengthsOf(w)) {
             wanted.set(`${channel} ${range}`, () => channelHistory.subscribe(channel, range, this.redrawLive));
           }
         }

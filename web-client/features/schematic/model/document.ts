@@ -2,6 +2,7 @@ import type { SerializedDockview } from "dockview";
 import { clamp, isFiniteNumber, isRecord, isText, randomId, roundTo, uniqueById } from "../../../lib/values.ts";
 import { symbolLibrary } from "../symbols/library.ts";
 import { saveSymbol, stepFrame } from "../symbols/symbol.ts";
+import { readOldChart } from "../widgets/chart.ts";
 import { definitionOf, isWidgetKind, rectOf, type Widget, type WidgetKind } from "../widgets/registry.ts";
 import { symbolOf } from "../widgets/symbol.ts";
 import { areJoinable, connectionFields, connectionTest, dropBrokenConnections, isTap, type Connection, type ConnectionEnd } from "./connection.ts";
@@ -63,6 +64,7 @@ function readWidget(raw: unknown): Widget | null {
     embedded: symbol,
     curves: raw.curves ?? [raw],
     rotation: raw.rotation ?? (orientation === "vertical" ? 90 : 0),
+    ...(kind === "chart" && readOldChart(raw)),
   };
   const isSize = (value: unknown) => (isFiniteNumber(value) && value > 0 ? Math.min(value, LIMITS.widgetSize[1]) : undefined);
   const base = { id: raw.id, kind, x: readPosition(raw.x), y: readPosition(raw.y), width: isSize(raw.width), height: isSize(raw.height) };

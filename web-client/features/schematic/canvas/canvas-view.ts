@@ -91,6 +91,7 @@ export class CanvasView implements EditorView {
     const stopWatchingSymbols = symbolLibrary.subscribe(() => this.refresh());
     const stopWatchingTheme = subscribeTheme(() => this.redraw());
     const stopWatchingClock = clock.subscribe(() => this.redraw());
+    const stopWatchingPoint = timeline.onPoint(() => this.redraw());
     const stopWatchingGrid = snapToGrid.subscribe(() => this.updateHover());
     this.handleEditorChange();
     void loadFont().then(() => {
@@ -111,7 +112,7 @@ export class CanvasView implements EditorView {
       if (this.frame !== null) cancelAnimationFrame(this.frame);
       this.frame = null;
       this.channels.stop();
-      this.chartTime.reset();
+      stopWatchingPoint();
       this.chartTime.leave();
       this.editor.flush();
       this.canvas = null;
@@ -128,14 +129,14 @@ export class CanvasView implements EditorView {
     if (this.wasEditing && !isEditing) this.endDrag();
     if (this.wasEditing !== isEditing) this.updateHover();
     // In edit mode the charts look as they are saved.
-    if (isEditing) this.chartTime.reset();
+    if (isEditing) this.chartTime.resetAll();
     this.wasEditing = isEditing;
     this.watchChannels();
     this.redraw();
   }
 
   private watchChannels() {
-    this.channels.update(this.editor.getState().document.widgets, this.chartTime.liveRanges);
+    this.channels.update(this.editor.getState().document.widgets, this.chartTime.liveLengthsOf);
   }
 
   readonly redraw = () => {
@@ -297,6 +298,13 @@ export class CanvasView implements EditorView {
     return found ? () => this.pressControl(found.widgetId, found.control) : null;
   }
 
+  // A click on a chart shows that moment in the whole workspace.
+  seekActionAt(pointer: PointerInput): (() => void) | null {
+    if (this.editor.getState().isEditing || this.isSpaceHeld) return null;
+    const pointed = this.widgetUnder(this.toCanvas(pointer));
+    return pointed && this.chartTime.timeAt(pointed.id, pointed.point) !== null ? () => this.chartTime.seek(pointed.id, pointed.point) : null;
+  }
+
   pressControl(widgetId: string, control: Control) {
     if ("send" in control) this.send?.(control.send);
     else this.editor.edit(control.change, new Set([widgetId]));
@@ -313,6 +321,7 @@ export class CanvasView implements EditorView {
   movePointer(pointer: PointerInput | null) {
     this.pointer = pointer;
     this.updateHover();
+    if (!this.pointedWidget) timeline.point(null);
   }
 
   private updateHover() {
@@ -401,7 +410,7 @@ export class CanvasView implements EditorView {
   }
 
   private handleKey(e: KeyboardEvent) {
-    if (e.key === "Escape") this.chartTime.stopMeasuring();
+    if (e.key === "Escape") this.chartTime.escape();
     if (MODIFIERS.has(e.key)) {
       if (this.pointer) this.movePointer(pointerWithKeys(this.pointer, e));
     } else if (e.type === "keyup") {

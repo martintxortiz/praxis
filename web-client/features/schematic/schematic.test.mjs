@@ -199,22 +199,12 @@ test("a chart listens to the channel of every curve", (t) => {
   });
   let document = read([{ kind: "chart", id: "a", x: 0, y: 0, curves: [{ channel: "p" }, {}, { channel: "t" }] }]);
   const channels = new ChannelWatch(() => {});
-  channels.update(document.widgets);
+  const { liveLengthsOf } = new ChartTime(() => {});
+  channels.update(document.widgets, liveLengthsOf);
   assert.deepEqual([...listening], ["p", "t"]);
   document = patchDocument(document, new Set(["a"]), { curves: [{ channel: "t" }] });
-  channels.update(document.widgets);
+  channels.update(document.widgets, liveLengthsOf);
   assert.deepEqual([...listening], ["t"]);
-});
-
-test("a chart with a fixed time only listens to its own time range", (t) => {
-  const listening = [];
-  t.mock.method(channelHistory, "subscribe", (channel, range) => void listening.push([channel, range]));
-  const { widgets } = read([
-    { kind: "chart", id: "a", x: 0, y: 0, timeRange: "5s", hasFixedTime: true, curves: [{ channel: "p" }] },
-    { kind: "chart", id: "b", x: 0, y: 0, curves: [{ channel: "t" }] },
-  ]);
-  new ChannelWatch(() => {}).update(widgets, [2000]);
-  assert.deepEqual(listening, [["p", 5000], ["t", 60_000], ["t", 2000]]);
 });
 
 test("a chart keeps any time range, also one that was saved as a text", () => {
@@ -269,147 +259,216 @@ test("pointing at a chart reads the closest sample, but nothing where there is n
   assert.deepEqual([13, 97, 113, 203].map(valueAt), [2, 3, 4, 5]);
 });
 
-function openChartTime(t, samples = [[95_000, 1], [100_000, 2]]) {
+const chartWith = (id, more = {}) =>
+  read([{ kind: "chart", id, x: 0, y: 0, timeWindow: "sliding", timeRange: 10, playhead: "right", curves: [{ channel: "p" }], ...more }]).widgets[0];
+
+// Draws one chart like a frame does, and returns the start and the end of what it shows.
+function openChartTime(t, chart = chartWith("a"), samples = [[95_000, 1], [100_000, 2]]) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_200 });
   t.after(timeline.show());
-  t.after(() => {
-    timeline.setDuration(null);
-    timeline.goLive();
-  });
+  t.after(() => timeline.goLive());
+  timeline.goLive();
   const loaded = [];
   t.mock.method(channelHistory, "loadInto", async (_history, channel, { start, end }) => void loaded.push([channel, start, end]));
   const histories = new Map();
-  const historyAt = (range) => {
-    if (!histories.has(range)) histories.set(range, new ChannelHistory(range));
-    return histories.get(range);
+  const historyAt = (length) => {
+    if (!histories.has(length)) histories.set(length, new ChannelHistory(length));
+    return histories.get(length);
   };
-  historyAt(10_000).merge(samples);
-  t.mock.method(channelHistory, "get", (_channel, range) => histories.get(range));
+  for (const length of [10_000, 30_000]) historyAt(length).merge(samples);
+  t.mock.method(channelHistory, "get", (_channel, length) => histories.get(length));
   const watched = [];
   const time = new ChartTime(
     () => {},
     timeline,
-    () => watched.push(time.liveRanges),
+    () => watched.push(time.liveLengthsOf(chart)),
   );
   const inside = { x: 0, y: 0, width: 100, height: 50 };
-  const draw = (pointed = null) => {
+  const draw = (pointed = null, w = chart) => {
     time.startFrame(pointed);
-    const end = time.historyOf("p", 10_000).now();
-    const range = time.rangeOf(10_000);
-    time.place("a", { range, inside, timeAt: (x) => end - range * (1 - x / 100) });
-    return [end - range, end];
+    const history = time.historyOf(w, "p");
+    const { length, end: chosen } = time.viewOf(w);
+    const end = chosen ?? history.now();
+    const values = time.valuesOf(w.id) ?? [0, 10];
+    time.place(w.id, {
+      inside,
+      values,
+      valueRoom: 0,
+      timeAt: (x) => end - length * (1 - x / 100),
+      valueAt: (y) => values[1] - (y / 50) * (values[1] - values[0]),
+    });
+    return [end - length, end];
   };
   draw();
-  return { time, draw, loaded, watched, historyAt };
+  return { chart, time, draw, loaded, watched, historyAt };
 }
 const LEFT = { x: 10, y: 10 };
 const MIDDLE = { x: 50, y: 10 };
 
-test("zooming never moves a chart away from now, wherever the pointer is", (t) => {
-  const { time, draw, watched, historyAt } = openChartTime(t);
-  time.zoom("a", LEFT, 0.5);
-  assert.deepEqual([timeline.duration, ...draw()], [5000, 95_000, 100_000]);
-  time.zoom("a", LEFT, 4);
-  assert.deepEqual([time.isLive, ...draw()], [true, 80_000, 100_000]);
+test("zooming a live chart keeps it live, wherever the pointer is, and loads the samples it needs", (t) => {
+  const { chart, time, draw, watched, historyAt } = openChartTime(t);
+  time.zoom(chart, LEFT, 0.5);
+  assert.deepEqual([timeline.isLive, ...draw()], [true, 95_000, 100_000]);
+  time.zoom(chart, LEFT, 4);
+  assert.deepEqual(draw(), [80_000, 100_000]);
   t.mock.timers.tick(150);
-  assert.deepEqual(watched, [[20_000]]);
-  assert.equal(time.historyOf("p", 10_000), historyAt(10_000), "the old samples stay until the new ones are there");
+  assert.deepEqual(watched, [[10_000, 20_000]]);
+  assert.equal(time.historyOf(chart, "p"), historyAt(10_000), "the old samples stay until the new ones are there");
   historyAt(20_000).merge([[85_000, 1]]);
-  assert.equal(time.historyOf("p", 10_000), historyAt(20_000));
-  assert.equal(time.historyOf("p", 10_000, true), historyAt(10_000), "a chart that is not synced keeps its own duration");
-  time.zoom("a", LEFT, 0.0001);
-  assert.equal(time.rangeOf(10_000), 1000, "a live chart shows at least one second");
-  time.zoom("a", LEFT, 1e9);
-  assert.equal(time.rangeOf(10_000), 86_400_000);
+  assert.equal(time.historyOf(chart, "p"), historyAt(20_000));
+  time.zoom(chart, LEFT, 0.0001);
+  assert.equal(time.viewOf(chart).length, 1000, "a live chart shows at least one second");
+  time.zoom(chart, LEFT, 1e9);
+  assert.equal(time.viewOf(chart).length, 86_400_000);
+  time.reset(chart);
+  assert.deepEqual([time.canReset(chart), ...draw()], [false, 90_150, 100_150]);
 });
 
-test("a duration that is chosen on the timeline reaches the live charts, and a reset gives back the saved one", (t) => {
-  const { time, draw, watched } = openChartTime(t);
-  timeline.setDuration(30_000);
-  assert.deepEqual(draw(), [70_000, 100_000]);
-  t.mock.timers.tick(150);
-  timeline.goTo(97_000);
-  time.reset();
-  assert.deepEqual([timeline.at, ...draw()], [97_000, 87_000, 97_000], "a reset does not go live");
-  timeline.goLive();
-  draw();
-  t.mock.timers.tick(150);
-  assert.deepEqual(watched, [[30_000], []]);
-
-  timeline.setDuration(30_000);
-  time.leave();
-  assert.equal(timeline.duration, 30_000, "a chart that closes leaves the others as they are");
-});
-
-test("dragging a live chart stops it, and cancelling the drag puts it back to live", (t) => {
-  const { time, draw } = openChartTime(t);
-  const drag = time.drag("a", MIDDLE, false);
-  drag.move(70);
-  assert.deepEqual([timeline.at, ...draw()], [98_000, 88_000, 98_000]);
-  drag.move(20);
-  assert.equal(timeline.at, 100_000, "never later than now");
+test("dragging a chart moves its time but never the shown moment, and a cancelled drag puts it back", (t) => {
+  const { chart, time, draw } = openChartTime(t);
+  const drag = time.pan(chart, MIDDLE);
+  drag.move({ x: 70, y: 10 });
+  assert.deepEqual([timeline.isLive, ...draw()], [true, 88_000, 98_000]);
   drag.cancel();
+  assert.deepEqual([time.canReset(chart), ...draw()], [false, 90_000, 100_000]);
+  const other = time.pan(chart, MIDDLE);
+  other.move({ x: 70, y: 10 });
+  other.move({ x: 20, y: 10 });
+  assert.equal(time.viewOf(chart).end, null, "a chart that is moved back to now is live again");
+});
+
+test("charts that are synced move together, and the others keep their own time", (t) => {
+  const { chart, time, draw } = openChartTime(t);
+  const [synced, alone] = [chartWith("b", { timeRange: 60 }), chartWith("c", { hasFixedTime: true })];
+  time.pan(chart, MIDDLE).move({ x: 70, y: 10 });
+  assert.deepEqual(draw(null, synced), [88_000, 98_000]);
+  assert.deepEqual([time.canReset(synced), time.canReset(alone)], [true, false]);
+  time.reset(synced);
+  assert.equal(time.canReset(chart), false);
+});
+
+test("a zoom of a stopped chart keeps the time under the pointer", (t) => {
+  const { chart, time, draw } = openChartTime(t);
+  timeline.goTo(98_000);
+  assert.deepEqual(draw(), [88_000, 98_000]);
+  time.zoom(chart, MIDDLE, 0.5);
+  assert.deepEqual(draw({ id: "a", point: MIDDLE }), [90_500, 95_500]);
+  assert.deepEqual([time.cursor, timeline.pointed, timeline.at], [93_000, 93_000, 98_000]);
+});
+
+test("values zoom around the pointer, and then move with a drag", (t) => {
+  const { chart, time, draw } = openChartTime(t);
+  time.zoomValues(chart, { x: 0, y: 25 }, 0.5);
+  assert.deepEqual(time.valuesOf("a"), [2.5, 7.5]);
+  draw();
+  time.pan(chart, { x: 50, y: 25 }).move({ x: 50, y: 35 });
+  assert.deepEqual(time.valuesOf("a"), [3.5, 8.5]);
+  time.reset(chart);
+  assert.equal(time.valuesOf("a"), null);
+});
+
+test("the zoom tool shows the marked box and then turns itself off, but a box without a size does nothing", (t) => {
+  const { chart, time, draw } = openChartTime(t);
+  time.useTool({ id: "a", kind: "zoom" });
+  const click = time.zoomToBox(chart, MIDDLE);
+  click.move({ x: 51, y: 11 });
+  click.drop();
+  assert.deepEqual([time.toolOf("a"), time.canReset(chart), time.box], ["zoom", false, null]);
+  const box = time.zoomToBox(chart, { x: 60, y: 40 });
+  box.move({ x: 20, y: 10 });
+  assert.deepEqual(time.box.to, { x: 20, y: 10 });
+  box.drop();
+  assert.deepEqual([time.toolOf("a"), time.valuesOf("a"), ...draw()], [null, [2, 8], 92_000, 96_000]);
   assert.equal(timeline.isLive, true);
 });
 
-test("a zoom of a paused chart keeps the time under the pointer", (t) => {
+test("a click chooses the moment that everything shows", (t) => {
   const { time, draw } = openChartTime(t);
-  timeline.goTo(98_000);
-  assert.deepEqual(draw(), [88_000, 98_000]);
-  time.zoom("a", MIDDLE, 0.5);
-  assert.deepEqual(draw({ id: "a", point: MIDDLE }), [90_500, 95_500]);
-  assert.equal(time.cursor, 93_000);
-});
-
-test("a fixed chart stays, and pressing or dragging on it moves the shown moment there", (t) => {
-  const { time } = openChartTime(t);
   time.seek("a", MIDDLE);
   assert.equal(timeline.at, 95_000);
-  time.drag("a", MIDDLE, true).move(10);
-  assert.equal(timeline.at, 91_000);
+  time.seek("a", { x: 500, y: 10 });
+  assert.equal(timeline.at, 95_000, "outside the plot there is no time");
+  assert.deepEqual(draw(), [85_000, 95_000]);
+});
+
+test("a sliding chart keeps the shown moment in its middle or at its right edge", (t) => {
+  const { draw } = openChartTime(t);
+  timeline.goTo(50_000);
+  assert.deepEqual(draw(), [40_000, 50_000]);
+  assert.deepEqual(draw(null, chartWith("a", { playhead: "center" })), [45_000, 55_000]);
+  timeline.goLive();
+  assert.deepEqual(draw(null, chartWith("a", { playhead: "center" })), [90_000, 100_000], "nothing is later than now");
+});
+
+test("an automatic chart shows the last 30 seconds, stays during a pause, and shows a whole recording", (t) => {
+  const { draw } = openChartTime(t, chartWith("a", { timeWindow: "automatic" }));
+  assert.deepEqual(draw(), [70_000, 100_000]);
+  timeline.goTo(95_000);
+  assert.deepEqual(draw(), [70_000, 100_000], "the line moves, not the chart");
+  timeline.goTo(60_000);
+  assert.deepEqual(draw(), [60_000, 90_000], "it moves only as far as needed to show the moment");
+  timeline.setRange(20_000, 80_000);
+  assert.deepEqual(draw(), [20_000, 80_000]);
+  timeline.goLive();
+  assert.deepEqual(draw(), [70_000, 100_000]);
+});
+
+test("a chart that was moved away from a replay waits there until another moment is chosen", (t) => {
+  const { chart, time, draw } = openChartTime(t, chartWith("a", { timeWindow: "automatic" }));
+  timeline.goTo(60_000);
+  draw();
+  time.pan(chart, MIDDLE).move({ x: 100, y: 10 });
+  const moved = draw();
+  assert.deepEqual(moved, [55_000 - 10_000, 85_000 - 10_000]);
+  time.pan(chart, MIDDLE).move({ x: 100, y: 10 });
+  const away = draw();
+  assert.deepEqual(away, [30_000, 60_000]);
+  timeline.play();
+  timeline.advance(1000);
+  assert.deepEqual(draw(), [31_000, 61_000], "the line at the edge takes the chart along");
+  time.pan(chart, MIDDLE).move({ x: 100, y: 10 });
+  assert.deepEqual(draw(), [16_000, 46_000]);
+  timeline.advance(1000);
+  assert.deepEqual(draw(), [16_000, 46_000]);
+  timeline.goTo(70_000);
+  assert.deepEqual(draw(), [40_000, 70_000]);
 });
 
 test("a channel details chart keeps live samples during workspace replay, and uses the clock of the app", (t) => {
-  const { draw, historyAt } = openChartTime(t);
+  const { chart, draw, historyAt } = openChartTime(t);
   const details = new ChartTime(() => {});
   timeline.goTo(97_000);
   clock.choose("mission", 96_000);
   t.after(() => clock.choose("utc"));
   assert.deepEqual(draw(), [87_000, 97_000]);
-  assert.equal(details.historyOf("p", 10_000, true), historyAt(10_000));
+  assert.equal(details.historyOf(chart, "p"), historyAt(10_000));
   assert.deepEqual([details.isLive, details.clock.mode], [true, "mission"]);
-  details.reset();
+  details.reset(chart);
   assert.equal(timeline.at, 97_000);
 });
 
-test("a chart ends at the time of the timeline", async (t) => {
-  const { time, draw } = openChartTime(t);
-  timeline.pause();
-  timeline.goTo(97_000);
-  assert.deepEqual([time.isLive, ...draw()], [false, 87_000, 97_000]);
-  timeline.goLive();
-  assert.deepEqual([time.isLive, ...draw()], [true, 90_000, 100_000]);
-});
-
 test("a chart keeps its picture while a scrub loads, and then shows the newest time that is loaded", async (t) => {
-  const { draw } = openChartTime(t);
-  let answer;
-  t.mock.method(channelHistory, "loadInto", () => new Promise((resolve) => (answer = resolve)));
+  const { chart, time, draw } = openChartTime(t);
+  const answers = [];
+  t.mock.method(channelHistory, "loadInto", () => new Promise((resolve) => answers.push(resolve)));
   const settle = async () => {
-    answer();
+    for (const answer of answers.splice(0)) answer();
     await new Promise(setImmediate);
   };
-  timeline.pause();
+  const loadedEnd = () => {
+    draw();
+    return time.historyOf(chart, "p").now();
+  };
   timeline.goTo(20_000);
-  assert.deepEqual(draw(), [90_000, 100_000]);
+  assert.equal(loadedEnd(), 100_000);
   timeline.goTo(40_000);
-  assert.deepEqual(draw(), [90_000, 100_000]);
+  assert.equal(loadedEnd(), 100_000);
   await settle();
   timeline.goTo(60_000);
-  assert.equal(draw()[1], 20_000);
+  assert.equal(loadedEnd(), 20_000);
   await settle();
   await settle();
-  assert.deepEqual(draw(), [50_000, 60_000]);
+  assert.equal(loadedEnd(), 60_000);
 });
 
 test("live charts end at the same time, unless the clock of a device is far off", (t) => {
@@ -913,35 +972,34 @@ test("a chart with a fixed window listens only while its end is not reached", (t
   t.mock.timers.enable({ apis: ["Date"], now: 100_000 });
   const listening = [];
   t.mock.method(channelHistory, "subscribe", (channel, range) => void listening.push([channel, range]));
-  const chart = (id, startTime, endTime) => ({ kind: "chart", id, x: 0, y: 0, timeWindow: "fixed", startTime, endTime, curves: [{ channel: id }] });
-  const { widgets } = read([chart("over", 20_000, 60_000), chart("open", 90_000, 150_000), chart("swapped", 150_000, 90_000)]);
-  new ChannelWatch(() => {}).update(widgets, [2000]);
+  const fixed = (id, startTime, endTime) => ({ kind: "chart", id, x: 0, y: 0, timeWindow: "fixed", startTime, endTime, curves: [{ channel: id }] });
+  const { widgets } = read([fixed("over", 20_000, 60_000), fixed("open", 90_000, 150_000), fixed("swapped", 150_000, 90_000)]);
+  new ChannelWatch(() => {}).update(widgets, new ChartTime(() => {}).liveLengthsOf);
   assert.deepEqual(listening, [["open", 65_000], ["swapped", 65_000]]);
   assert.deepEqual(fixedSpan(widgets[2]), { start: 90_000, end: 150_000 });
-  assert.equal(fixedSpan(read([{ kind: "chart", id: "a", x: 0, y: 0 }]).widgets[0]), null, "charts slide unless they say otherwise");
+  assert.equal(fixedSpan(read([{ kind: "chart", id: "a", x: 0, y: 0 }]).widgets[0]), null, "charts are automatic unless they say otherwise");
 });
 
-test("a fixed window loads its own time once, and shows the old samples until then", async (t) => {
-  const { time, loaded } = openChartTime(t);
-  const settled = () => new Promise(setImmediate);
-  const span = { start: 10_000, end: 20_000 };
-  time.historyIn("a", "p", span);
-  await settled();
-  const history = time.historyIn("a", "p", span);
-  assert.deepEqual([loaded, history.now(), history.range], [[["p", 10_000, 20_000]], 20_000, 10_000]);
-
-  const next = { start: 40_000, end: 45_000 };
-  assert.equal(time.historyIn("a", "p", next), history);
-  assert.equal(history.now(), 20_000, "nothing moves before the new samples are there");
-  await settled();
-  assert.deepEqual([time.historyIn("a", "p", next).now(), history.range, loaded.length], [45_000, 5000, 2]);
-
-  timeline.pause();
+test("a fixed chart stays at its own time, whatever the timeline shows", async (t) => {
+  const chart = chartWith("a", { timeWindow: "fixed", startTime: 10_000, endTime: 20_000 });
+  const { time, draw, loaded } = openChartTime(t, chart);
+  await new Promise(setImmediate);
+  assert.deepEqual([draw(), loaded.length], [[10_000, 20_000], 1]);
   timeline.goTo(90_000);
-  time.startFrame(null);
+  assert.deepEqual(draw(), [10_000, 20_000]);
+  time.pan(chart, MIDDLE).move({ x: 60, y: 10 });
+  assert.deepEqual(draw(), [9000, 19_000]);
   timeline.goLive();
-  time.startFrame(null);
-  assert.equal(time.historyIn("a", "p", next), history, "the timeline does not change it");
-  time.leave();
-  assert.notEqual(time.historyIn("a", "p", next), history);
+  assert.deepEqual(draw(), [9000, 19_000], "going live does not move it either");
+  time.reset(chart);
+  assert.deepEqual(draw(), [10_000, 20_000]);
+});
+
+test("a chart that was saved before it could be automatic keeps its time range and limits", () => {
+  const load = (more) => read([{ kind: "chart", id: "a", x: 0, y: 0, ...more }]).widgets[0];
+  const old = load({ timeRange: 300, valueScale: "fixed", minValue: 5, maxValue: 50 });
+  assert.deepEqual([old.timeWindow, old.timeRange, old.yMin, old.yMax], ["sliding", 300, 5, 50]);
+  const { timeWindow, yMin, yMax } = load({});
+  assert.deepEqual([timeWindow, yMin, yMax], ["automatic", null, null]);
+  assert.deepEqual([load({ yMin: 0 }).yMin, load({ yMin: "x" }).yMin], [0, null]);
 });

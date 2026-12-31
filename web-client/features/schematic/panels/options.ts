@@ -49,20 +49,28 @@ export const SIZES: readonly Option<SizePreset>[] = [
 
 export const labelSizeFor = (preset: SizePreset, medium: number) => Math.max(LIMITS.labelSize[0], Math.round(medium * SIZE_SCALE[preset]));
 
-export const TIME_RANGES: readonly Option<TimeWindow["timeWindow"]>[] = [
+export const LEGEND_POSITIONS: Options<"legendPosition"> = [
+  { value: "top-left", label: "Top left", icon: icon(box(2.5, 2.5, 11, 11), bar(4, 4, 5, 3)) },
+  { value: "top-right", label: "Top right", icon: icon(box(2.5, 2.5, 11, 11), bar(7, 4, 5, 3)) },
+  { value: "bottom-left", label: "Bottom left", icon: icon(box(2.5, 2.5, 11, 11), bar(4, 9, 5, 3)) },
+  { value: "bottom-right", label: "Bottom right", icon: icon(box(2.5, 2.5, 11, 11), bar(7, 9, 5, 3)) },
+];
+
+export const TIME_WINDOWS: readonly Option<TimeWindow["timeWindow"]>[] = [
+  { value: "automatic", label: "Automatic" },
   { value: "sliding", label: "Sliding" },
   { value: "fixed", label: "Fixed" },
 ];
 
-export const VALUE_RANGES: Options<"valueScale"> = [
-  { value: "auto", label: "Auto" },
-  { value: "fixed", label: "Fixed" },
+export const PLAYHEADS: readonly Option<TimeWindow["playhead"]>[] = [
+  { value: "center", label: "Center" },
+  { value: "right", label: "Right" },
 ];
 
 export const CURVES: readonly Option<ChartCurve["curve"]>[] = [
-  { value: "linear", label: "Straight lines", icon: icon(outline("M2 12L6 5L10 10L14 4")) },
-  { value: "smooth", label: "Smooth curve", icon: icon(outline("M2 12C5 12 5 4 8 4S11 12 14 12")) },
-  { value: "step", label: "Steps", icon: icon(outline("M2 12H6V4H10V9H14")) },
+  { value: "linear", label: "Linear", icon: icon(outline("M2 12L6 5L10 10L14 4")) },
+  { value: "smooth", label: "Smooth", icon: icon(outline("M2 12C5 12 5 4 8 4S11 12 14 12")) },
+  { value: "step", label: "Step", icon: icon(outline("M2 12H6V4H10V9H14")) },
 ];
 
 export const RULE_TESTS: readonly Option<Rule["test"]>[] = [

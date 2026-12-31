@@ -18,7 +18,6 @@ import type { EditorView } from "./editor-view";
 import { AssetsPanel } from "./panels/assets-panel";
 import { PropertiesPanel } from "./panels/properties-panel";
 import { sendFromSchematic } from "./send-command";
-import { isZoomable } from "./widgets/chart-time";
 
 const TIMELINE_KEY = "praxis:timeline-open";
 const editors = new Set<SchematicEditor>();
@@ -44,9 +43,6 @@ export function EditorFrame(props: { node: StoredNode; view: EditorView; menuIte
   onCleanup(() => { view.send = undefined; });
   const isEditing = editorState(editor, (state) => state.isEditing);
   const isPropertiesOpen = editorState(editor, (state) => state.isPropertiesOpen);
-  const charts = editorState(editor, ({ document }) =>
-    document.widgets.flatMap((widget) => (widget.kind === "chart" && isZoomable(widget) ? [widget.timeRange * 1000] : [])),
-  );
   const isTimelineOpen = createStored(TIMELINE_KEY, (raw) => raw !== false);
   createEffect(isTimelineOpen, (isOpen) => {
     if (!isOpen) timeline.goLive();
@@ -121,7 +117,7 @@ export function EditorFrame(props: { node: StoredNode; view: EditorView; menuIte
         )}
       </Show>
       <Show when={isTimelineOpen()}>
-        <TimelineBar charts={charts()} />
+        <TimelineBar />
       </Show>
     </PageFrame>
   );

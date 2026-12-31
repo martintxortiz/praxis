@@ -10,19 +10,18 @@ import { channelDrag, type DraggedChannel } from "@/features/channels/drag";
 import { assetDrag, createAsset, type DraggedAsset } from "@/features/schematic/assets";
 import { ChannelWatch } from "@/features/schematic/canvas/channel-watch";
 import { titleOf } from "@/features/schematic/canvas/canvas-contents";
-import { CLICK_TOLERANCE, screenDistance, trackDrag } from "@/features/schematic/canvas/drag";
 import type { Control } from "@/features/schematic/canvas/pick";
 import { acceptsPaste, editorShortcut } from "@/features/schematic/canvas/shortcuts";
 import { readClipboard } from "@/features/schematic/editing/blueprint";
 import type { SchematicEditor } from "@/features/schematic/editing/editor";
-import { wheelZoomFactor } from "@/features/schematic/editing/viewport";
 import type { EditorView } from "@/features/schematic/editor-view";
 import { createWidget, type GridLayout } from "@/features/schematic/model/document";
 import type { Point, Rect } from "@/features/schematic/model/geometry";
 import { loadFont } from "@/features/schematic/model/text";
 import type { CommandRequest } from "@/features/schematic/widgets/command";
 import { defaultTitle, MAX_CURVES, withChannels, withNewCurve } from "@/features/schematic/widgets/chart";
-import { ChartTime, isZoomable } from "@/features/schematic/widgets/chart-time";
+import { ChartGestures } from "@/features/schematic/widgets/chart-gestures";
+import { ChartTime } from "@/features/schematic/widgets/chart-time";
 import type { Widget } from "@/features/schematic/widgets/registry";
 import { clock } from "@/features/timeline/clock";
 import { timeline } from "@/features/timeline/timeline";
@@ -46,13 +45,13 @@ export class GridView implements EditorView {
   private api: DockviewApi | null = null;
   private readonly tiles = new Map<string, TileCanvas>();
   private readonly channels = new ChannelWatch(() => this.redraw());
-  private readonly chartTime = new ChartTime(
+  readonly chartTime = new ChartTime(
     () => this.redraw(),
     timeline,
     () => this.watchChannels(),
   );
+  readonly gestures = new ChartGestures(this.chartTime);
   private pointed: { readonly id: string; readonly point: Point } | null = null;
-  private hasDragged = false;
   private shown: GridLayout | undefined;
   private isRearranged = false;
   private place: AddPanelPositionOptions | undefined;
@@ -102,6 +101,7 @@ export class GridView implements EditorView {
     const stopWatchingEditor = this.editor.subscribe(this.sync);
     const stopWatchingTheme = subscribeTheme(() => this.redraw());
     const stopWatchingClock = clock.subscribe(() => this.redraw());
+    const stopWatchingPoint = timeline.onPoint(() => this.redraw());
     this.sync();
     void loadFont().then(() => {
       if (!signal.aborted) this.redraw();
@@ -111,7 +111,7 @@ export class GridView implements EditorView {
       stopWatchingEditor();
       stopWatchingTheme();
       stopWatchingClock();
-      this.chartTime.reset();
+      stopWatchingPoint();
       this.chartTime.leave();
       this.channels.stop();
       if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -144,7 +144,7 @@ export class GridView implements EditorView {
     const { document, isEditing } = this.editor.getState();
     const { widgets, layout } = document;
     // In edit mode the charts look as they are saved.
-    if (isEditing) this.chartTime.reset();
+    if (isEditing) this.chartTime.resetAll();
     if (layout !== this.shown) this.load();
     const ids = new Set(widgets.map(({ id }) => id));
     for (const panel of api.panels) if (!ids.has(panel.id)) api.removePanel(panel);
@@ -158,7 +158,7 @@ export class GridView implements EditorView {
   };
 
   private watchChannels() {
-    this.channels.update(this.editor.getState().document.widgets, this.chartTime.liveRanges);
+    this.channels.update(this.editor.getState().document.widgets, this.chartTime.liveLengthsOf);
   }
 
   private addTile(api: DockviewApi, id: string) {
@@ -244,7 +244,7 @@ export class GridView implements EditorView {
     if (left > 0)
       showToast({
         type: "warning",
-        text: `A chart has at most ${MAX_CURVES} curves, so ${left} of the channels ${left === 1 ? "was" : "were"} left out.`,
+        text: `A chart has at most ${MAX_CURVES} series, so ${left} of the channels ${left === 1 ? "was" : "were"} left out.`,
       });
   }
 
@@ -287,65 +287,46 @@ export class GridView implements EditorView {
     tile.pointer = pointer;
     const isPressable = pointer !== null && !this.editor.getState().isEditing && tile.controlAt(widget, pointer) !== undefined;
     this.pointed = pointer && !isPressable ? { id, point: pointer } : null;
-    tile.canvas.style.cursor = isPressable ? "pointer" : "";
+    if (!this.pointed) timeline.point(null);
+    const hasTool = this.pointed !== null && this.chartTime.toolOf(id) !== null;
+    tile.canvas.style.cursor = isPressable ? "pointer" : hasTool ? "crosshair" : "";
     this.redraw();
   }
 
-  private isFixedChart(id: string) {
+  // The chart in a tile, as long as the workspace is not edited.
+  private chart(id: string) {
     const widget = this.widget(id);
-    return widget?.kind === "chart" && widget.timeWindow === "fixed";
+    return widget?.kind === "chart" && !this.editor.getState().isEditing ? widget : null;
   }
 
   startDrag(id: string, start: MouseEvent) {
-    this.hasDragged = false;
     this.movePointer(id, { x: start.offsetX, y: start.offsetY });
-    if (start.button !== 0 || this.pointed?.id !== id || this.editor.getState().isEditing) return;
-    const { chartTime } = this;
-    const { point } = this.pointed;
-    chartTime.stopMeasuring();
-    const measure = start.shiftKey ? chartTime.measure(id, point) : null;
-    const drag = measure ? { move: measure, cancel: () => chartTime.stopMeasuring() } : chartTime.drag(id, point, this.isFixedChart(id));
-    if (!drag) return;
-    const stop = trackDrag(start, {
-      move: (pointer) => {
-        this.hasDragged ||= screenDistance(start, pointer) > CLICK_TOLERANCE;
-        if (this.hasDragged) drag.move(point.x + pointer.clientX - start.clientX);
-      },
-      drop: () => stop(),
-      cancel: () => {
-        stop();
-        if (this.hasDragged) drag.cancel();
-      },
-    });
+    const chart = this.chart(id);
+    if (chart && this.pointed?.id === id) this.gestures.press(chart, start, this.pointed.point);
   }
 
   wheel(id: string, e: WheelEvent) {
+    const chart = this.chart(id);
+    if (chart) this.gestures.wheel(chart, e, { x: e.offsetX, y: e.offsetY });
+  }
+
+  click(id: string, point: Point, count: number) {
     const widget = this.widget(id);
-    if (this.editor.getState().isEditing || widget?.kind !== "chart" || !isZoomable(widget)) return;
-    e.preventDefault();
-    this.chartTime.zoom(id, { x: e.offsetX, y: e.offsetY }, wheelZoomFactor(e));
+    if (!widget || this.editor.getState().isEditing) return;
+    const control = this.tiles.get(id)?.controlAt(widget, point);
+    if (control) this.pressControl(id, control);
+    else if (widget.kind === "chart") this.gestures.click(widget, point, count);
   }
 
-  click(id: string, point: Point) {
-    if (!this.hasDragged) this.press(id, point);
-  }
-
-  doubleClick() {
-    if (this.pointed) this.chartTime.reset();
+  doubleClick(id: string) {
+    const chart = this.chart(id);
+    if (chart && this.pointed) this.gestures.doubleClick(chart);
   }
 
   pressControl(id: string, control: Control) {
     if (this.editor.getState().isEditing) return;
     if ("send" in control) this.send?.(control.send);
     else this.editor.edit(control.change, new Set([id]));
-  }
-
-  private press(id: string, point: Point) {
-    const widget = this.widget(id);
-    if (!widget || this.editor.getState().isEditing) return;
-    const control = this.tiles.get(id)?.controlAt(widget, point);
-    if (control) this.pressControl(id, control);
-    else if (this.isFixedChart(id)) this.chartTime.seek(id, point);
   }
 
   controlsOf(widget: Widget) {
@@ -360,8 +341,9 @@ export class GridView implements EditorView {
   }
 
   private handleKey(e: KeyboardEvent) {
-    if (e.key === "Escape") this.chartTime.stopMeasuring();
-    const action = editorShortcut(this.editor, e);
+    if (e.key === "Escape") this.chartTime.escape();
+    const chart = this.pointed && acceptsPaste() ? this.chart(this.pointed.id) : null;
+    const action = editorShortcut(this.editor, e) ?? (chart && this.gestures.shortcut(chart, e));
     if (!action) return;
     e.preventDefault();
     action();

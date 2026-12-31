@@ -8,7 +8,7 @@ import type { Rect } from "../model/geometry.ts";
 import { canvasColors } from "../model/style.ts";
 import { fontOf } from "../model/text.ts";
 import type { Painter } from "./painter.ts";
-import { STEPS, TIME_STEPS_MS, decimalsOf, markedStep, stableRange, wholeSteps, type Range } from "./plot-scale.ts";
+import { STEPS, TIME_STEPS_MS, decimalsOf, markedStep, stableRange, wholeSteps, withLimits, type Limits, type Range } from "./plot-scale.ts";
 
 export const CURVES = ["linear", "smooth", "step"] as const;
 
@@ -22,9 +22,7 @@ export interface PlotCurve {
 
 interface PlotStyle {
   readonly clock: Clock;
-  readonly limits: Range | null;
   readonly isSwitch: boolean;
-  readonly unit: string;
   readonly fontSize: number;
   readonly padX: number;
   readonly valueRoom: number;
@@ -60,6 +58,8 @@ interface Shown {
   range: number;
   version: number;
   end: number;
+  limits: Limits;
+  // The range that fits the values.
   values: Range | null;
   valueRoom: number;
 }
@@ -70,6 +70,8 @@ export interface PlacedPlot {
   readonly timeAt: (x: number) => number;
   readonly xOf: (time: number) => number;
   readonly yOf: (value: number) => number;
+  readonly valueAt: (y: number) => number;
+  readonly values: Range;
   readonly decimals: number;
   // The width that the values of this chart need, without the room for those of other charts.
   readonly valueRoom: number;
@@ -89,8 +91,7 @@ export function drawPlot(
   { ctx, scale: zoom }: Painter,
   id: string,
   curves: readonly PlotCurve[],
-  range: number,
-  newest: number,
+  { range, end: newest, limits }: { readonly range: number; readonly end: number; readonly limits: Limits },
   area: Rect,
   style: PlotStyle,
 ): PlacedPlot | null {
@@ -115,7 +116,7 @@ export function drawPlot(
       drawn.plot.ctx.canvas.width = 0;
       drawn.plot.ctx.canvas.height = 0;
     }
-    const shown: Shown = { range, version: versionOf(curves), end: newest, values: drawn?.shown.values ?? null, valueRoom: 0 };
+    const shown: Shown = { range, version: versionOf(curves), end: newest, limits, values: drawn?.shown.values ?? null, valueRoom: 0 };
     drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style, timeLength, colors) };
     ofHistory.set(id, drawn);
   }
@@ -123,7 +124,9 @@ export function drawPlot(
   const timePerPixel = range / Math.max(1, plot.bbox.width);
   const end = Math.floor(newest / timePerPixel) * timePerPixel;
   const version = versionOf(curves);
-  if (range !== shown.range || end !== shown.end || version !== shown.version) {
+  const isLimited = limits.min !== shown.limits.min || limits.max !== shown.limits.max;
+  if (range !== shown.range || end !== shown.end || version !== shown.version || isLimited) {
+    shown.limits = limits;
     shown.range = range;
     shown.end = end;
     shown.version = version;
@@ -141,13 +144,16 @@ export function drawPlot(
   const pixels = devicePixelRatio * drawn.scale;
   const { bbox } = plot;
   const inside = { x: area.x + bbox.left / pixels, y: area.y + bbox.top / pixels, width: bbox.width / pixels, height: bbox.height / pixels };
-  const { min = 0, max = 1 } = plot.scales.y;
+  const min = plot.scales.y.min ?? 0;
+  const max = plot.scales.y.max ?? 1;
   return {
     range,
     inside,
     timeAt: (x) => shown.end - range * (1 - (x - inside.x) / inside.width),
     xOf: (time) => area.x + plot.valToPos(time, "x", true) / pixels,
     yOf: (value) => area.y + plot.valToPos(value, "y", true) / pixels,
+    valueAt: (y) => max - ((y - inside.y) / inside.height) * (max - min),
+    values: [min, max],
     decimals: Math.min(MAX_DECIMALS, decimalsOf((max - min) / 100)),
     valueRoom: shown.valueRoom,
   };
@@ -171,7 +177,10 @@ function createPlot(
   const axis = { stroke: colors.muted, font: fontOf(fontSize), gap: fontSize * AXIS_GAP, ticks: { show: false }, grid: { stroke: colors.grid, width: 1 } };
 
   const formatTimes = (plot: uPlot, times: number[]) =>
-    times.map((time) => (plot.valToPos(time, "x") - timeWidth / 2 < -padX / 2 ? null : clockTime(time, clock, timeLength)));
+    times.map((time) => {
+      const isCut = plot.valToPos(time, "x") + timeWidth / 2 > plot.bbox.width / window.devicePixelRatio + padX;
+      return isCut ? null : clockTime(time, clock, timeLength);
+    });
 
   const timeSteps = isFine ? [...FINE_TIME_STEPS_MS, ...TIME_STEPS_MS] : TIME_STEPS_MS;
   const options: uPlot.Options = {
@@ -179,13 +188,14 @@ function createPlot(
     ms: 1,
     legend: { show: false },
     cursor: { show: false },
-    padding: [fontSize, padX, 0, padX],
+    padding: [fontSize, padX, 0, padX / 2],
     scales: {
       x: { range: () => [shown.end - shown.range, shown.end] },
       y: {
         range: (_, min, max) => {
-          if (style.isSwitch) return SWITCH_RANGE;
-          return style.limits ?? (min === null || max === null ? [null, null] : (shown.values = stableRange(shown.values, min, max)));
+          if (style.isSwitch) return withLimits(SWITCH_RANGE, shown.limits) ?? SWITCH_RANGE;
+          if (min !== null && max !== null) shown.values = stableRange(shown.values, min, max);
+          return withLimits(shown.values, shown.limits) ?? [null, null];
         },
       },
     },
@@ -204,7 +214,7 @@ function createPlot(
       },
       {
         ...axis,
-        side: 1,
+        side: 3,
         size: (_, values) => {
           const length = Math.max(MIN_VALUE_LENGTH, ...(values ?? []).map((value) => value.length));
           shown.valueRoom = (length * CHAR_WIDTH + AXIS_GAP) * style.fontSize;
@@ -214,7 +224,7 @@ function createPlot(
         incrs: STEPS,
         ...(style.isSwitch && { splits: [0, 1] }),
         values: (_, values, _axis, _space, step) =>
-          values.map((value) => (style.isSwitch ? formatTelemetry(value === 1) : value.toFixed(decimalsOf(step)) + style.unit)),
+          values.map((value) => (style.isSwitch ? formatTelemetry(value === 1) : value.toFixed(decimalsOf(step)))),
       },
     ],
     series: [

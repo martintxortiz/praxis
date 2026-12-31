@@ -119,7 +119,7 @@ export function ListSections<T extends object>(props: {
                   {(colorOf) => (
                     <span
                       aria-hidden="true"
-                      class="h-0.5 w-3 shrink-0 bg-neutral-500"
+                      class="size-2.5 shrink-0 bg-neutral-500"
                       style={{ "background-color": commonValue(items().map(colorOf())) }}
                     />
                   )}

@@ -10,7 +10,6 @@ import { LoadError, LoadingState } from "@/components/ui/status";
 import { createRowsInView, rowsHeight, TREE_ROW } from "@/components/ui/tree-row";
 import { ChannelValue } from "@/features/channels/command-dialog";
 import { STALE_MS } from "@/features/channels/live";
-import { channelHistory } from "@/features/channels/history";
 import { shown } from "@/features/channels/shown";
 import { formatTelemetry, telemetry } from "@/features/channels/telemetry";
 import { channelUnits } from "@/features/channels/units";
@@ -18,10 +17,13 @@ import { TraceWindow } from "@/features/channels/trace";
 import { inOrder, isActive } from "@/features/events/event";
 import { LevelIcon, LOOKS } from "@/features/events/event-bar";
 import { TileCanvas } from "@/features/grid/tile-canvas";
+import { ChannelWatch } from "@/features/schematic/canvas/channel-watch";
+import { ChartToolbar } from "@/features/schematic/chart-toolbar";
 import { createWidget } from "@/features/schematic/model/document";
 import { loadFont } from "@/features/schematic/model/text";
-import { TimeAxisRows } from "@/features/schematic/panels/time-axis-rows";
-import { ChartTime, fixedSpan, isOpen, openRange, type TimeWindow } from "@/features/schematic/widgets/chart-time";
+import { ChartGestures } from "@/features/schematic/widgets/chart-gestures";
+import { ChartTime, type TimedChart } from "@/features/schematic/widgets/chart-time";
+import type { Widget } from "@/features/schematic/widgets/registry";
 import { clock } from "@/features/timeline/clock";
 import { momentLabel } from "@/features/timeline/labels";
 import { timeline } from "@/features/timeline/timeline";
@@ -260,13 +262,11 @@ function ChannelTrace(props: { channel: string }) {
   );
 }
 
-function ChartExtremes(props: { channel: string; widgetId: string; time: TimeWindow; chartTime: ChartTime; unit?: string }) {
+function ChartExtremes(props: { chart: TimedChart; channel: string; chartTime: ChartTime; unit?: string }) {
   const refreshed = follow(onRefresh, () => performance.now());
   const extremes = createMemo(() => {
     refreshed();
-    const span = fixedSpan(props.time);
-    if (!span) return props.chartTime.historyOf(props.channel, props.time.timeRange * 1000, true)?.extremes();
-    return props.chartTime.historyIn(props.widgetId, props.channel, span)?.extremes(isOpen(span) ? span : undefined);
+    return props.chartTime.historyOf(props.chart, props.channel)?.extremes();
   });
   const withUnit = (value: number) => `${formatTelemetry(value)} ${props.unit ?? ""}`;
   return (
@@ -282,16 +282,17 @@ function ChartExtremes(props: { channel: string; widgetId: string; time: TimeWin
 }
 
 function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?: string }) {
-  const [time, setTime] = createSignal<TimeWindow>({ timeWindow: "sliding", timeRange: 60, startTime: 0, endTime: 0 });
-  const widget = createMemo(() => ({
-    ...createWidget(
-      "chart",
-      { x: 0, y: 0 },
-      { showLabel: false, showLegend: false, hasFixedTime: true, ...time(), curves: [{ channel: props.channel, curve: props.curve }] },
-    ),
-    // The same chart keeps its line until the samples of a new time are loaded.
-    id: "details",
-  }));
+  const chart = createMemo(
+    () =>
+      ({
+        ...createWidget(
+          "chart",
+          { x: 0, y: 0 },
+          { showLabel: false, showLegend: false, hasFixedTime: true, curves: [{ channel: props.channel, curve: props.curve }] },
+        ),
+        id: "details",
+      }) as Extract<Widget, { kind: "chart" }>,
+  );
   let canvas: HTMLCanvasElement | undefined;
   let tile: TileCanvas | undefined;
   let frame: number | null = null;
@@ -300,41 +301,41 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
     if (isDisposed) return;
     frame ??= requestAnimationFrame(() => {
       frame = null;
-      chartTime.startFrame(null);
-      tile?.draw(widget(), false, chartTime, false);
+      chartTime.startFrame(tile?.pointer ? { id: chart().id, point: tile.pointer } : null);
+      tile?.draw(chart(), false, chartTime, false);
     });
   };
-  const chartTime = new ChartTime(redraw, timeline);
-  const point = (x: number, y: number) => {
-    if (tile) tile.pointer = { x, y };
+  const channels = new ChannelWatch(redraw);
+  const watch = () => channels.update([untrack(chart)], chartTime.liveLengthsOf);
+  const chartTime = new ChartTime(redraw, timeline, watch);
+  const gestures = new ChartGestures(chartTime);
+  const point = ({ offsetX, offsetY }: MouseEvent) => {
+    if (tile) tile.pointer = { x: offsetX, y: offsetY };
     redraw();
   };
   const leave = () => {
     if (tile) tile.pointer = null;
+    timeline.point(null);
     redraw();
   };
 
-  createEffect(time, (current) => {
-    redraw();
-    const span = fixedSpan(current);
-    if (span && !isOpen(span)) return;
-    return channelHistory.subscribe(props.channel, span ? openRange(span) : current.timeRange * 1000, redraw);
-  });
   onSettled(() => {
     if (!canvas) return;
-    tile = new TileCanvas(canvas, redraw);
-    const stopWatchingTheme = subscribeTheme(redraw);
-    const stopWatchingClock = clock.subscribe(redraw);
-    const stopWatchingTimeline = timeline.subscribe(redraw);
+    const element = canvas;
+    tile = new TileCanvas(element, redraw);
+    watch();
+    const wheel = (e: WheelEvent) => gestures.wheel(chart(), e, { x: e.offsetX, y: e.offsetY });
+    element.addEventListener("wheel", wheel, { passive: false });
+    const stops = [subscribeTheme(redraw), clock.subscribe(redraw), timeline.subscribe(redraw), timeline.onPoint(redraw)];
     void loadFont().then(redraw);
     return () => {
       isDisposed = true;
+      element.removeEventListener("wheel", wheel);
+      channels.stop();
       chartTime.leave();
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
-      stopWatchingTheme();
-      stopWatchingClock();
-      stopWatchingTimeline();
+      for (const stop of stops) stop();
       tile?.stop();
       tile = undefined;
     };
@@ -342,19 +343,22 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
 
   return (
     <>
-      <canvas
-        ref={(element) => (canvas = element)}
-        role="group"
-        aria-label="Chart"
-        onMouseMove={({ offsetX, offsetY }) => point(offsetX, offsetY)}
-        onMouseLeave={leave}
-        class="h-44 w-full rounded-[2px]"
-      />
-      <div class="-ml-2 flex flex-col gap-2 [&_.grid>label]:text-neutral-400">
-        <TimeAxisRows values={[time()]} onChange={([changed]) => setTime(changed)} />
+      <div class="group/chart relative">
+        <canvas
+          ref={(element) => (canvas = element)}
+          role="group"
+          aria-label="Chart"
+          onMouseMove={point}
+          onMouseLeave={leave}
+          onMouseDown={(e) => gestures.press(chart(), e, { x: e.offsetX, y: e.offsetY })}
+          onClick={(e) => gestures.click(chart(), { x: e.offsetX, y: e.offsetY }, e.detail)}
+          onDblClick={() => gestures.doubleClick(chart())}
+          class="h-44 w-full rounded-[2px]"
+        />
+        <ChartToolbar chart={chart()} chartTime={chartTime} gestures={gestures} />
       </div>
       <Show when={props.curve === "linear"}>
-        <ChartExtremes channel={props.channel} widgetId={widget().id} time={time()} chartTime={chartTime} unit={props.unit} />
+        <ChartExtremes chart={chart()} channel={props.channel} chartTime={chartTime} unit={props.unit} />
       </Show>
     </>
   );

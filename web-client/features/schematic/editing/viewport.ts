@@ -46,8 +46,11 @@ export function fitTo(bounds: Rect, { width, height }: Size, { padding, maxScale
 export const lineHeightOf = ({ deltaMode }: WheelEvent) =>
   deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
 
-export const wheelZoomFactor = (wheel: WheelEvent, perPixel = 0.002) =>
-  Math.exp(clamp(wheel.deltaY * lineHeightOf(wheel), -300, 300) * perPixel);
+// Browsers turn the wheel sideways while Shift is held.
+export function wheelZoomFactor(wheel: WheelEvent, perPixel = 0.002): number {
+  const delta = wheel.shiftKey && wheel.deltaY === 0 ? wheel.deltaX : wheel.deltaY;
+  return Math.exp(clamp(delta * lineHeightOf(wheel), -300, 300) * perPixel);
+}
 
 export function applyWheel(viewport: Viewport, wheel: WheelEvent, pointer: Point): Viewport {
   const lineHeight = lineHeightOf(wheel);

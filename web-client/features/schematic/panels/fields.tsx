@@ -103,6 +103,39 @@ export function ColorRow(props: {
   );
 }
 
+// A number that follows the data while its field is empty.
+export function AutoNumberRow(props: EachFieldProps<number | null> & { unit?: string }) {
+  const id = createUniqueId();
+  const value = createMemo(() => commonValue(props.values));
+  const { draft, handlers } = createDraft((typed) => {
+    const number = typed.trim() === "" ? null : parseNumber(typed);
+    if (number !== null || typed.trim() === "") props.onChange(props.values.map(() => number));
+  });
+  const text = () => draft() ?? `${value() ?? ""}`;
+  return (
+    <FieldRow label={props.label} id={id}>
+      <label for={id} class={cn(PANEL_FIELD, INPUT_BOX, "cursor-text justify-center gap-1 px-2")}>
+        <input
+          id={id}
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          value={text()}
+          size={Math.max(4, text().length)}
+          placeholder={value() === undefined ? "Mixed" : "auto"}
+          {...handlers}
+          class={cn(BARE_INPUT, "w-auto! max-w-full text-center font-mono")}
+        />
+        <Show when={props.unit && text() !== ""}>
+          <span aria-hidden="true" class="shrink-0 text-xs text-neutral-400 select-none">
+            {props.unit}
+          </span>
+        </Show>
+      </label>
+    </FieldRow>
+  );
+}
+
 const PIXELS_PER_STEP = 2;
 
 interface NumberRowProps extends EachFieldProps<number> {

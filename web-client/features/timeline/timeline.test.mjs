@@ -6,7 +6,7 @@ import { telemetry } from "../channels/telemetry.ts";
 import { channelTypes } from "../channels/units.ts";
 import { readClock, UTC } from "./clock.ts";
 import { clockParts, clockTime, durationLabel, momentLabel, monthStart, parseMoment, shiftMonth } from "./labels.ts";
-import { rulerOf } from "./ruler.ts";
+import { timelineShortcut } from "./shortcuts.ts";
 import { timeline as page, Timeline } from "./timeline.ts";
 
 const MINUTE = 60_000;
@@ -17,7 +17,7 @@ function open(t) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW + 200 });
   const timeline = new Timeline();
   timeline.show();
-  timeline.setLength(HOUR);
+  timeline.setRange(timeline.now() - HOUR, timeline.now());
   return { timeline, wait: (ms) => t.mock.timers.setTime(Date.now() + ms) };
 }
 
@@ -76,56 +76,81 @@ test("play goes on from the paused moment, and is live again once it catches up 
   assert.equal(timeline.at, NOW + 10_100, "slow motion can start right after a pause");
 });
 
-test("a zoom of the timeline keeps the shown moment and its place, live and paused", (t) => {
-  const { timeline } = open(t);
-  timeline.zoom(0.5);
-  assert.deepEqual([timeline.isLive, timeline.window], [true, { start: NOW - HOUR / 2, end: NOW }]);
-  timeline.setLength(HOUR);
-  timeline.goTo(NOW - 15 * MINUTE);
-  timeline.zoom(0.5);
-  assert.deepEqual(timeline.window, { start: NOW - 37.5 * MINUTE, end: NOW - 7.5 * MINUTE });
-  timeline.zoom(8);
-  assert.deepEqual([timeline.at, timeline.window], [NOW - 15 * MINUTE, { start: NOW - 4 * HOUR, end: NOW }], "never after now");
-  timeline.setLength(1);
-  assert.equal(timeline.window.end - timeline.window.start, 10_000);
-});
+test("a range that ends now stays live, and any other range plays like a recording", (t) => {
+  const { timeline, wait } = open(t);
+  timeline.setRange(NOW - 2 * HOUR, NOW);
+  assert.deepEqual([timeline.isLive, timeline.recording, timeline.window], [true, null, { start: NOW - 2 * HOUR, end: NOW }]);
+  wait(5000);
+  assert.equal(timeline.window.end, NOW + 5000, "a live range moves along with now");
 
-test("a sideways scroll never leaves live, and takes the shown moment along at the edge of a paused timeline", (t) => {
-  const { timeline } = open(t);
-  timeline.pan(-MINUTE);
-  assert.equal(timeline.isLive, true);
+  const recording = { start: NOW - HOUR, end: NOW - 30 * MINUTE };
+  timeline.setRange(recording.start, recording.end);
+  assert.deepEqual([timeline.at, timeline.window, timeline.recording], [recording.start, recording, recording]);
+  timeline.goTo(recording.end - 1000);
+  timeline.play();
+  timeline.advance(5000);
+  assert.deepEqual([timeline.at, timeline.isPlaying, timeline.isLive], [recording.end, false, false], "a recording stops at its end");
+  timeline.play();
+  assert.deepEqual([timeline.at, timeline.isPlaying], [recording.start, true], "and starts again from there");
   timeline.pause();
-  timeline.pan(-10 * MINUTE);
-  assert.deepEqual([timeline.window.end, timeline.at], [NOW - 10 * MINUTE, NOW - 10 * MINUTE]);
-  timeline.pan(5 * MINUTE);
-  assert.deepEqual([timeline.window.end, timeline.at], [NOW - 5 * MINUTE, NOW - 10 * MINUTE]);
-  timeline.pan(HOUR);
-  assert.deepEqual([timeline.window.end, timeline.at], [NOW, NOW - 10 * MINUTE]);
+  timeline.step(-1000);
+  assert.equal(timeline.at, recording.start, "a step never leaves the recording");
+  timeline.goTo(NOW - 3 * HOUR);
+  assert.deepEqual([timeline.at, timeline.recording], [NOW - 3 * HOUR, null], "a time outside the recording leaves it");
 });
 
-test("the charts can show between a tenth of a second and a day", (t) => {
+test("a range is at least ten seconds long, ends at the latest now, and keeps a shown moment inside it", (t) => {
   const { timeline } = open(t);
-  const chosen = [5000.4, 1, 1e12, null].map((ms) => {
-    timeline.setDuration(ms);
-    return timeline.duration;
-  });
-  assert.deepEqual(chosen, [5000, 100, 24 * HOUR, null]);
+  timeline.setRange(NOW - 1, NOW + HOUR);
+  assert.deepEqual([timeline.isLive, timeline.window], [true, { start: NOW - 10_000, end: NOW }]);
+  timeline.goTo(NOW - 20 * MINUTE);
+  timeline.setRange(NOW - HOUR, NOW - 10 * MINUTE);
+  assert.equal(timeline.at, NOW - 20 * MINUTE);
+  timeline.setRange(NOW - 3 * HOUR, NOW - 2 * HOUR);
+  assert.equal(timeline.at, NOW - 3 * HOUR);
+  timeline.setRange(NaN, NOW);
+  assert.equal(timeline.at, NOW - 3 * HOUR);
 });
 
-test("the ruler has round times of the clock, the day at midnight, and no tick under a label", () => {
-  const utc = { mode: "utc", zero: null };
-  const day = { start: NOW - 24 * HOUR, end: NOW, width: 800 };
-  const { labels, ticks } = rulerOf(day, utc);
-  assert.deepEqual(labels.map(({ x, text }) => [x, text]), [[200, "18:00"], [400, "29 Dec"], [600, "06:00"]]);
-  assert.ok(ticks.every((tick) => labels.every(({ x }) => Math.abs(tick - x) > 16)));
-  const texts = (span, clock = utc) => rulerOf({ ...span, width: 800 }, clock).labels.map(({ text }) => text);
-  assert.deepEqual(texts({ start: NOW - 10_000, end: NOW }).slice(0, 2), ["11:59:52", "11:59:54"]);
-  assert.deepEqual(texts({ start: NOW - HOUR, end: NOW }, { mode: "mission", zero: NOW - 31 * MINUTE }), ["T-00:20", "T-00:10", "T+00:00", "T+00:10", "T+00:20"]);
-  for (let span = 10_000; span <= 365 * 24 * HOUR; span *= 1.7) {
-    const { labels } = rulerOf({ start: NOW - span, end: NOW, width: 1200 }, utc);
-    assert.ok(labels.length >= 2 && labels.length <= 11, `${span}`);
-    assert.ok(labels.every(({ x }, i) => i === 0 || x - labels[i - 1].x >= 105));
-  }
+test("the keys play, step, change the speed and go to the ends of the timeline", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW + 200 });
+  t.after(page.show());
+  t.after(() => {
+    page.setSpeed(1);
+    page.goLive();
+  });
+  page.goLive();
+  const press = (key, more = {}) => timelineShortcut({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat: false, ...more })?.();
+  press("ArrowRight");
+  assert.equal(page.isLive, true, "nothing is later than now");
+  press("ArrowLeft");
+  assert.equal(page.at, NOW - 100);
+  press("ArrowLeft", { altKey: true });
+  assert.equal(page.at, NOW - 600);
+  press("ArrowRight", { shiftKey: true });
+  assert.equal(page.at, NOW - 590);
+  press("ArrowUp", { shiftKey: true });
+  assert.equal(page.speed, 2);
+  press("ArrowDown", { shiftKey: true });
+  assert.equal(page.speed, 1);
+  press("Home");
+  assert.equal(page.at, page.window.start);
+  press(" ");
+  assert.equal(page.isPlaying, true);
+  press(" ");
+  assert.equal(page.isPlaying, false);
+  press("L", { shiftKey: true });
+  assert.equal(page.isLive, true);
+});
+
+test("the time under the pointer reaches everyone that marks it once, and does not change the shown moment", (t) => {
+  const { timeline } = open(t);
+  const marked = [];
+  const stop = timeline.onPoint(() => marked.push(timeline.pointed));
+  for (const time of [NOW - 5, NOW - 5, null, null]) timeline.point(time);
+  stop();
+  timeline.point(NOW);
+  assert.deepEqual([marked, timeline.isLive], [[NOW - 5, null], true]);
 });
 
 test("no time can be chosen without a timeline on the screen, and the next workspace shows the same moment", (t) => {
@@ -397,13 +422,4 @@ test("a typed time reads like the clock shows it", () => {
   assert.deepEqual(["T+00:05:00", "0:05", "-123:00:01.5"].map((text) => read(text, mission)), [at + 5 * MINUTE, at + 5 * MINUTE, at - 123 * HOUR - 1500]);
   assert.equal(read("12/28/26 16:31:05", mission), at, "a date is still a date");
   for (const text of ["T-01:99:00", "T-01:00:61", "T-99999999999:00:00"]) assert.equal(read(text, mission), null);
-});
-
-test("long mission labels keep a gap on a narrow ruler", () => {
-  const clock = { mode: "mission", zero: NOW - 20_000 * HOUR };
-  const { labels } = rulerOf({ start: NOW - 10_000, end: NOW, width: 560 }, clock);
-  assert.ok(labels.length >= 2);
-  for (let i = 1; i < labels.length; i++) {
-    assert.ok(labels[i].x - labels[i - 1].x >= 7.8 * labels[i].text.length + 14);
-  }
 });

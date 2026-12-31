@@ -1,5 +1,5 @@
 import { readStored, writeStored } from "../../lib/storage.ts";
-import { clamp, isFiniteNumber } from "../../lib/values.ts";
+import { clamp, isFiniteNumber, nextStep } from "../../lib/values.ts";
 import { DELAY_MS, type TimeSpan } from "../channels/history.ts";
 
 export const SECOND = 1000;
@@ -8,7 +8,6 @@ export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 const LENGTH_KEY = "praxis:timeline-range";
 const LENGTH_LIMITS = [10 * SECOND, 365 * DAY] as const;
-const DURATION_LIMITS = [100, DAY] as const;
 // Closer to now than this, a replay would have to ask for new samples all the time.
 const CAUGHT_UP_MS = 2 * SECOND;
 
@@ -21,17 +20,21 @@ const storedLength = () => {
 };
 
 // A workspace shows one moment. It is now while the timeline is live, and a moment of the past after a pause.
-// Every widget shows that moment, and a chart shows the time that leads up to it.
+// Every widget shows that moment, and every chart marks it with a line.
 export class Timeline {
   // The right edge of the timeline during a pause or replay. It is null while the timeline is live and ends now.
   private stoppedEnd: number | null = null;
+  // A start and an end that the user chose. The timeline then plays that part of time like a recording.
+  private chosen: TimeSpan | null = null;
   private moment = 0;
   private playing = false;
   private length = storedLength();
-  private chosenDuration: number | null = null;
   private chosenSpeed = 1;
+  private pointedTime: number | null = null;
+  private seekCount = 0;
   private bars = 0;
   private readonly listeners = new Set<() => void>();
+  private readonly pointListeners = new Set<() => void>();
 
   // Like the live charts, which wait a moment for the newest samples.
   now() {
@@ -54,16 +57,37 @@ export class Timeline {
     return this.chosenSpeed;
   }
 
-  // How much time the charts show, once the user has zoomed them. Null means that each chart shows the time it was saved with.
-  get duration() {
-    return this.chosenDuration;
+  get recording(): TimeSpan | null {
+    return this.chosen;
+  }
+
+  // Changes each time the user chooses a moment, but not while a replay moves by itself.
+  get seeks() {
+    return this.seekCount;
   }
 
   // The part of time that the timeline covers.
   get window(): TimeSpan {
+    if (this.chosen) return this.chosen;
     const end = this.stoppedEnd ?? this.now();
     return { start: end - this.length, end };
   }
+
+  // The time under the pointer, on the timeline or in a chart. All of them mark it.
+  get pointed(): number | null {
+    return this.pointedTime;
+  }
+
+  point(time: number | null) {
+    if (time === this.pointedTime) return;
+    this.pointedTime = time;
+    for (const listener of this.pointListeners) listener();
+  }
+
+  onPoint = (listener: () => void): (() => void) => {
+    this.pointListeners.add(listener);
+    return () => void this.pointListeners.delete(listener);
+  };
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -82,7 +106,7 @@ export class Timeline {
   }
 
   goLive() {
-    this.stoppedEnd = null;
+    this.stoppedEnd = this.chosen = null;
     this.playing = false;
     this.notify();
   }
@@ -94,9 +118,10 @@ export class Timeline {
     this.notify();
   }
 
-  // Goes on from the shown moment.
+  // Goes on from the shown moment. A recording that is at its end starts again.
   play() {
     if (this.isLive || this.playing) return;
+    if (this.chosen && this.moment >= this.chosen.end) this.goTo(this.chosen.start);
     this.playing = true;
     this.notify();
   }
@@ -111,53 +136,62 @@ export class Timeline {
     this.notify();
   }
 
-  // A replay that catches up with now is live again.
+  changeSpeed(direction: 1 | -1) {
+    this.setSpeed(nextStep(SPEEDS, this.chosenSpeed, direction));
+  }
+
+  // A replay that catches up with now is live again, and a recording stops at its end.
   advance(ms: number) {
     if (!this.playing || !Number.isFinite(ms) || ms <= 0) return;
     const next = this.moment + ms * this.chosenSpeed;
-    if (this.chosenSpeed >= 1 && next >= this.now() - CAUGHT_UP_MS) return this.goLive();
-    this.moveTo(next);
+    if (this.chosen && next >= this.chosen.end) {
+      this.moment = this.chosen.end;
+      this.playing = false;
+    } else {
+      if (this.chosenSpeed >= 1 && next >= this.now() - CAUGHT_UP_MS) return this.goLive();
+      this.moveTo(next);
+    }
     this.notify();
   }
 
-  // Choosing a time stops a live timeline there.
+  // Choosing a time stops a live timeline there. A time outside a recording leaves the recording.
   goTo(time: number) {
     if (!this.bars || !Number.isFinite(time)) return;
     const next = Math.min(Math.round(time), this.now());
-    if (this.at === next) return;
+    this.seekCount++;
     this.stop();
+    if (this.chosen && (next < this.chosen.start || next > this.chosen.end)) this.chosen = null;
     this.moveTo(next);
     this.notify();
   }
 
-  setDuration(ms: number | null) {
-    const next = ms === null ? null : within(ms, DURATION_LIMITS);
-    if (next === this.chosenDuration) return;
-    this.chosenDuration = next;
-    this.notify();
+  // Moves the shown moment by a little, and never out of a recording.
+  step(ms: number) {
+    // Nothing is later than now.
+    if (this.isLive && ms > 0) return;
+    const next = (this.at ?? this.now()) + ms;
+    this.goTo(this.chosen ? clamp(next, this.chosen.start, this.chosen.end) : next);
   }
 
-  // The shown moment keeps its place on the timeline, so a zoom never changes what the widgets show.
-  setLength(ms: number) {
-    const next = within(ms, LENGTH_LIMITS);
-    if (!Number.isFinite(next) || next === this.length) return;
-    if (this.stoppedEnd !== null) {
-      this.stoppedEnd = Math.min(this.moment + (this.stoppedEnd - this.moment) * (next / this.length), this.now());
+  // A range that ends now keeps the timeline live. Any other range is played like a recording.
+  setRange(start: number, end: number) {
+    if (!this.bars || !Number.isFinite(start) || !Number.isFinite(end)) return;
+    const now = this.now();
+    const last = Math.min(Math.round(end), now);
+    const length = within(last - start, LENGTH_LIMITS);
+    const first = last - length;
+    if (last >= now - CAUGHT_UP_MS) {
+      this.chosen = null;
+      this.length = length;
+      writeStored(LENGTH_KEY, length);
+      if (this.isLive) return this.notify();
+    } else {
+      this.chosen = { start: first, end: last };
     }
-    this.length = next;
-    writeStored(LENGTH_KEY, next);
-    this.notify();
-  }
-
-  zoom(factor: number) {
-    this.setLength(this.length * factor);
-  }
-
-  // Shows another part of time. The shown moment stays on the timeline, at its edge if it has to.
-  pan(ms: number) {
-    if (this.stoppedEnd === null || !Number.isFinite(ms)) return;
-    this.stoppedEnd = Math.min(this.stoppedEnd + ms, this.now());
-    this.moment = clamp(this.moment, this.stoppedEnd - this.length, this.stoppedEnd);
+    const at = this.at ?? first;
+    this.stoppedEnd = last;
+    this.moment = at < first || at > last ? first : at;
+    this.seekCount++;
     this.notify();
   }
 

@@ -22,8 +22,8 @@ export const CurveSections = (props: {
   onChange: (values: readonly (readonly ChartCurve[])[]) => void;
 }) => (
   <ListSections
-    heading="Curves"
-    itemName="Curve"
+    heading="Series"
+    itemName="Series"
     isOpen={props.isOpen}
     onToggle={props.onToggle}
     onOpen={props.onOpen}
@@ -47,13 +47,13 @@ export const CurveSections = (props: {
     {(section) => (
       <>
         <CurveChannelRow section={section} />
-        <TextRow label="Name" placeholder={commonValue(section.items.map(({ channel }) => channel))} {...section.bindEach("name")} />
+        <TextRow label="Label" placeholder={commonValue(section.items.map(({ channel }) => channel))} {...section.bindEach("name")} />
         <Show when={section.items.some(({ channel }) => channel)}>
           <NumberRow label="Stale after" unit="s" fastStep={10} {...section.bindEach("staleAfter")} />
         </Show>
-        <ColorRow label="Line color" fallback={DEFAULT_COLOR} {...section.bindEach("lineColor")} />
-        <NumberRow label="Line width" step={0.5} fastStep={2} {...section.bindEach("lineWidth")} />
-        <ChoiceRow label="Line shape" options={CURVES} {...section.bind("curve")} />
+        <ColorRow label="Color" fallback={DEFAULT_COLOR} {...section.bindEach("lineColor")} />
+        <NumberRow label="Line size" step={0.5} fastStep={2} {...section.bindEach("lineWidth")} />
+        <ChoiceRow label="Interpolation" options={CURVES} {...section.bind("curve")} />
       </>
     )}
   </ListSections>

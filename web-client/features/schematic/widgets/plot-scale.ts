@@ -31,6 +31,19 @@ export function fixedRange(a: number, b: number): Range | null {
   return range[1] - range[0] > Math.max(Math.abs(a), Math.abs(b)) * PRECISION ? range : null;
 }
 
+export interface Limits {
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
+// A limit that is not set follows the values.
+export function withLimits(auto: Range | null, { min, max }: Limits): Range | null {
+  if (min !== null && max !== null) return fixedRange(min, max) ?? auto;
+  if (!auto) return null;
+  const range: Range = [min ?? auto[0], max ?? auto[1]];
+  return range[1] > range[0] ? range : auto;
+}
+
 export function stableRange(previous: Range | null, min: number, max: number): Range {
   const span = Math.max(max - min || Math.abs(max) * 0.1 || 1, Math.max(Math.abs(min), Math.abs(max)) * PRECISION);
   const step = STEPS.find((candidate) => candidate >= span / PARTS) ?? span;
