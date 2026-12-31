@@ -61,13 +61,14 @@ function keep(entry: Recorded, time: number) {
 }
 
 function open(channel: string, at: number): Recorded {
-  const load = async (span: Parameters<typeof fetchValues>[1], signal: AbortSignal) => {
+  const load = async (span: Parameters<typeof fetchValues>[1], signal: AbortSignal): Promise<boolean> => {
     const loaded = await fetchValues(channel, span, signal).catch(() => null);
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
     if (!loaded) notifyFailure();
     // A failed request leaves no samples, so the channel is stale and never keeps an unconfirmed value.
     entry.samples = loaded ?? [];
     entry.hasAnswer = true;
+    return loaded !== null;
   };
   const onLoaded = ({ end }: TimeSpan) => {
     clearTimeout(entry.timer);
@@ -125,6 +126,12 @@ export const shown = {
   time(channel: string): number | undefined {
     const { at } = timeline;
     return at === null ? telemetry.time(channel) : displayed(channel, at)?.[0];
+  },
+  isLoading(channel: string): boolean {
+    const { at } = timeline;
+    if (at === null) return telemetry.isLoading(channel);
+    const entry = entryAt(channel, at);
+    return !entry.hasAnswer && entry.samples.length === 0;
   },
   isStale(channel: string, staleMs = STALE_MS): boolean {
     const { at } = timeline;

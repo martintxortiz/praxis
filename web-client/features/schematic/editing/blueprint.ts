@@ -2,6 +2,7 @@ import { isRecord, parseJson } from "../../../lib/values.ts";
 import type { SavedSchematic } from "../model/document.ts";
 
 const PREFIX = "praxis0:";
+const MAX_BLUEPRINT_BYTES = 10_000_000;
 
 export const isBlueprint = (text: string) => text.startsWith(PREFIX);
 
@@ -15,7 +16,26 @@ export async function encodeBlueprint(content: SavedSchematic): Promise<string> 
 export async function decodeBlueprint(text: string): Promise<Record<string, unknown> | null> {
   try {
     const compressed = Uint8Array.from(atob(text.slice(PREFIX.length)), (char) => char.charCodeAt(0));
-    const content = parseJson(await pipe(compressed, new DecompressionStream("deflate")).text());
+    const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BLUEPRINT_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    const output = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      output.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const content = parseJson(new TextDecoder().decode(output));
     return isRecord(content) ? content : null;
   } catch {
     return null;

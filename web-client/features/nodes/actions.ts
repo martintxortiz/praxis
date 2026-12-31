@@ -67,15 +67,29 @@ export async function archiveNodes(tree: TreeName, ids: readonly string[], inclu
   const nodes = await fetchNodes(tree);
   if (!nodes.ok) return nodes;
   const { moves, archivedIds } = planArchive(nodes.value, ids, includesContents);
-  const result = await changeNodes([
+  const changes = [
     ...moves.map(({ id, parentId }) => ({ id, parent_id: parentId })),
     ...archivedIds.map((id) => ({ id, archived: true })),
-  ]);
+  ];
+  if (changes.length === 0) return success(archivedIds);
+  const result = await changeNodes(changes);
   return result.ok ? success(archivedIds) : result;
 }
 
+const MAX_CHANGES = 10_000;
+
 async function changeNodes(changes: Parameters<typeof patchNodes>[0]): Promise<Result> {
-  const result = await patchNodes(changes);
-  if (result.ok || result.status !== undefined) await refreshNodes();
-  return result.ok ? success(undefined) : result;
+  if (changes.length === 0) return success(undefined);
+  let last: Result = success(undefined);
+  let touched = false;
+  for (let start = 0; start < changes.length; start += MAX_CHANGES) {
+    const result = await patchNodes(changes.slice(start, start + MAX_CHANGES));
+    touched ||= result.ok || result.status !== undefined;
+    if (!result.ok) {
+      last = result;
+      break;
+    }
+  }
+  if (touched) await refreshNodes();
+  return last;
 }

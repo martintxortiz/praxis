@@ -66,7 +66,7 @@ class KegRunner:
 
     def _advance(self) -> None:
         now = time.monotonic()
-        seconds = now - self._previous
+        seconds = min(60.0, max(0.0, now - self._previous))
         self.simulation.advance(seconds)
         self.lox.advance(seconds)
         self.etoh.advance(seconds)

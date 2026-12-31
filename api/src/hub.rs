@@ -236,9 +236,7 @@ impl Hub {
 
         frame.channels.retain(|key, definition| {
             if let Some(owner) = self.channels.get(key).and_then(|channel| channel.other_owner(link)) {
-                if is_live {
-                    report(key, is_taken(owner));
-                }
+                report(key, is_taken(owner));
                 return false;
             }
             if definition.data_type.is_some() {
@@ -249,17 +247,19 @@ impl Hub {
 
         let received_at = Instant::now();
         frame.values.retain(|key, values| {
+            if let Some(channel) = self.channels.get(key) {
+                if let Some(owner) = channel.other_owner(link) {
+                    report(key, is_taken(owner));
+                    return false;
+                }
+                let wrong = channel.data_type.and_then(|data_type| Some((data_type, values.iter().find(|value| !value.fits(data_type))?)));
+                if let Some((data_type, value)) = wrong {
+                    let start: String = value.to_string().chars().take(50).collect();
+                    report(key, format!("'{start}' is not a valid {data_type}"));
+                    return false;
+                }
+            }
             let channel = self.channels.entry(key.clone()).or_default();
-            if is_live && let Some(owner) = channel.other_owner(link) {
-                report(key, is_taken(owner));
-                return false;
-            }
-            let wrong = channel.data_type.and_then(|data_type| Some((data_type, values.iter().find(|value| !value.fits(data_type))?)));
-            if let Some((data_type, value)) = wrong {
-                let start: String = value.to_string().chars().take(50).collect();
-                report(key, format!("'{start}' is not a valid {data_type}"));
-                return false;
-            }
             if is_live {
                 let count = frame.times.len().min(values.len());
                 if count > 0 {
@@ -395,6 +395,12 @@ impl Hub {
         if self.commandable.get(&link.device).is_some_and(|commandable| Arc::ptr_eq(&commandable.link, link)) {
             self.commandable.remove(&link.device);
         }
+        self.channels.retain(|_, channel| {
+            if channel.owner.as_ref().is_some_and(|owner| Arc::ptr_eq(owner, link)) {
+                channel.owner = None;
+            }
+            !channel.is_unused()
+        });
     }
 
     pub fn accept_commands(&mut self, link: &Arc<DeviceLink>, commands: Commands) {

@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::lock;
 
 const PING_INTERVAL: Duration = Duration::from_secs(1);
+const PING_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOW: Duration = Duration::from_secs(5);
 
 pub fn milliseconds(nanoseconds: i64) -> f64 {
@@ -33,7 +34,8 @@ impl RoundTrip {
     /// Whether the caller has to send a ping now. Only one is on its way at a time, so that an answer always belongs to the last one.
     pub fn start(&self) -> bool {
         let mut ping = lock(&self.0);
-        let is_due = !ping.is_waiting && ping.sent_at.is_none_or(|sent_at| sent_at.elapsed() >= PING_INTERVAL);
+        let timed_out = ping.is_waiting && ping.sent_at.is_some_and(|sent_at| sent_at.elapsed() >= PING_TIMEOUT);
+        let is_due = timed_out || (!ping.is_waiting && ping.sent_at.is_none_or(|sent_at| sent_at.elapsed() >= PING_INTERVAL));
         if is_due {
             (ping.sent_at, ping.is_waiting) = (Some(Instant::now()), true);
         }

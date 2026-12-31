@@ -298,11 +298,17 @@ impl Message {
             _ => None,
         };
         if let (Some(seq), Some((times, values))) = (fields.seq, content) {
+            const MAX_BATCH_SPAN_NS: i64 = 7 * 86_400 * 1_000_000_000;
             if seq < 0 || times.iter().any(|time| *time < 0) {
                 return Err("seq and time cannot be negative".into());
             }
-            if times.is_empty() || !times.is_sorted() {
-                return Err("times has to go from old to new, and cannot be empty".into());
+            if times.is_empty() || times.windows(2).any(|pair| matches!(pair, [earlier, later] if later / 1000 <= earlier / 1000)) {
+                return Err("times has to go from old to new, in steps of at least 1 microsecond, and cannot be empty".into());
+            }
+            if let (Some(first), Some(last)) = (times.first(), times.last())
+                && last.saturating_sub(*first) > MAX_BATCH_SPAN_NS
+            {
+                return Err("a batch cannot span more than 7 days".into());
             }
             if let Some((key, column)) = values.iter().find(|(_, column): &(&ChannelKey, &Vec<Value>)| column.len() != times.len()) {
                 return Err(format!("{key}: {} values for {} times", column.len(), times.len()));
@@ -346,10 +352,18 @@ mod tests {
     #[test]
     fn a_batch_has_a_value_of_every_channel_for_every_time() {
         let parse = |times: &str, columns: &str| Message::parse(&format!(r#"{{"seq": 1, "times": {times}, "columns": {columns}}}"#));
-        let Ok(Message::Frame(frame)) = parse("[5, 6]", r#"{"a": [1, null], "b": [true, false]}"#) else { panic!("not a frame") };
-        assert_eq!((frame.start(), frame.end(), frame.samples()), (5, 6, 4));
+        let Ok(Message::Frame(frame)) = parse("[5000, 6000]", r#"{"a": [1, null], "b": [true, false]}"#) else { panic!("not a frame") };
+        assert_eq!((frame.start(), frame.end(), frame.samples()), (5000, 6000, 4));
         assert_eq!(frame.values["a"], [Value::Number(1.0), Value::Missing]);
-        for (times, columns) in [("[5, 6]", r#"{"a": [1]}"#), ("[]", "{}"), ("[6, 5]", r#"{"a": [1, 2]}"#), ("[-1]", r#"{"a": [1]}"#)] {
+        for (times, columns) in [
+            ("[5000, 6000]", r#"{"a": [1]}"#),
+            ("[]", "{}"),
+            ("[6000, 5000]", r#"{"a": [1, 2]}"#),
+            ("[5000, 5000]", r#"{"a": [1, 2]}"#),
+            ("[5000, 5500]", r#"{"a": [1, 2]}"#),
+            ("[-1]", r#"{"a": [1]}"#),
+            ("[0, 691200000000000]", r#"{"a": [1, 2]}"#),
+        ] {
             assert!(parse(times, columns).is_err(), "{times} {columns}");
         }
     }

@@ -23,10 +23,12 @@ export function DataPage() {
   const [dialog, open] = createDialog<Source | null>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let isLeft = false;
+  let generation = 0;
   const load = async () => {
+    const current = ++generation;
     clearTimeout(timer);
     const result = await loadJson("/data", readStoredData);
-    if (isLeft) return;
+    if (isLeft || current !== generation) return;
     clearTimeout(timer);
     setData(result);
     if (!result.ok) return;

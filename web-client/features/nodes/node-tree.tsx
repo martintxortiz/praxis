@@ -43,10 +43,15 @@ export function NodeTree(props: { treeName: TreeName }) {
   const [moves, setMoves] = createSignal<readonly Move[]>([]);
   const nodes = createMemo((): readonly Node[] | null | undefined => {
     const loaded: readonly Node[] | null | undefined = loadedNodes(treeName);
-    if (!loaded || moves().length === 0) return loaded;
+    const pendingMoves = moves();
+    if (!loaded || pendingMoves.length === 0) return loaded;
+    const targetById = new Map<string, string>();
+    for (const { movedIds, parentId } of pendingMoves) {
+      for (const id of movedIds) targetById.set(id, parentId);
+    }
     return loaded.map((node) => {
-      const move = moves().findLast(({ movedIds }) => movedIds.includes(node.id));
-      return move ? { ...node, parentId: move.parentId } : node;
+      const parentId = targetById.get(node.id);
+      return parentId !== undefined ? { ...node, parentId } : node;
     });
   });
   const root = createMemo(() => nodes()?.find((node) => node.type === "ROOT"));

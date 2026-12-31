@@ -149,10 +149,10 @@ export function drawPlot(
   return {
     range,
     inside,
-    timeAt: (x) => shown.end - range * (1 - (x - inside.x) / inside.width),
+    timeAt: (x) => (inside.width > 0 ? shown.end - range * (1 - (x - inside.x) / inside.width) : shown.end),
     xOf: (time) => area.x + plot.valToPos(time, "x", true) / pixels,
     yOf: (value) => area.y + plot.valToPos(value, "y", true) / pixels,
-    valueAt: (y) => max - ((y - inside.y) / inside.height) * (max - min),
+    valueAt: (y) => (inside.height > 0 ? max - ((y - inside.y) / inside.height) * (max - min) : min),
     values: [min, max],
     decimals: Math.min(MAX_DECIMALS, decimalsOf((max - min) / 100)),
     valueRoom: shown.valueRoom,

@@ -27,6 +27,8 @@ import { ChannelHistory, channelHistory } from "../channels/history.ts";
 import { telemetry } from "../channels/telemetry.ts";
 import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
 import { textColorsOn } from "./widgets/card.ts";
+import { SchematicEditor } from "./editing/editor.ts";
+import { hasStaleRing } from "./widgets/source.ts";
 import { MAX_RULES, matchingRule, withNewRule, withRule } from "./widgets/rules.ts";
 
 const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
@@ -133,6 +135,19 @@ test("the time after which a widget is stale is 5 seconds unless chosen, and is 
   assert.deepEqual([usual.staleAfter, slow.staleAfter, tooFast.staleAfter], [5, 60, 1]);
   const { components } = saveDocument({ widgets: [usual, slow], connections: [] });
   assert.deepEqual(components.map(({ staleAfter }) => staleAfter), [undefined, 60]);
+});
+
+test("a stale widget has a ring, but a chart does not, because its line already stops", (t) => {
+  let isStale = true;
+  t.mock.method(telemetry, "isStale", () => isStale);
+  const { widgets } = read([
+    { id: "value", channel: "p", x: 0, y: 0 },
+    { kind: "chart", id: "chart", x: 0, y: 0, curves: [{ channel: "p" }] },
+    { id: "empty", x: 0, y: 0 },
+  ]);
+  assert.deepEqual(widgets.map(hasStaleRing), [true, false, false]);
+  isStale = false;
+  assert.deepEqual(widgets.map(hasStaleRing), [false, false, false]);
 });
 
 test("choosing another time never leaves a channel without a listener, which would forget its value", (t) => {
@@ -1002,4 +1017,35 @@ test("a chart that was saved before it could be automatic keeps its time range a
   const { timeWindow, yMin, yMax } = load({});
   assert.deepEqual([timeWindow, yMin, yMax], ["automatic", null, null]);
   assert.deepEqual([load({ yMin: 0 }).yMin, load({ yMin: "x" }).yMin], [0, null]);
+});
+
+test("receiving a schematic update compares RFC 3339 timestamps numerically, not as strings", () => {
+  const initial = { saveId: "s1", components: [box("a", 0, 0)] };
+  const newer = { saveId: "s2", components: [box("a", 120, 0)] };
+  const editor = new SchematicEditor({ content: initial, updatedAt: "2026-01-01T12:00:00Z" }, async () => ({ ok: true }));
+  editor.receive({ content: newer, updatedAt: "2026-01-01T12:00:00.123456Z" });
+  assert.equal(editor.getState().document.widgets[0].x, 120);
+  editor.receive({ content: initial, updatedAt: "2026-01-01T12:00:00Z" });
+  assert.equal(editor.getState().document.widgets[0].x, 120);
+});
+
+test("live samples increment ChannelHistory.version so open fixed and long-range plots redraw", () => {
+  const history = new ChannelHistory(60_000);
+  const start = history.version;
+  history.add(1000, 1.5);
+  assert.ok(history.version > start);
+  const afterAdd = history.version;
+  history.addPeaks([[2000, 3.0]]);
+  assert.ok(history.version > afterAdd);
+  const afterPeaks = history.version;
+  history.interrupt();
+  assert.ok(history.version > afterPeaks);
+});
+
+test("SVG parser handles compact arc flags and rejects scripts and event handlers", () => {
+  const arc = parseSvg('<svg viewBox="0 0 20 20"><path d="M0 0 A5 5 0 1010 0" stroke="#fff" fill="none"/></svg>');
+  assert.ok(arc);
+  assert.ok(Number.isFinite(arc.bounds.x) && Number.isFinite(arc.bounds.width) && arc.bounds.width >= 10);
+  assert.equal(parseSvg('<svg onload="alert(1)"><circle cx="5" cy="5" r="4" stroke="#fff"/></svg>'), null);
+  assert.equal(parseSvg('<svg><script>alert(1)</script><circle cx="5" cy="5" r="4" stroke="#fff"/></svg>'), null);
 });

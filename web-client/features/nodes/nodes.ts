@@ -41,7 +41,6 @@ export function onNodesRefresh(run: () => Promise<void>) {
   return () => void loaders.delete(run);
 }
 
-void refreshNodes();
 telemetry.onTreeChange(refreshNodes);
 
 export const loadedNodes = <T extends TreeName>(tree: T): Loaded<T> =>

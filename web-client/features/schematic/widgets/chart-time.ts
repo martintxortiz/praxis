@@ -67,8 +67,8 @@ const viewKey = (w: TimedChart) => (isSynced(w) ? "" : w.id);
 const lengthOf = ({ timeWindow, timeRange }: TimeWindow) => (timeWindow === "sliding" ? timeRange * SECOND : AUTOMATIC_MS);
 
 // An open window still gets live samples, because its end is not reached yet.
-export const isOpen = ({ end }: TimeSpan) => end > Date.now() - ARRIVAL_MS;
-const openLength = ({ start, end }: TimeSpan) => end - start + ARRIVAL_MS;
+const isOpen = ({ end }: TimeSpan) => end > Date.now() - ARRIVAL_MS;
+const openLength = ({ start, end }: TimeSpan) => within(end - start + ARRIVAL_MS, LIVE_LENGTH_LIMITS);
 
 const within = (ms: number, [min, max]: readonly [number, number]) => clamp(ms, min, max);
 
@@ -337,7 +337,11 @@ export class ChartTime {
     if (!plot) return;
     const value = plot.valueAt(clamp(point.y, plot.inside.y, plot.inside.y + plot.inside.height));
     const [min, max] = plot.values;
-    this.values.set(id, [value - (value - min) * factor, value + (max - value) * factor]);
+    const nextMin = value - (value - min) * factor;
+    const nextMax = value + (max - value) * factor;
+    const limit = Math.max(Math.abs(nextMin), Math.abs(nextMax)) * 1e-10;
+    if (!Number.isFinite(nextMin) || !Number.isFinite(nextMax) || nextMax - nextMin <= limit || Math.abs(nextMin) > 1e100 || Math.abs(nextMax) > 1e100) return;
+    this.values.set(id, [nextMin, nextMax]);
     this.changed();
   }
 

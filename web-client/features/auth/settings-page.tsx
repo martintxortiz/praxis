@@ -1,5 +1,5 @@
 import type { ComponentProps, JSX } from "@solidjs/web";
-import { createSignal, createUniqueId, For, Match, Show, Switch, untrack } from "solid-js";
+import { createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
 import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { createDialog, DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
 import { FieldRow } from "@/components/ui/form-controls";
@@ -13,7 +13,7 @@ import { DIALOG_INPUT, LIST_ROW } from "@/components/ui/styles";
 import { copyText, showToast } from "@/components/ui/toast";
 import { loadJson, request } from "@/features/nodes/api";
 import { cn } from "@/lib/cn";
-import { UNEXPECTED_RESPONSE, success, type Result } from "@/lib/result";
+import { UNEXPECTED_RESPONSE, failure, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
 
 function readNames(list: unknown): readonly string[] | null {
@@ -90,12 +90,26 @@ function AccessPage(props: {
   const path = untrack(() => props.path);
   const [list, setList] = createSignal<Result<readonly string[]>>();
   const [dialog, open] = createDialog<Task>();
-  const load = async () => void setList(await loadJson(path, readNames));
+  let isLeft = false;
+  let generation = 0;
+  const load = async () => {
+    const current = ++generation;
+    const loaded = await loadJson(path, readNames);
+    if (isLeft || current !== generation) return;
+    setList(loaded);
+  };
   void load();
+  onCleanup(() => {
+    isLeft = true;
+  });
 
   const run = async ({ method, name }: Task, form: FormData): Promise<Result<string | null>> => {
     const password = form.get("password");
-    const itemPath = `${path}/${encodeURIComponent(name ?? String(form.get("name")))}`;
+    const targetName = (name ?? String(form.get("name"))).trim();
+    if (!targetName || targetName === "." || targetName === "..") {
+      return failure("Name cannot be empty, '.' or '..'.");
+    }
+    const itemPath = `${path}/${encodeURIComponent(targetName)}`;
     const result = await request(itemPath, method, password === null ? undefined : { password });
     await load();
     if (!result.ok) return result;

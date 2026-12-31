@@ -48,7 +48,17 @@ export function EditorFrame(props: { node: StoredNode; view: EditorView; menuIte
     if (!isOpen) timeline.goLive();
   });
   editors.add(editor);
-  onCleanup(() => editors.delete(editor));
+  onCleanup(() => {
+    if (!editor.hasUnsavedChanges) {
+      editors.delete(editor);
+      return;
+    }
+    const stop = editor.subscribe(() => {
+      if (editor.hasUnsavedChanges) return;
+      editors.delete(editor);
+      stop();
+    });
+  });
   createEffect(
     () => props.node,
     (node) => editor.receive(node),

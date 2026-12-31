@@ -7,6 +7,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, NamedTuple, Self
@@ -81,18 +82,27 @@ class Device:
         self._messages = 0
         self._sent_at: deque[float] = deque(maxlen=MAX_SENT_TIMES)
         self._last_time = 0
+        self._last_wall = 0
         self._commands: dict[str, tuple[type[DataType], Callable[[Any], object]]] = {}
+        self._announce_commands = False
+        self._resend_definitions = False
         self._outbox: deque[str] = deque()
         self._waiting: list[Command] = []
         self._workers: list[threading.Thread] = []
         self._is_connected = False
+        self._reader_closed = False
+        self._socket: ClientConnection | None = None
         self._last_error: str | None = None
         self._closed = False
+        self._buffer_closed = False
         self._changed = threading.Condition()
         self._safety = threading.Lock()
-        url = f"{url}/{device_id}?session={self._buffer.session}"
-        api_key = api_key or os.getenv("PRAXIS_API_KEY")
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        url = f"{url.rstrip('/')}/{device_id}?session={self._buffer.session}"
+        raw_key = api_key if api_key is not None else os.getenv("PRAXIS_API_KEY")
+        cleaned_key = raw_key.strip() if raw_key is not None else ""
+        if any(ord(char) < 32 or ord(char) == 127 for char in cleaned_key):
+            raise ValueError("api_key cannot contain control characters")
+        headers = {"Authorization": f"Bearer {cleaned_key}"} if cleaned_key else {}
         self._connection = threading.Thread(target=self._run, args=(url, headers), daemon=True)
         self._connection.start()
 
@@ -108,19 +118,28 @@ class Device:
         After `timeout` seconds it stops waiting, and logs how many frames the API did not confirm.
         """
         with self._changed:
-            last = self._buffer.next_seq - 1
-            if not self._changed.wait_for(lambda: self._closed or self._oldest() > last, timeout):
-                logger.error("Closed before the API confirmed the last %d frames", len(self._buffer))
+            if not self._closed:
+                last = self._buffer.next_seq - 1
+                if not self._changed.wait_for(lambda: self._closed or self._oldest() > last, timeout):
+                    logger.error("Closed before the API confirmed the last %d frames", len(self._buffer))
             self._closed = True
+            self._is_connected = False
+            socket = self._socket
             self._changed.notify_all()
+        if socket is not None:
+            with suppress(Exception):
+                socket.close()
         if self._connection is not threading.current_thread():
-            self._connection.join()
+            self._connection.join(max(timeout, 0.5))
         for worker in self._workers:
             if worker is not threading.current_thread():
                 worker.join(timeout)
                 if worker.is_alive():
                     logger.error("A command is still busy after close, so the hardware may not be in a safe state")
-        self._buffer.close()
+        with self._changed:
+            if not self._buffer_closed and not self._connection.is_alive():
+                self._buffer_closed = True
+                self._buffer.close()
 
     @property
     def is_connected(self) -> bool:
@@ -135,8 +154,9 @@ class Device:
     def wait_until_connected(self, timeout: float = TIMEOUT_SECONDS) -> None:
         """Raises ConnectionError with the reason when the API is not connected after `timeout` seconds."""
         with self._changed:
-            if not self._changed.wait_for(lambda: self._is_connected, timeout):
-                raise ConnectionError(self._last_error or "The API did not answer in time")
+            self._changed.wait_for(lambda: self._is_connected or self._closed, timeout)
+            if not self._is_connected:
+                raise ConnectionError(self._last_error or ("The device is closed" if self._closed else "The API did not answer in time"))
 
     def create_channel(self, name: str, *, unit: str = "", data_type: type[float | int | bool | str] = float) -> None:
         """Defines a channel. It has this name in the database and on every screen."""
@@ -175,7 +195,7 @@ class Device:
                     self._workers.append(threading.Thread(target=self._run_commands, args=(priorities,), daemon=True))
                     self._workers[-1].start()
             self._commands[name] = (data_type, handler)
-            self._outbox.append(self._announcement())
+            self._announce_commands = True
             self._changed.notify_all()
 
     def _check_new(self, name: str, data_type: type[DataType]) -> None:
@@ -193,15 +213,18 @@ class Device:
         """
         if timestamp_ns is not None:
             _check_timestamp(timestamp_ns)
-        now = time.time_ns()
         checked = {name: self._check(name, value) for name, value in values.items()}
         with self._changed:
             if self._closed:
                 raise RuntimeError("The device is closed")
             if timestamp_ns is None:
-                if self._last_time - 1_000_000 < now < self._last_time + 1000:
-                    now = self._last_time + 1000
-                self._last_time = timestamp_ns = now
+                now = time.time_ns()
+                if now + 1_000_000 >= self._last_wall and now < self._last_time + 1000:
+                    timestamp_ns = self._last_time + 1000
+                else:
+                    timestamp_ns = now
+                self._last_wall = now
+                self._last_time = timestamp_ns
             self._add_frame(timestamp_ns, checked, self._new_channels)
             self._new_channels = {}
             self._changed.notify_all()
@@ -245,10 +268,14 @@ class Device:
     def _add_frame(self, time_ns: int, values: dict[str, Value], channels: dict[str, dict[str, object]]) -> None:
         message = json.dumps({"seq": self._buffer.next_seq, "time": time_ns, "values": values, "channels": channels})
         if len(message) > MAX_FRAME_CHARS:
-            value_items = list(values.items())
-            channel_items = list(channels.items())
+            all_keys = list(dict.fromkeys([*values, *channels]))
             for half in (0, 1):
-                self._add_frame(time_ns, dict(value_items[half::2]), dict(channel_items[half::2]))
+                subset = all_keys[half::2]
+                self._add_frame(
+                    time_ns,
+                    {key: values[key] for key in subset if key in values},
+                    {key: channels[key] for key in subset if key in channels},
+                )
             return
         self._buffer.add(message)
 
@@ -260,10 +287,19 @@ class Device:
         if name not in self._types:
             raise ValueError(f"{name!r} does not exist, use create_channel first")
         expected = self._types[name]
-        if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        if value is None:
             return None
         if not _has_type(value, expected):
             raise TypeError(f"{name} is a {expected.__name__} channel, but got {value!r}")
+        if expected is float:
+            try:
+                as_float = float(value)
+            except OverflowError as error:
+                raise ValueError(f"{name}: {value} is too big to be stored as a float") from error
+            if math.isnan(as_float):
+                return None
+            if not math.isfinite(as_float):
+                raise ValueError(f"{name}: {value!r} is not a finite float")
         if isinstance(value, str):
             _check_text(value, MAX_TEXT_LENGTH)
         if isinstance(value, int) and expected is int and abs(value) >= 2**53:
@@ -314,10 +350,13 @@ class Device:
 
     def _refuse_late_commands(self) -> None:
         now = time.monotonic()
-        for command in [command for command in self._waiting if command.deadline <= now]:
+        late = [command for command in self._waiting if command.deadline <= now]
+        for command in late:
             self._waiting.remove(command)
             self._outbox.append(_result(command, "The device was busy with another command, so this one did not run"))
             logger.warning("Refused command %s: it waited too long", command.name)
+        if late:
+            self._changed.notify_all()
 
     def _execute(self, name: str, value: Value) -> str | None:
         try:
@@ -347,11 +386,14 @@ class Device:
                     logger.info("Connected")
                     was_connected = True
                     with self._changed:
+                        self._socket = socket
+                        self._reader_closed = False
                         self._sent = -1
                         self._messages = 0
                         self._sent_at.clear()
                         self._define_again()
-                        self._outbox = deque([self._announcement()] if self._commands else [])
+                        self._announce_commands = bool(self._commands)
+                        self._outbox = deque()
                         self._is_connected = True
                         self._last_error = None
                         self._changed.notify_all()
@@ -362,15 +404,23 @@ class Device:
                             with self._changed:
                                 self._messages += 1
                                 self._sent_at.append(time.monotonic())
+                                sent_index = self._messages
                             socket.send(message)
+                            with self._changed:
+                                pos = sent_index - 1 - (self._messages - len(self._sent_at))
+                                if 0 <= pos < len(self._sent_at):
+                                    self._sent_at[pos] = time.monotonic()
                     finally:
+                        with self._changed:
+                            self._socket = None
                         socket.close()
                         reader.join()
-            except (OSError, WebSocketException) as error:
+            except (OSError, WebSocketException, ValueError) as error:
                 is_refused = isinstance(error, InvalidStatus) and error.response.status_code == 401
                 self._last_error = "The API does not accept the API key" if is_refused else str(error)
                 logger.warning("Not connected: %s", self._last_error)
             with self._changed:
+                self._socket = None
                 self._is_connected = False
                 for command in self._waiting:
                     logger.warning("Dropped command %s: its connection was lost before it started", command.name)
@@ -382,57 +432,118 @@ class Device:
                 self._changed.wait_for(lambda: self._closed, RETRY_SECONDS)
 
     def _define_again(self) -> None:
-        if self._defined_at < self._oldest():
-            self._new_channels = dict(self._definitions)
-            self._defined_at = self._buffer.next_seq
+        oldest = self._oldest()
+        if self._defined_at < oldest and self._definitions:
+            if oldest < self._buffer.next_seq:
+                self._resend_definitions = True
+            else:
+                self._new_channels = dict(self._definitions)
+            self._defined_at = oldest
+
+    def _with_definitions(self, message: str) -> str:
+        if not self._resend_definitions or not self._definitions:
+            return message
+        parsed = json.loads(message)
+        merged = {**self._definitions, **parsed.get("channels", {})}
+        updated = json.dumps({**parsed, "channels": merged})
+        if len(updated) <= MAX_FRAME_CHARS:
+            self._resend_definitions = False
+            return updated
+        return message
 
     def _deadline(self, command: dict[str, Any]) -> float:
-        after = command.get("after", {"messages": 0, "ms": 0})
-        index = after["messages"] - 1 - (self._messages - len(self._sent_at))
+        after = command.get("after")
+        if not isinstance(after, dict):
+            return -math.inf
+        messages = after.get("messages")
+        ms = after.get("ms")
+        start_within = command.get("start_within")
+        if (
+            not isinstance(messages, int)
+            or isinstance(messages, bool)
+            or not isinstance(ms, (int, float))
+            or isinstance(ms, bool)
+            or not isinstance(start_within, (int, float))
+            or isinstance(start_within, bool)
+        ):
+            return -math.inf
+        index = messages - 1 - (self._messages - len(self._sent_at))
         if not 0 <= index < len(self._sent_at):
             return -math.inf
-        return self._sent_at[index] + float(after["ms"] / 1000 + command["start_within"])
+        return self._sent_at[index] + float(ms / 1000 + start_within)
 
     def _next_message(self) -> str | None:
         with self._changed:
-            self._changed.wait_for(lambda: self._closed or self._outbox or self._sent < self._buffer.next_seq - 1, HEARTBEAT_SECONDS)
-            if self._closed:
+            self._changed.wait_for(
+                lambda: self._closed
+                or self._reader_closed
+                or self._announce_commands
+                or self._outbox
+                or self._sent < self._buffer.next_seq - 1,
+                HEARTBEAT_SECONDS,
+            )
+            if self._closed or self._reader_closed:
                 return None
             self._refuse_late_commands()
+            if self._announce_commands:
+                self._announce_commands = False
+                return self._announcement()
             if self._outbox:
                 return self._outbox.popleft()
             while not (frame := self._buffer.next_after(self._sent)):
                 self.push({})
             self._sent, message = frame
-            return _stamp(message)
+            return _stamp(self._with_definitions(message))
 
     def _read(self, socket: ClientConnection) -> None:
         try:
             for message in socket:
-                self._receive(json.loads(message))
+                try:
+                    answer = json.loads(message)
+                except (json.JSONDecodeError, TypeError) as error:
+                    logger.error("The API sent invalid JSON: %s", error)
+                    continue
+                self._receive(answer)
         except WebSocketException:
             pass
         finally:
             socket.close()
+            with self._changed:
+                self._reader_closed = True
+                self._changed.notify_all()
 
-    def _receive(self, answer: dict[str, Any]) -> None:
+    def _receive(self, answer: object) -> None:
+        if not isinstance(answer, dict):
+            logger.error("The API sent an unexpected message: %r", answer)
+            return
         if "error" in answer:
-            self._last_error = answer["error"]
+            self._last_error = str(answer["error"])
             logger.error("The API rejected a message: %s", self._last_error)
         elif "command" in answer:
             fields = answer["command"]
+            if not isinstance(fields, dict) or not all(isinstance(fields.get(k), str) for k in ("id", "name", "priority")):
+                logger.error("The API sent a malformed command: %r", fields)
+                return
             with self._changed:
-                command = Command(fields["id"], fields["name"], fields["value"], fields["priority"], self._deadline(fields))
-                if command.deadline > time.monotonic():
+                command = Command(fields["id"], fields["name"], fields.get("value"), fields["priority"], self._deadline(fields))
+                if not self._commands:
+                    self._outbox.append(_result(command, f"{command.name!r} is not a command of this device"))
+                elif command.deadline > time.monotonic():
                     self._waiting.append(command)
                 else:
                     self._outbox.append(_result(command, "The command arrived too late, so it did not run"))
                     logger.warning("Refused command %s: it arrived too late", command.name)
                 self._changed.notify_all()
-        else:
+        elif "ack" in answer:
+            ack = answer["ack"]
+            if not isinstance(ack, int) or isinstance(ack, bool):
+                logger.error("The API sent an invalid ack: %r", ack)
+                return
             with self._changed:
-                self._buffer.remove_until(answer["ack"])
+                self._buffer.remove_until(ack)
                 self._changed.notify_all()
+        else:
+            logger.warning("The API sent an unknown message: %r", answer)
 
 
 def _stamp(message: str) -> str:

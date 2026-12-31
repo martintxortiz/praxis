@@ -163,17 +163,18 @@ export function createLiveSource(initialUrl = "") {
 
   function checkStale() {
     const now = performance.now();
-    let hasFresh = false;
+    let hasUpcoming = false;
     for (const [channel, { receivedAt }] of readings) {
       if (receivedAt === null) continue;
-      hasFresh = true;
       for (const { notify, staleMs } of listeners.get(channel) ?? []) {
+        if (staleMs === Infinity) continue;
         const staleAt = receivedAt + staleMs;
         if (staleAt > checkedAt && staleAt <= now) notify();
+        else if (staleAt > now) hasUpcoming = true;
       }
     }
     checkedAt = now;
-    if (!hasFresh) stopStaleTimer();
+    if (!hasUpcoming) stopStaleTimer();
   }
 
   function receive(data: unknown) {

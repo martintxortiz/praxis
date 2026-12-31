@@ -101,6 +101,10 @@ pub struct Recorded {
 }
 
 pub async fn count_recorded(State(app): State<Shared>, Json(Selection { ids }): Json<Selection>) -> ApiResult<Json<Recorded>> {
+    if ids.is_empty() {
+        return Ok(Json(Recorded { samples: 0 }));
+    }
+    let _turn = app.history_turns.acquire().await;
     let mut connection = app.pools.requests.acquire().await?;
     let (devices, mut channels) = sources(&find_hidden(&mut *connection, Some(&ids)).await?);
     remove_shared(&mut connection, &ids, &mut channels).await?;
@@ -127,6 +131,9 @@ pub async fn delete(
     Extension(login): Extension<Login>,
     Json(Removal { ids, with_data }): Json<Removal>,
 ) -> ApiResult<StatusCode> {
+    if ids.is_empty() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let mut transaction = app.pools.requests.begin().await?;
     nodes::lock_roots(&mut transaction).await?;
     sqlx::query("SELECT FROM node WHERE id = ANY($1) OR type = 'COMMAND' ORDER BY id FOR UPDATE")

@@ -38,6 +38,7 @@ use crate::{
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const INTERVAL: Duration = Duration::from_millis(20);
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SUBSCRIBED: usize = 50_000;
 
 pub async fn live(
     State(app): State<Shared>,
@@ -94,6 +95,9 @@ async fn receive_choices(app: &App, viewer: &Arc<Viewer>, stream: &mut SplitStre
         match packet {
             Packet::Text(text) => {
                 let Ok(Subscription { channels, traced }) = serde_json::from_str(&text) else { return };
+                if channels.len() > MAX_SUBSCRIBED || traced.len() > MAX_SUBSCRIBED {
+                    return;
+                }
                 *lock(&viewer.traced) = parse(&traced);
                 choice.replace(parse(&channels));
             }

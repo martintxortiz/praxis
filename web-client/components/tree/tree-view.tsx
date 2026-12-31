@@ -59,18 +59,42 @@ export function TreeView(props: {
 
   const activeFolders = createMemo(() => new Set(props.activeId ? ancestorsOf(props.tree, props.activeId).map((node) => node.id) : []));
   const folders = createMemo(() => [...props.tree.byId.values()].filter((node) => node.isGroup));
-  const hasOpenFolder = createMemo(() => folders().some((node) => node.children.length > 0 && !prefs().collapsed.includes(node.id)));
+  const collapsedSet = createMemo(() => new Set(prefs().collapsed));
+  const hasOpenFolder = createMemo(() => folders().some((node) => node.children.length > 0 && !collapsedSet().has(node.id)));
 
-  const isVisible = (id?: string) => visible().some((node) => node.id === id);
+  const visibleIndex = createMemo(() => {
+    const indexById = new Map<string, number>();
+    const all = visible();
+    for (let i = 0; i < all.length; i++) indexById.set(all[i].id, i);
+    return indexById;
+  });
+  const isVisible = (id?: string) => (id !== undefined ? visibleIndex().has(id) : false);
   const tabStopId = createMemo(() => [focusedId(), props.activeId].find(isVisible) ?? visible()[0]?.id);
 
   const { scrollRef, first, end } = createRowsInView(() => rows().length);
-  const shown = createMemo(() =>
-    rows().flatMap((row, index) => ((index >= first() && index < end()) || row.node.id === tabStopId() ? [{ row, index }] : [])),
-  );
-  const branches = createMemo(() =>
-    rows().flatMap((row, index) => (row.contentCount > 0 && index < end() && index + row.contentCount >= first() ? [{ row, index }] : [])),
-  );
+  const shown = createMemo(() => {
+    const all = rows();
+    const start = Math.max(0, first());
+    const stop = Math.min(all.length, end());
+    const result: { row: (typeof all)[number]; index: number }[] = [];
+    const tabId = tabStopId();
+    const tabIdx = tabId !== undefined ? visibleIndex().get(tabId) : undefined;
+    if (tabIdx !== undefined && tabIdx < start) result.push({ row: all[tabIdx], index: tabIdx });
+    for (let index = start; index < stop; index++) result.push({ row: all[index], index });
+    if (tabIdx !== undefined && tabIdx >= stop) result.push({ row: all[tabIdx], index: tabIdx });
+    return result;
+  });
+  const branches = createMemo(() => {
+    const all = rows();
+    const start = first();
+    const stop = Math.min(all.length, end());
+    const result: { row: (typeof all)[number]; index: number }[] = [];
+    for (let index = 0; index < stop; index++) {
+      const row = all[index];
+      if (row.contentCount > 0 && index + row.contentCount >= start) result.push({ row, index });
+    }
+    return result;
+  });
 
   const selectable = createMemo(() => visible().filter((node) => !node.isSearchAncestor));
   const selection = createTreeSelection(selectable);

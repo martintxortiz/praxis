@@ -7,9 +7,16 @@ use crate::{App, events::PRAXIS, journal::Record, lock, protocol::DeviceId, rule
 const WINDOW: Duration = Duration::from_secs(5);
 const CHANGE_MS: f64 = 100.0;
 const WARN_MS: f64 = 1000.0;
+// Unix nanoseconds for 2000-01-01T00:00:00Z.
+const MIN_PLAUSIBLE_NS: i64 = 946_684_800_000_000_000;
+const MAX_FUTURE_NS: i64 = 60_000_000_000;
 
 pub fn event_key(device: DeviceId) -> String {
     format!("clock:{device}")
+}
+
+pub fn is_impossible(measured_at: i64, received_at: i64) -> bool {
+    measured_at < MIN_PLAUSIBLE_NS || measured_at.saturating_sub(received_at) > MAX_FUTURE_NS
 }
 
 pub struct ClockWatch {
@@ -17,11 +24,26 @@ pub struct ClockWatch {
     furthest_ahead: Option<i64>,
     window_start: Instant,
     recorded_ms: Option<f64>,
+    warned_impossible: bool,
 }
 
 impl ClockWatch {
     pub fn new(device: DeviceId) -> Self {
-        Self { device, furthest_ahead: None, window_start: Instant::now(), recorded_ms: None }
+        Self { device, furthest_ahead: None, window_start: Instant::now(), recorded_ms: None, warned_impossible: false }
+    }
+
+    pub fn check_bounds(&mut self, app: &App, start: i64, end: i64, received_at: i64) {
+        if self.warned_impossible || (!is_impossible(start, received_at) && !is_impossible(end, received_at)) {
+            return;
+        }
+        self.warned_impossible = true;
+        let now = Utc::now();
+        let name = app.catalog.get().device_name(self.device);
+        tracing::warn!("Device {} sent a timestamp that cannot be right", self.device);
+        lock(&app.events).add(Some(self.device), Level::Warning, format!("{name} sent a timestamp that cannot be right"));
+        let key = event_key(self.device);
+        let text = format!("The clock of {name} is off by more than {} second", WARN_MS / 1000.0);
+        lock(&app.events).start(&key, Some(self.device), PRAXIS, Level::Warning, text, now);
     }
 
     pub fn add(&mut self, app: &App, measured_at: i64, received_at: i64) {
@@ -34,9 +56,7 @@ impl ClockWatch {
     }
 
     pub fn stop(&mut self, app: &App) {
-        if self.recorded_ms.is_none() {
-            self.record(app);
-        }
+        self.record(app);
     }
 
     fn record(&mut self, app: &App) {

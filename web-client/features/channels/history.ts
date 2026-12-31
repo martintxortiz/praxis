@@ -95,12 +95,14 @@ export class ChannelHistory {
     this.times.push(time);
     this.values.push(value);
     this.thinOut();
+    this.version++;
   }
 
   interrupt() {
     if (typeof this.values.at(-1) !== "number") return;
     this.times.push(this.times[this.times.length - 1] + 1);
     this.values.push(null);
+    this.version++;
   }
 
   merge(recorded: readonly Sample[], end = Infinity) {
@@ -154,29 +156,31 @@ interface HistoryQuery {
   readonly end?: number;
   readonly step?: number;
   readonly limit?: number;
+  readonly before?: boolean;
 }
 
-async function fetchHistory(channel: string, { start, end, step, limit = 10_000 }: HistoryQuery, signal: AbortSignal): Promise<unknown> {
+async function fetchHistory(channel: string, { start, end, step, limit = 10_000, before }: HistoryQuery, signal: AbortSignal): Promise<unknown> {
   const query = new URLSearchParams({ limit: `${limit}` });
   if (start !== undefined) query.set("start", new Date(start).toISOString());
   if (end !== undefined) query.set("end", new Date(end).toISOString());
   if (step !== undefined) query.set("step", `${Math.max(MIN_STEP_MS, step) / 1000}`);
+  if (before) query.set("before", "true");
   const response = await fetch(`/api/v1/channels/${encodeURIComponent(channel)}/history?${query}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
   });
+  if (response.status === 401 && typeof location !== "undefined" && location.pathname !== "/login") {
+    location.replace("/login");
+  }
   if (!response.ok) throw new Error(`History request failed (${response.status})`);
   return response.json();
 }
 
 // The values as they were recorded, oldest first, with the last one before the start. Texts have no steps, so only the newest 10000 of them come.
-export async function fetchValues(channel: string, { start, end, step }: Required<Omit<HistoryQuery, "limit">>, signal: AbortSignal) {
+export async function fetchValues(channel: string, { start, end, step }: Required<Omit<HistoryQuery, "limit" | "before">>, signal: AbortSignal) {
   const type = channelTypes.get(channel);
   const read = (value: TelemetryValue) => (type === "bool" && typeof value === "number" ? value !== 0 : value);
-  const parts = await Promise.all([
-    fetchHistory(channel, { end: start, limit: 1 }, signal),
-    fetchHistory(channel, type === "str" ? { start, end } : { start, end, step }, signal),
-  ]);
-  return parts.flatMap((part) => readRecorded(part, read));
+  const raw = await fetchHistory(channel, type === "str" ? { start, end, before: true } : { start, end, step, before: true }, signal);
+  return readRecorded(raw, read);
 }
 
 interface Shared {
@@ -262,14 +266,16 @@ export const channelHistory = {
       shared.delete(key);
     };
   },
-  async loadInto(history: ChannelHistory, channel: string, { start, end, step }: Needed, signal: AbortSignal): Promise<void> {
+  async loadInto(history: ChannelHistory, channel: string, { start, end, step }: Needed, signal: AbortSignal): Promise<boolean> {
     const recorded = await fetchHistory(channel, { start, end, step }, signal).then(readSamples, () => null);
-    if (signal.aborted) return;
-    if (recorded) history.merge(recorded, end);
-    else {
-      history.version++;
-      notifyFailure();
+    if (signal.aborted) return false;
+    if (recorded) {
+      history.merge(recorded, end);
+      return true;
     }
+    history.version++;
+    notifyFailure();
+    return false;
   },
   onFailure(listener: () => void): () => void {
     failureListeners.add(listener);

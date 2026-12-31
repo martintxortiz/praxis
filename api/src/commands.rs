@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{Extension, extract::State};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,7 @@ fn read_result(result: CommandResult) -> (Outcome, Option<String>) {
 fn accepts(data_type: DataType, value: &JsonValue) -> bool {
     match data_type {
         DataType::Bool => value.is_boolean(),
-        DataType::Int => value.is_i64() || value.is_u64(),
+        DataType::Int => value.as_i64().is_some_and(|number| number.unsigned_abs() < (1_u64 << 53)),
         DataType::Float => value.is_number(),
         DataType::Str => value.as_str().is_some_and(|text| protocol::check_text(text, 0, MAX_TEXT_LENGTH).is_ok()),
     }
@@ -116,7 +116,9 @@ pub async fn send_command(
             Err(problem) => (Outcome::Failed, Some(problem.clone())),
         };
         let (key, value, priority, sender) = (key.clone(), value.clone(), command.priority, login.user.clone());
-        app.journal.write(Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error });
+        if !app.journal.write(Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error }) {
+            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Could not record the command. Nothing was sent."));
+        }
     }
     if targets.iter().all(|(_, link)| link.is_err()) {
         let refusals: Vec<String> = targets

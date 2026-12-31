@@ -16,6 +16,7 @@ const isPlain = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !
 export class ChartGestures {
   private readonly chartTime: ChartTime;
   private hasDragged = false;
+  private stopDrag: (() => void) | null = null;
   // The first click of a double click must not change the shown moment.
   private undoSeek: (() => void) | null = null;
 
@@ -23,7 +24,13 @@ export class ChartGestures {
     this.chartTime = chartTime;
   }
 
+  stop() {
+    this.stopDrag?.();
+    this.stopDrag = null;
+  }
+
   press(w: TimedChart, start: MouseEvent, point: Point) {
+    this.stop();
     this.hasDragged = false;
     if (start.detail <= 1) this.undoSeek = null;
     if (start.button !== 0) return;
@@ -36,14 +43,15 @@ export class ChartGestures {
         if (this.hasDragged) drag.move({ x: point.x + pointer.clientX - start.clientX, y: point.y + pointer.clientY - start.clientY });
       },
       drop: () => {
-        stop();
+        this.stop();
         if (this.hasDragged) drag.drop?.();
       },
       cancel: () => {
-        stop();
+        this.stop();
         if (this.hasDragged) drag.cancel();
       },
     });
+    this.stopDrag = stop;
   }
 
   private dragOf(w: TimedChart, { shiftKey }: MouseEvent, point: Point): ChartDrag | null {

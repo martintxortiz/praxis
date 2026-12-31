@@ -157,11 +157,12 @@ struct Stored {
 struct Worker<'a> {
     app: &'a App,
     channels: HashSet<ChannelKey>,
+    untyped_channels: HashSet<ChannelKey>,
     devices: HashSet<DeviceId>,
 }
 
 pub async fn run(app: Shared, mut queue: Queue) {
-    let mut worker = Worker { app: &app, channels: HashSet::new(), devices: HashSet::new() };
+    let mut worker = Worker { app: &app, channels: HashSet::new(), untyped_channels: HashSet::new(), devices: HashSet::new() };
     while let Some(first) = queue.0.recv().await {
         let mut samples = first.samples();
         let mut batch = vec![first];
@@ -217,6 +218,7 @@ impl Worker<'_> {
     async fn store(&mut self, batch: &[Queued], has_duplicates: bool) -> sqlx::Result<Stored> {
         if self.app.recorder.has_smaller_tree.swap(false, Ordering::Relaxed) {
             self.channels.clear();
+            self.untyped_channels.clear();
             self.devices.clear();
         }
         let frames: Vec<(&DeviceLink, &Frame)> = batch
@@ -239,8 +241,12 @@ impl Worker<'_> {
                 if self.channels.contains(key) && !channels.contains_key(key) {
                     continue;
                 }
+                let guess = values.iter().find_map(Value::guess_type);
+                if guess.is_none() && self.untyped_channels.contains(key) && !channels.contains_key(key) {
+                    continue;
+                }
                 channels.entry(key).or_insert(link.device);
-                if let Some(guess) = values.iter().find_map(Value::guess_type) {
+                if let Some(guess) = guess {
                     types.entry(key).or_insert(guess);
                 }
             }
@@ -250,24 +256,31 @@ impl Worker<'_> {
 
         let mut transaction = self.app.pools.background.begin().await?;
         let mut has_changed_tree = false;
+        let mut added_devices = false;
+        let mut updated_channels = false;
         if !channels.is_empty() || batch.iter().any(|queued| matches!(queued.message, Message::Commands(_))) {
             nodes::lock_channels(&mut transaction).await?;
         }
         if !devices.is_empty() {
             let mut savepoint = transaction.begin().await?;
             let change = tree::add_devices(&mut savepoint, &devices).await;
-            has_changed_tree |= settle(savepoint, change).await?;
+            let (changed, saved) = settle(savepoint, change).await?;
+            has_changed_tree |= changed;
+            added_devices = saved;
         }
         if !channels.is_empty() {
             let mut savepoint = transaction.begin().await?;
             let change = tree::update_channels(&mut savepoint, &channels, &definitions, &types).await;
-            has_changed_tree |= settle(savepoint, change).await?;
+            let (changed, saved) = settle(savepoint, change).await?;
+            has_changed_tree |= changed;
+            updated_channels = saved;
         }
         for queued in batch {
             if let Message::Commands(commands) = &queued.message {
                 let mut savepoint = transaction.begin().await?;
                 let change = tree::update_commands(&mut savepoint, queued.link.device, commands).await;
-                has_changed_tree |= settle(savepoint, change).await?;
+                let (changed, _) = settle(savepoint, change).await?;
+                has_changed_tree |= changed;
             }
         }
         if has_duplicates {
@@ -278,23 +291,34 @@ impl Worker<'_> {
         let gaps = find_gaps(&mut transaction, &frames).await?;
         transaction.commit().await?;
 
-        self.channels.extend(channels.into_keys().filter(|key| types.contains_key(key)).cloned());
-        self.devices.extend(devices);
+        if updated_channels {
+            for key in channels.into_keys() {
+                if types.contains_key(key) {
+                    self.untyped_channels.remove(key);
+                    self.channels.insert(key.clone());
+                } else {
+                    self.untyped_channels.insert(key.clone());
+                }
+            }
+        }
+        if added_devices {
+            self.devices.extend(devices);
+        }
         Ok(Stored { has_changed_tree, gaps })
     }
 }
 
-async fn settle(savepoint: Transaction<'_, Postgres>, change: sqlx::Result<bool>) -> sqlx::Result<bool> {
+async fn settle(savepoint: Transaction<'_, Postgres>, change: sqlx::Result<bool>) -> sqlx::Result<(bool, bool)> {
     match change {
         Err(error) if db::is_bad_data(&error) => {
             tracing::error!("Could not update the tree. The samples are stored without it: {error}");
             savepoint.rollback().await?;
-            Ok(false)
+            Ok((false, false))
         }
         change => {
             let has_changed = change?;
             savepoint.commit().await?;
-            Ok(has_changed)
+            Ok((has_changed, true))
         }
     }
 }

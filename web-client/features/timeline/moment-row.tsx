@@ -175,7 +175,7 @@ export function MomentRow(props: {
   const isMission = () => props.clock.mode === "mission";
   const surface = () => props.surface ?? DIALOG_FIELD;
   const parts = createMemo(() => clockParts(props.times[0], 500, props.clock));
-  const parse = (value: string, date = parts().date) => parseMoment(`${date} ${value}`, props.clock, props.times[0]);
+  const parse = (value: string, date?: string) => parseMoment(date ? `${date} ${value}` : value, props.clock, props.times[0]);
   const readTime = (value: string) => {
     const time = parse(value);
     return time !== null && time <= (props.max ?? Infinity) ? time : null;

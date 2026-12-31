@@ -16,14 +16,17 @@ export interface RootFolder {
 }
 
 export function hasFolder(folder: RootFolder, id: string, excludedIds?: readonly string[]): boolean {
-  return folder.id === id || foldersIn(folder, excludedIds).some((child) => hasFolder(child, id, excludedIds));
+  const excluded = excludedIds ? new Set(excludedIds) : undefined;
+  const search = (current: RootFolder): boolean =>
+    current.id === id || foldersIn(current, excluded).some((child) => search(child));
+  return search(folder);
 }
 
-const foldersIn = (folder: RootFolder, excludedIds: readonly string[] = []) =>
-  folder.children.filter((node) => node.isGroup && !excludedIds.includes(node.id));
+const foldersIn = (folder: RootFolder, excluded?: ReadonlySet<string>) =>
+  folder.children.filter((node) => node.isGroup && !excluded?.has(node.id));
 
-const onlyFolders = (folder: RootFolder, excludedIds?: readonly string[]): TreeNode[] =>
-  foldersIn(folder, excludedIds).map((child) => ({ ...child, children: onlyFolders(child, excludedIds) }));
+const onlyFolders = (folder: RootFolder, excluded?: ReadonlySet<string>): TreeNode[] =>
+  foldersIn(folder, excluded).map((child) => ({ ...child, children: onlyFolders(child, excluded) }));
 
 function pathToFolder(folder: RootFolder, targetId: string): string[] | null {
   if (folder.id === targetId) return [folder.id];
@@ -38,7 +41,7 @@ export function FolderPicker(props: { root: RootFolder; value: string; excludedI
   const [query, setQuery] = createSignal("");
   const [closedIds, setClosedIds] = createSignal<ReadonlySet<string>>(new Set());
   const isSearching = () => query().trim() !== "";
-  const folders = createMemo(() => onlyFolders(props.root, props.excludedIds));
+  const folders = createMemo(() => onlyFolders(props.root, props.excludedIds ? new Set(props.excludedIds) : undefined));
   const shownRoot = createMemo((): RootFolder => ({ ...props.root, children: searchTree(folders(), query()) }));
   const highlightedIds = createMemo(() => new Set(pathToFolder(shownRoot(), props.value) ?? []));
   const hasMatches = () => shownRoot().children.length > 0 || props.root.name.toLowerCase().includes(query().trim().toLowerCase());

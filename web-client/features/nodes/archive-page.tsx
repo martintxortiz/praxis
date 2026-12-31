@@ -26,9 +26,11 @@ export function ArchivePage() {
   const [selected, setSelected] = createSignal<readonly TreeNode[]>([]);
   const [dialog, open] = createDialog<{ readonly nodes: readonly ArchivedNode[]; readonly ids: readonly string[] }>();
   let isLeft = false;
+  let generation = 0;
   const load = async () => {
+    const current = ++generation;
     const loaded = await loadJson("/archive", readArchive);
-    if (isLeft) return;
+    if (isLeft || current !== generation) return;
     if (loaded.ok && !untrack(archive)) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
     setArchive(loaded);
   };
@@ -76,9 +78,16 @@ export function ArchivePage() {
     const result = await whilePending(
       changes.map(({ id }) => id),
       async () => {
-        const result = await patchNodes(changes);
+        let last: Result = { ok: true, value: undefined };
+        for (let start = 0; start < changes.length; start += 10_000) {
+          const part = await patchNodes(changes.slice(start, start + 10_000));
+          if (!part.ok) {
+            last = part;
+            break;
+          }
+        }
         await refreshNodes();
-        return result;
+        return last;
       },
     );
     if (!result.ok) showToast(notRestoredToast(what, result.error));

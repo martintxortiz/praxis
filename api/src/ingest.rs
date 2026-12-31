@@ -227,6 +227,7 @@ impl Session<'_> {
             self.answer(refusal);
         }
         lock(&self.app.events).receive(self.link, &frame, is_live, &catalog);
+        self.clock.check_bounds(self.app, frame.start(), frame.end(), received_at);
         if !is_live {
             self.app.recorder.add(self.link, frame).await;
             return Ok(());

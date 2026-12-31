@@ -18,8 +18,9 @@ export const itemPath = (tab: SidebarTab, id: string) => `${TAB_PATHS[tab]}/${en
 export function parseItemPath(path: string): { readonly tab: SidebarTab; readonly id: string } | null {
   for (const tab of Object.keys(TAB_PATHS) as SidebarTab[]) {
     const prefix = `${TAB_PATHS[tab]}/`;
-    const segment = path.startsWith(prefix) ? path.slice(prefix.length).split("/")[0] : "";
-    if (segment) return { tab, id: decodeSegment(segment) };
+    if (!path.startsWith(prefix)) continue;
+    const rest = path.slice(prefix.length);
+    if (rest && !rest.includes("/")) return { tab, id: decodeSegment(rest) };
   }
   return null;
 }

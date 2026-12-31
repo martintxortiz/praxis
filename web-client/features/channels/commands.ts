@@ -101,6 +101,10 @@ export async function sendCommand(key: string, value: CommandValue, destination?
   } catch {
     return unknown;
   }
+  if (response.status === 401) {
+    if (typeof location !== "undefined" && location.pathname !== "/login") location.replace("/login");
+    return { ...unknown, outcome: "rejected", error: "Log in first." };
+  }
   if (!response.ok) {
     const error = errorMessage(data);
     const isRejected = error !== null && response.status >= 400 && response.status < 500;

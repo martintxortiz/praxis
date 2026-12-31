@@ -146,7 +146,7 @@ function CurrentValue(props: { channel: string; unit?: string }) {
   });
   const isLoading = createMemo(() => {
     tick();
-    return telemetry.isLoading(channel);
+    return shown.isLoading(channel);
   });
   const hasValue = () => text() !== UNKNOWN;
   return (
@@ -302,7 +302,7 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
     frame ??= requestAnimationFrame(() => {
       frame = null;
       chartTime.startFrame(tile?.pointer ? { id: chart().id, point: tile.pointer } : null);
-      tile?.draw(chart(), false, chartTime, false);
+      tile?.draw(chart(), false, chartTime);
     });
   };
   const channels = new ChannelWatch(redraw);
@@ -367,12 +367,20 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
 function DeviceDetails(props: { device: Node }) {
   const id = untrack(() => props.device.key);
   const [keys, setKeys] = createSignal<Result<ReadonlySet<string>>>();
+  let isLeft = false;
+  let generation = 0;
   const load = async () => {
+    const current = ++generation;
     const loaded = await loadDeviceChannels(id);
+    if (isLeft || current !== generation) return;
     setKeys(loaded);
   };
   void load();
-  onCleanup(onNodesRefresh(load));
+  const stopRefresh = onNodesRefresh(load);
+  onCleanup(() => {
+    isLeft = true;
+    stopRefresh();
+  });
 
   const channels = createMemo(() => {
     const loaded = keys();

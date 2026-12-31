@@ -231,7 +231,7 @@ export function trackDrag(start: PointerInput, { move, drop, cancel }: Required<
 
   window.addEventListener("mousemove", handleMove, { signal });
   window.addEventListener("mouseup", drop, { signal });
-  window.addEventListener("blur", drop, { signal });
+  window.addEventListener("blur", cancel, { signal });
   window.addEventListener("keydown", handleKey, { signal, capture: true });
   window.addEventListener("keyup", handleKey, { signal, capture: true });
   if (lock && typeof document !== "undefined") {

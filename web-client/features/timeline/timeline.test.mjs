@@ -223,7 +223,9 @@ test("a channel shows its last recorded value of the shown time, and the live on
   t.mock.method(globalThis, "fetch", async (url) => {
     const query = new URL(url, "http://praxis").searchParams;
     requests.push(query);
-    return Response.json(query.get("limit") === "1" ? [sample(at - 2 * HOUR, 1)] : [sample(at + 1000, 1), sample(at - 6000, 0)]);
+    const rows = [sample(at + 1000, 1), sample(at - 6000, 0)];
+    if (query.get("before") === "true") rows.push(sample(at - 2 * HOUR, 1));
+    return Response.json(rows);
   });
   t.after(page.show());
   assert.equal(shown.latest("valve"), true);
@@ -239,7 +241,7 @@ test("a channel shows its last recorded value of the shown time, and the live on
   assert.deepEqual([shown.latest("valve"), shown.isStale("valve")], [true, false]);
   page.goTo(at - 10_000);
   assert.deepEqual([shown.latest("valve"), shown.isStale("valve")], [true, true]);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 1);
   page.goLive();
   assert.equal(shown.latest("valve"), true);
 });
@@ -250,8 +252,12 @@ test("a scrub shows the newest value that is loaded, but nothing when the API st
   t.mock.method(performance, "now", () => clock);
   const answers = [];
   t.mock.method(globalThis, "fetch", (url) => {
-    const end = Date.parse(new URL(url, "http://praxis").searchParams.get("end"));
-    return new Promise((resolve) => answers.push(() => resolve(Response.json([{ time: new Date(end).toISOString(), value: end }]))));
+    const params = new URL(url, "http://praxis").searchParams;
+    const start = Date.parse(params.get("start"));
+    const end = Date.parse(params.get("end"));
+    const rows = [{ time: new Date(end).toISOString(), value: end }];
+    if (params.get("before") === "true") rows.push({ time: new Date(start).toISOString(), value: start });
+    return new Promise((resolve) => answers.push(() => resolve(Response.json(rows))));
   });
   const settle = async () => {
     for (const answer of answers.splice(0)) answer();
@@ -422,4 +428,36 @@ test("a typed time reads like the clock shows it", () => {
   assert.deepEqual(["T+00:05:00", "0:05", "-123:00:01.5"].map((text) => read(text, mission)), [at + 5 * MINUTE, at + 5 * MINUTE, at - 123 * HOUR - 1500]);
   assert.equal(read("12/28/26 16:31:05", mission), at, "a date is still a date");
   for (const text of ["T-01:99:00", "T-01:00:61", "T-99999999999:00:00"]) assert.equal(read(text, mission), null);
+});
+
+test("a failed or rejected SpanLoader request is not cached and retries cleanly", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  let calls = 0;
+  let loadedCount = 0;
+  const loader = new SpanLoader(
+    async () => {
+      calls++;
+      if (calls === 1) return false;
+      if (calls === 2) throw new Error("boom");
+      return true;
+    },
+    () => {
+      loadedCount++;
+    },
+  );
+  const point = { start: NOW - HOUR, end: NOW - HOUR, step: 1000 };
+  loader.need(point, 30_000);
+  await new Promise(setImmediate);
+  assert.equal(loader.covers(point), false);
+  assert.equal(loadedCount, 1);
+
+  loader.need(point, 30_000);
+  await new Promise(setImmediate);
+  assert.equal(loader.covers(point), false);
+
+  loader.need(point, 30_000);
+  await new Promise(setImmediate);
+  assert.equal(calls, 3);
+  assert.equal(loader.covers(point), true);
+  assert.equal(loadedCount, 3);
 });

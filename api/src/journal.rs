@@ -19,6 +19,7 @@ use crate::{
 
 const RETRY: Duration = Duration::from_secs(1);
 const MAX_WAITING: usize = 100_000;
+const MAX_BATCH: usize = 500;
 
 pub enum Record {
     CommandSent {
@@ -61,10 +62,12 @@ impl Journal {
         (Self(sender), receiver)
     }
 
-    pub fn write(&self, record: Record) {
+    pub fn write(&self, record: Record) -> bool {
         if let Err(error) = self.0.try_send(record) {
             tracing::error!("Lost a record: {error}");
+            return false;
         }
+        true
     }
 
     pub async fn flush(&self, limit: Duration) -> bool {
@@ -81,12 +84,40 @@ impl Journal {
 }
 
 pub async fn run(pool: PgPool, mut records: mpsc::Receiver<Record>) {
-    while let Some(record) = records.recv().await {
-        if let Record::Flush(written) = record {
-            let _ = written.send(());
-            continue;
+    while let Some(first) = records.recv().await {
+        let mut batch = Vec::new();
+        let mut flushes = Vec::new();
+        match first {
+            Record::Flush(written) => flushes.push(written),
+            record => batch.push(record),
         }
-        while let Err(error) = db::limit(db::GIVE_UP, write(&pool, &record)).await {
+        while batch.len() < MAX_BATCH
+            && let Ok(next) = records.try_recv()
+        {
+            match next {
+                Record::Flush(written) => flushes.push(written),
+                record => batch.push(record),
+            }
+        }
+        if !batch.is_empty() {
+            while let Err(error) = db::limit(db::GIVE_UP, write_batch(&pool, &batch)).await {
+                if db::is_bad_data(&error) {
+                    write_each(&pool, &batch).await;
+                    break;
+                }
+                tracing::error!("Could not write {} records to the journal, trying again: {error}", batch.len());
+                time::sleep(RETRY).await;
+            }
+        }
+        for written in flushes {
+            let _ = written.send(());
+        }
+    }
+}
+
+async fn write_each(pool: &PgPool, batch: &[Record]) {
+    for record in batch {
+        while let Err(error) = db::limit(db::GIVE_UP, write(pool, record)).await {
             if db::is_bad_data(&error) {
                 tracing::error!("Lost a record that the database does not accept: {error}");
                 break;
@@ -95,6 +126,143 @@ pub async fn run(pool: PgPool, mut records: mpsc::Receiver<Record>) {
             time::sleep(RETRY).await;
         }
     }
+}
+
+async fn write_batch(pool: &PgPool, batch: &[Record]) -> sqlx::Result<()> {
+    let mut transaction = pool.begin().await?;
+    let (
+        mut cmd_ids,
+        mut cmd_devices,
+        mut cmd_keys,
+        mut cmd_values,
+        mut cmd_priorities,
+        mut cmd_senders,
+        mut cmd_sent_at,
+        mut cmd_outcomes,
+        mut cmd_errors,
+    ) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut end_ids, mut end_devices, mut end_outcomes, mut end_errors, mut end_answered_at) = (vec![], vec![], vec![], vec![], vec![]);
+    let (mut clk_devices, mut clk_measured_at, mut clk_offsets) = (vec![], vec![], vec![]);
+    let (mut ev_ids, mut ev_systems, mut ev_levels, mut ev_keys, mut ev_devices, mut ev_texts, mut ev_started_at, mut ev_ended_at) =
+        (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut ev_end_ids, mut ev_end_at) = (vec![], vec![]);
+
+    for record in batch {
+        match record {
+            Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error } => {
+                cmd_ids.push(*id);
+                cmd_devices.push(device.to_string());
+                cmd_keys.push(key.as_str());
+                cmd_values.push(value);
+                cmd_priorities.push(priority.as_str());
+                cmd_senders.push(sender.as_str());
+                cmd_sent_at.push(*sent_at);
+                cmd_outcomes.push(outcome.as_str());
+                cmd_errors.push(error.as_deref());
+            }
+            Record::CommandEnded { id, device, outcome, error, answered_at } => {
+                end_ids.push(*id);
+                end_devices.push(device.to_string());
+                end_outcomes.push(outcome.as_str());
+                end_errors.push(error.as_deref());
+                end_answered_at.push(*answered_at);
+            }
+            Record::ClockOffset { device, measured_at, offset_ms } => {
+                clk_devices.push(device.to_string());
+                clk_measured_at.push(*measured_at);
+                clk_offsets.push(*offset_ms);
+            }
+            Record::EventStarted(event) => {
+                ev_ids.push(event.id);
+                ev_systems.push(event.system.as_str());
+                ev_levels.push(event.level.as_str());
+                ev_keys.push(event.key.as_str());
+                ev_devices.push(event.device.as_deref());
+                ev_texts.push(event.text.as_str());
+                ev_started_at.push(event.started_at);
+                ev_ended_at.push(event.ended_at);
+            }
+            Record::EventEnded { id, ended_at } => {
+                ev_end_ids.push(*id);
+                ev_end_at.push(*ended_at);
+            }
+            Record::Flush(_) => {}
+        }
+    }
+
+    if !cmd_ids.is_empty() {
+        sqlx::query(
+            "INSERT INTO command_log (id, device, key, value, priority, sender, sent_at, outcome, error)
+             SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::jsonb[], $5::text[], $6::text[], $7::timestamptz[], $8::text[], $9::text[])
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(cmd_ids)
+        .bind(cmd_devices)
+        .bind(cmd_keys)
+        .bind(cmd_values)
+        .bind(cmd_priorities)
+        .bind(cmd_senders)
+        .bind(cmd_sent_at)
+        .bind(cmd_outcomes)
+        .bind(cmd_errors)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    if !end_ids.is_empty() {
+        sqlx::query(
+            "UPDATE command_log SET outcome = ended.outcome, error = ended.error, answered_at = ended.answered_at
+             FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::timestamptz[])
+                 AS ended (id, device, outcome, error, answered_at)
+             WHERE command_log.id = ended.id AND command_log.device = ended.device AND command_log.outcome = 'unknown'",
+        )
+        .bind(end_ids)
+        .bind(end_devices)
+        .bind(end_outcomes)
+        .bind(end_errors)
+        .bind(end_answered_at)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    if !clk_devices.is_empty() {
+        sqlx::query(
+            "INSERT INTO clock_offset (device, measured_at, offset_ms)
+             SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::float8[]) ON CONFLICT DO NOTHING",
+        )
+        .bind(clk_devices)
+        .bind(clk_measured_at)
+        .bind(clk_offsets)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    if !ev_ids.is_empty() {
+        sqlx::query(
+            "INSERT INTO event (id, system, level, key, device, text, started_at, ended_at)
+             SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::timestamptz[], $8::timestamptz[])
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(ev_ids)
+        .bind(ev_systems)
+        .bind(ev_levels)
+        .bind(ev_keys)
+        .bind(ev_devices)
+        .bind(ev_texts)
+        .bind(ev_started_at)
+        .bind(ev_ended_at)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    if !ev_end_ids.is_empty() {
+        sqlx::query(
+            "UPDATE event SET ended_at = ended.ended_at
+             FROM unnest($1::uuid[], $2::timestamptz[]) AS ended (id, ended_at)
+             WHERE event.id = ended.id",
+        )
+        .bind(ev_end_ids)
+        .bind(ev_end_at)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await
 }
 
 async fn write(pool: &PgPool, record: &Record) -> sqlx::Result<()> {

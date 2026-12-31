@@ -100,17 +100,20 @@ class ManifoldNetwork:
                 if valve is not None:
                     valve.step(dt)
 
-        p_manifold, main_flow, branch_flows = self._solve_manifold()
+        p_manifold, _main_flow, branch_flows = self._solve_manifold()
         self.manifold_pressure_pa = p_manifold
-        self.main_line.mass_flow_kg_s = main_flow
 
+        total_flow = 0.0
         for branch, raw_flow in zip(self.branches, branch_flows, strict=True):
-            branch.fill_line.mass_flow_kg_s = self._apply_branch_flow(branch, p_manifold, raw_flow, dt)
+            applied = self._apply_branch_flow(branch, p_manifold, raw_flow, dt)
+            branch.fill_line.mass_flow_kg_s = applied
+            total_flow += applied
             if branch.vent_valve is not None:
                 branch.tank.vent(branch.vent_valve, dt)
             if branch.drain_valve is not None:
                 branch.tank.drain(branch.drain_valve, dt)
             branch.tank.relax_temperature(dt)
+        self.main_line.mass_flow_kg_s = total_flow
 
     def _solve_manifold(self) -> tuple[float, float, list[float]]:
         fluid = self.source.fluid

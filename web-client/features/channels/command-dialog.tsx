@@ -156,7 +156,7 @@ const ValueControl = (props: { id: string; dataType: DataType; text: string; isI
 
 export function ChannelValue(props: {
   channel: string;
-  from: Pick<typeof telemetry, "latest" | "isStale" | "subscribe">;
+  from: Pick<typeof telemetry, "latest" | "isStale" | "isLoading" | "subscribe">;
   staleClass?: string;
 }) {
   const { channel, readings } = untrack(() => ({ channel: props.channel, readings: props.from }));
@@ -168,7 +168,7 @@ export function ChannelValue(props: {
   });
   const isStale = createMemo(() => {
     tick();
-    return readings.isStale(channel) && !telemetry.isLoading(channel);
+    return readings.isStale(channel) && !readings.isLoading(channel);
   });
   return (
     <span class={cn("min-w-0", isStale() && (props.staleClass ?? "outline-2 outline-offset-3 outline-danger outline-dotted"))}>

@@ -552,6 +552,67 @@ os._exit(1)
         waiting = {frame["seq"] for received in frames[:2] for frame in received if frame["channels"]}
         self.assertLessEqual(len(waiting), 2, "a connection that confirms nothing must not add the definitions again and again")
 
+    def test_burst_over_1000_pushes_in_one_millisecond_stays_strictly_increasing(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        self.addCleanup(device.close, timeout=0)
+        device.create_channel("a", data_type=int)
+        with patch("time.time_ns", return_value=1_767_225_600_000_000_000):
+            for i in range(1200):
+                device.push({"a": i})
+        times = [frame["time"] // 1000 for frame in frames(device)]
+        self.assertEqual(len(times), 1200)
+        self.assertTrue(all(b > a for a, b in zip(times, times[1:])))
+
+    def test_malformed_server_messages_and_string_ack_do_not_wipe_buffer(self) -> None:
+        done = threading.Event()
+
+        def api(socket: ServerConnection) -> None:
+            with suppress(ConnectionClosed):
+                first = json.loads(socket.recv())
+                socket.send("not json")
+                socket.send(json.dumps({"ack": "oops"}))
+                socket.send(json.dumps({"status": "unknown"}))
+                socket.send(json.dumps({"command": {"id": "1", "name": "x", "priority": "normal", "after": None}}))
+                done.wait(5)
+                socket.send(json.dumps({"ack": first["seq"]}))
+
+        with serve(api, "127.0.0.1", 0) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            device = Device(2000000001, f"ws://127.0.0.1:{server.socket.getsockname()[1]}/")
+            self.addCleanup(device.close, timeout=0)
+            device.create_channel("a")
+            device.push({"a": 1.0})
+            device.wait_until_connected(timeout=5)
+            time.sleep(0.15)
+            self.assertEqual(len(frames(device)), 1, "string ack must not delete buffered frames")
+            self.assertTrue(device.is_connected)
+            done.set()
+            server.shutdown()
+
+    def test_non_finite_and_oversized_values_are_rejected(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        self.addCleanup(device.close, timeout=0)
+        device.create_channel("f", data_type=float)
+        device.create_channel("i", data_type=int)
+        with self.assertRaises(ValueError):
+            device.push({"f": 10**309})
+        with self.assertRaises(ValueError):
+            device.push({"f": float("inf")})
+        with self.assertRaises(TypeError):
+            device.push({"i": float("nan")})
+
+    def test_corrupted_disk_buffer_recovers_on_startup(self) -> None:
+        with TemporaryDirectory() as folder:
+            corrupt = f"{folder}/2000000001.db"
+            with open(corrupt, "wb") as handle:
+                handle.write(b"not a sqlite database")
+            with self.assertLogs("praxis_device.buffer", "ERROR"):
+                device = Device(2000000001, NOWHERE, buffer_folder=folder)
+            self.addCleanup(device.close, timeout=0)
+            device.create_channel("a")
+            device.push({"a": 1.0})
+            self.assertEqual(len(frames(device)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

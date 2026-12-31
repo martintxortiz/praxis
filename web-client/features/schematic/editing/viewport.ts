@@ -43,7 +43,7 @@ export function fitTo(bounds: Rect, { width, height }: Size, { padding, maxScale
   return centerOn({ x: 0, y: 0, scale }, { width, height }, centerOf(bounds));
 }
 
-export const lineHeightOf = ({ deltaMode }: WheelEvent) =>
+const lineHeightOf = ({ deltaMode }: WheelEvent) =>
   deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
 
 // Browsers turn the wheel sideways while Shift is held.

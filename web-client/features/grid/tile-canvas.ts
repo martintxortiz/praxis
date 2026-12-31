@@ -5,7 +5,7 @@ import { canvasColors } from "@/features/schematic/model/style";
 import type { ChartTime } from "@/features/schematic/widgets/chart-time";
 import { Painter } from "@/features/schematic/widgets/painter";
 import { definitionOf, type Widget } from "@/features/schematic/widgets/registry";
-import { hasStaleSource } from "@/features/schematic/widgets/source";
+import { hasStaleRing } from "@/features/schematic/widgets/source";
 
 const RING_ROOM = 6;
 
@@ -29,7 +29,7 @@ export class TileCanvas {
     this.observer.disconnect();
   }
 
-  draw(widget: Widget, isEditing: boolean, chartTime: ChartTime, marksStale = true) {
+  draw(widget: Widget, isEditing: boolean, chartTime: ChartTime) {
     const { canvas, rect } = this;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx || rect.width === 0 || rect.height === 0) return;
@@ -45,7 +45,7 @@ export class TileCanvas {
     const painter = new Painter(ctx, 1, rect, isEditing ? null : this.pointer, chartTime);
     const tile = "borderRadius" in widget ? { ...widget, borderRadius: 0 } : widget;
     definitionOf(widget.kind).draw(painter, tile, rect);
-    if (marksStale && hasStaleSource(widget)) drawStaleRing(painter, growRect(rect, -RING_ROOM), 0);
+    if (hasStaleRing(widget)) drawStaleRing(painter, growRect(rect, -RING_ROOM), 0);
     if (this.focused) painter.focusRing(this.focused);
   }
 

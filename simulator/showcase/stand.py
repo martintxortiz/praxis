@@ -124,8 +124,9 @@ class Leg:
             self.flow_kg_s = area * math.sqrt(2.0 * self.density_kg_m3 * max(0.0, self.pressure_pa - chamber_pa))
         self._move_liquid(-(self.flow_kg_s + DRAIN_KG_S * opening["drain"]) * dt)
 
-        purge = PURGE_MANIFOLD_PA * opening["purge"] * min(1.0, supply_pa / REGULATOR_PA)
-        used += opening["purge"] * PURGE_MOL_S * dt
+        purge = PURGE_MANIFOLD_PA * opening["purge"] * min(1.0, max(0.0, supply_pa) / REGULATOR_PA)
+        if supply_pa > AMBIENT_PRESSURE_PA:
+            used += opening["purge"] * PURGE_MOL_S * dt
         target = chamber_pa + purge + self.flow_kg_s**2 / (2.0 * self.density_kg_m3 * injector**2)
         self.injector_pa += (target - self.injector_pa) * -math.expm1(-dt / MANIFOLD_RESPONSE_S)
         return used
@@ -167,8 +168,14 @@ class StaticFireStand:
         self.legs[fluid].valves[valve].command(opened)
 
     def step(self, seconds: float) -> None:
-        for _ in range(max(1, round(seconds / SUBSTEP_S))):
-            self._step_once(SUBSTEP_S)
+        if not math.isfinite(seconds) or seconds < 0.0:
+            raise ValueError(f"seconds must be finite and non-negative, got {seconds!r}")
+        if seconds == 0.0:
+            return
+        steps = max(1, math.ceil(seconds / SUBSTEP_S))
+        dt = seconds / steps
+        for _ in range(steps):
+            self._step_once(dt)
 
     def _step_once(self, dt: float) -> None:
         before, self.clock = self.clock, self.clock + dt
@@ -178,7 +185,8 @@ class StaticFireStand:
                     self.command(name, valve, opened)
 
         for leg in self.legs.values():
-            self.bottle_mol -= leg.step(dt, self.chamber_pa, self.bottle_pa, is_filling=self.clock < 50.0)
+            used = leg.step(dt, self.chamber_pa, self.bottle_pa, is_filling=self.clock < 50.0)
+            self.bottle_mol = max(0.0, self.bottle_mol - used)
 
         flows = [leg.flow_kg_s for leg in self.legs.values()]
         burning_pa = sum(flows) * CHARACTERISTIC_VELOCITY_M_S / THROAT_AREA_M2 if min(flows) > 0.05 else 0.0

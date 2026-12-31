@@ -142,7 +142,7 @@ impl EventLog {
                 let measured_at = sample_time(*time);
                 let at = if is_live { received_at - (end - measured_at) } else { measured_at };
                 if *value != Value::Bool(true) {
-                    self.end(key.as_str(), at);
+                    self.end_if_newer(key.as_str(), at, !is_live);
                 } else if !self.active.contains_key(key.as_str())
                     && let Some(EventDefinition { system, level, text }) = self.definitions.get(key).cloned()
                 {
@@ -177,7 +177,15 @@ impl EventLog {
     }
 
     pub fn end(&mut self, key: &str, at: DateTime<Utc>) {
-        let Some(id) = self.active.remove(key) else { return };
+        self.end_if_newer(key, at, false);
+    }
+
+    fn end_if_newer(&mut self, key: &str, at: DateTime<Utc>, require_newer: bool) {
+        let Some(&id) = self.active.get(key) else { return };
+        if require_newer && self.recent.iter().any(|event| event.id == id && at < event.started_at) {
+            return;
+        }
+        self.active.remove(key);
         if let Some(event) = self.recent.iter_mut().find(|event| event.id == id) {
             let ended_at = at.max(event.started_at);
             event.ended_at = Some(ended_at);
@@ -204,9 +212,8 @@ impl EventLog {
     fn push(&mut self, event: Event) {
         self.journal.write(Record::EventStarted(event.clone()));
         self.recent.push_back(event);
-        if self.recent.len() > MAX_RECENT
-            && let Some(oldest) = self.recent.iter().position(|event| event.ended_at.is_some())
-        {
+        while self.recent.len() > MAX_RECENT {
+            let Some(oldest) = self.recent.iter().position(|event| event.ended_at.is_some()) else { break };
             self.recent.remove(oldest);
         }
         self.mark_changed();

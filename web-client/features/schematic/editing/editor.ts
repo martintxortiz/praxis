@@ -207,7 +207,7 @@ export class SchematicEditor {
   }
 
   receive({ content, updatedAt }: StoredVersion) {
-    if (updatedAt <= this.updatedAt || this.hasUnsavedChanges || this.preview) return;
+    if (!isNewerTimestamp(updatedAt, this.updatedAt) || this.hasUnsavedChanges || this.preview) return;
     this.updatedAt = updatedAt;
     this.openedSaveId = content.saveId;
     const { document, skipped } = readDocument(content);
@@ -257,6 +257,13 @@ export class SchematicEditor {
 
   anchorJunctions(movingIds: ReadonlySet<string> = NOTHING): JunctionAnchors {
     return anchorJunctions(this.current.document.connections, this.layout.routes, movingIds);
+  }
+
+  editLocal(patch: PatchSource, ids: ReadonlySet<string>) {
+    const { document } = this.current;
+    const patched = patchDocument(document, ids, patch);
+    if (isSameDocument(document, patched)) return;
+    this.update({ document: patched });
   }
 
   edit(patch: PatchSource, ids: ReadonlySet<string> = this.current.selectedIds) {
@@ -373,10 +380,17 @@ export class SchematicEditor {
     if (blockedIds.size === 0) return;
     const { connections } = document;
     const withBranches = connections.filter(({ id }) => [...blockedIds].some((blockedId) => hangsFrom(id, blockedId, connections)));
+    const wasEditing = this.current.isEditing;
     this.notify({
       type: "warning",
       text: "Not deleted, because other lines branch from it.",
-      action: { label: `Delete ${withBranches.length} lines`, run: () => this.remove(idsOf(withBranches)) },
+      action: {
+        label: `Delete ${withBranches.length} lines`,
+        run: () => {
+          if (wasEditing && !this.current.isEditing) return;
+          this.remove(idsOf(withBranches));
+        },
+      },
     });
   }
 
@@ -510,6 +524,22 @@ const tilesOf = ({ widgets }: SchematicDocument): SchematicDocument => ({
 const countItems = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 const isSameList = (a: readonly SchematicItem[], b: readonly SchematicItem[]) =>
   a.length === b.length && a.every((item, i) => item === b[i] || JSON.stringify(item) === JSON.stringify(b[i]));
+function timestampParts(iso: string): readonly [number, number] | null {
+  const millis = Date.parse(iso);
+  if (!Number.isFinite(millis)) return null;
+  const fraction = /\.(\d+)/.exec(iso)?.[1] ?? "";
+  const subMillis = Number(fraction.slice(3, 6).padEnd(3, "0"));
+  return [millis, subMillis];
+}
+
+function isNewerTimestamp(next: string, current: string): boolean {
+  if (!current) return Boolean(next);
+  const a = timestampParts(next);
+  const b = timestampParts(current);
+  if (!a || !b) return next > current;
+  return a[0] !== b[0] ? a[0] > b[0] : a[1] > b[1];
+}
+
 const isSameDocument = (a: SchematicDocument, b: SchematicDocument) => isSameList(a.widgets, b.widgets) && isSameList(a.connections, b.connections);
 const allItems = ({ widgets, connections }: SchematicDocument): readonly SchematicItem[] => [...widgets, ...connections];
 const idsOf = (items: readonly { readonly id: string }[]): ReadonlySet<string> => new Set(items.map(({ id }) => id));

@@ -129,7 +129,10 @@ export class CanvasView implements EditorView {
     if (this.wasEditing && !isEditing) this.endDrag();
     if (this.wasEditing !== isEditing) this.updateHover();
     // In edit mode the charts look as they are saved.
-    if (isEditing) this.chartTime.resetAll();
+    if (isEditing) {
+      timeline.point(null);
+      this.chartTime.resetAll();
+    }
     this.wasEditing = isEditing;
     this.watchChannels();
     this.redraw();
@@ -295,7 +298,14 @@ export class CanvasView implements EditorView {
   clickActionAt(pointer: PointerInput): (() => void) | null {
     const isViewing = !this.editor.getState().isEditing && !this.isSpaceHeld;
     const found = isViewing && controlAt(this.editor, this.toCanvas(pointer), this.viewport.scale);
-    return found ? () => this.pressControl(found.widgetId, found.control) : null;
+    if (!found) return null;
+    const { widgetId, control } = found;
+    return () => {
+      if (this.editor.getState().isEditing || this.isSpaceHeld) return;
+      const current = controlAt(this.editor, this.toCanvas(this.pointer ?? pointer), this.viewport.scale);
+      if (!current || current.widgetId !== widgetId || current.control.label !== control.label) return;
+      this.pressControl(current.widgetId, current.control);
+    };
   }
 
   // A click on a chart shows that moment in the whole workspace.
@@ -307,6 +317,7 @@ export class CanvasView implements EditorView {
 
   pressControl(widgetId: string, control: Control) {
     if ("send" in control) this.send?.(control.send);
+    else if (typeof this.editor.editLocal === "function") this.editor.editLocal(control.change, new Set([widgetId]));
     else this.editor.edit(control.change, new Set([widgetId]));
   }
 
@@ -410,7 +421,9 @@ export class CanvasView implements EditorView {
   }
 
   private handleKey(e: KeyboardEvent) {
-    if (e.key === "Escape") this.chartTime.escape();
+    if (e.type === "keydown" && e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role='dialog']")) {
+      this.chartTime.escape();
+    }
     if (MODIFIERS.has(e.key)) {
       if (this.pointer) this.movePointer(pointerWithKeys(this.pointer, e));
     } else if (e.type === "keyup") {

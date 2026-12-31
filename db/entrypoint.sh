@@ -13,7 +13,7 @@ if [ "${1:-}" = "postgres" ] && [ -s "${PGDATA}/PG_VERSION" ]; then
 
     if [ -n "${POSTGRES_PASSWORD:-}" ]; then
         echo "Syncing PostgreSQL role/database credentials with current environment..."
-        pg_ctl -D "$PGDATA" -o "-c listen_addresses='' -p ${PGPORT:-5432}" -w start
+        pg_ctl -D "$PGDATA" -t 600 -o "-c listen_addresses='' -p ${PGPORT:-5432}" -w start
         trap 'pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null 2>&1 || true' EXIT
 
         local_psql() {

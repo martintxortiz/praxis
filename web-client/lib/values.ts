@@ -64,7 +64,8 @@ export function parseDuration(text: string): number | null {
   const typed = text.toLowerCase().replaceAll(",", ".").replace(/\s/g, "");
   const counts = DURATION_PATTERN.exec(typed);
   if (!typed || !counts) return parseNumber(text);
-  return TIME_UNITS.reduce((sum, [, length], index) => sum + Number(counts[index + 1] ?? 0) * length, 0);
+  const total = TIME_UNITS.reduce((sum, [, length], index) => sum + Number(counts[index + 1] ?? 0) * length, 0);
+  return Number.isFinite(total) ? total : null;
 }
 
 export const nextStep = (values: readonly number[], current: number, direction: 1 | -1) =>

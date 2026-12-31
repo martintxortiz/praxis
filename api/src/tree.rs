@@ -50,6 +50,9 @@ pub async fn update_channels(
     for mut node in existing {
         let Some((key, _)) = node.content.get("key").and_then(Json::as_str).and_then(|key| channels.get_key_value(key)) else { continue };
         missing.remove(key);
+        if node.node_type != NodeType::Data {
+            continue;
+        }
         let before = node.content.clone();
         let definition = definitions.get(key);
         if let Some(definition) = definition {

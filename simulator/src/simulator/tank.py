@@ -42,6 +42,7 @@ class Tank:
         require_positive(self.effective_bulk_modulus_pa, "Effective bulk modulus")
         require_positive(self.ambient_pressure_pa, "Ambient pressure")
         require_positive(self.ambient_temperature_k, "Ambient temperature")
+        require_positive(self.ullage_molar_mass_kg_mol, "Ullage molar mass")
         require_nonnegative(self.liquid_mass_kg, "Initial liquid mass")
 
         self.temperature_k = self.ambient_temperature_k
@@ -83,6 +84,8 @@ class Tank:
         return min(gas_stiffness, liquid_stiffness)
 
     def add_liquid(self, mass_kg: float, inlet_temperature_k: float | None = None) -> float:
+        if not math.isfinite(mass_kg):
+            raise ValueError(f"mass_kg must be finite, got {mass_kg!r}")
         previous_ullage = self.ullage_volume_m3
         new_mass = max(0.0, self.liquid_mass_kg + mass_kg)
         added = new_mass - self.liquid_mass_kg
@@ -106,6 +109,8 @@ class Tank:
         return added
 
     def vent(self, vent_valve: Valve, delta_seconds: float) -> float:
+        if not math.isfinite(delta_seconds):
+            raise ValueError(f"delta_seconds must be finite, got {delta_seconds!r}")
         eff_area = vent_valve.effective_area_m2
         if eff_area <= 0.0 or delta_seconds <= 0.0:
             return 0.0
@@ -118,6 +123,8 @@ class Tank:
         return self._release_liquid(eff_area, self.pressure_pa - self.ambient_pressure_pa, delta_seconds)
 
     def drain(self, drain_valve: Valve, delta_seconds: float) -> float:
+        if not math.isfinite(delta_seconds):
+            raise ValueError(f"delta_seconds must be finite, got {delta_seconds!r}")
         eff_area = drain_valve.effective_area_m2
         if eff_area <= 0.0 or delta_seconds <= 0.0:
             return 0.0
@@ -149,6 +156,8 @@ class Tank:
         return moles_out * self.ullage_molar_mass_kg_mol / delta_seconds
 
     def relax_temperature(self, delta_seconds: float) -> None:
+        if not math.isfinite(delta_seconds) or delta_seconds < 0.0:
+            raise ValueError(f"delta_seconds must be finite and non-negative, got {delta_seconds!r}")
         alpha = -math.expm1(-delta_seconds / THERMAL_RELAXATION_S)
         self.temperature_k += (self.ambient_temperature_k - self.temperature_k) * alpha
         self._recompute_pressure()
@@ -171,4 +180,7 @@ class Tank:
         a = v_liquid / self.effective_bulk_modulus_pa
         b = v_tank - v_liquid * (1.0 + self.ambient_pressure_pa / self.effective_bulk_modulus_pa)
         discriminant = b * b + 4.0 * a * nrt
-        self.pressure_pa = max(1.0, (-b + math.sqrt(discriminant)) / (2.0 * a))
+        root = math.sqrt(discriminant)
+        # Avoid catastrophic cancellation when a * nrt is small relative to b * b.
+        pressure = (2.0 * nrt) / (b + root) if b >= 0.0 else (-b + root) / (2.0 * a)
+        self.pressure_pa = max(1.0, pressure)

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     env,
     error::Error,
     io,
@@ -46,17 +46,25 @@ const LOGIN_ATTEMPTS: u8 = 5;
 
 #[derive(Default)]
 struct Attempts {
-    by_login: HashMap<(String, bool), (Instant, u8)>,
+    by_login: HashMap<(String, bool), VecDeque<Instant>>,
 }
 
 impl Attempts {
     fn reserve(&mut self, name: &str, is_known: bool, now: Instant) -> Result<(), u64> {
-        self.by_login.retain(|_, (start, _)| now.duration_since(*start) < LOGIN_WINDOW);
-        let (start, count) = self.by_login.entry((name.to_owned(), is_known)).or_insert((now, 0));
-        if *count >= LOGIN_ATTEMPTS {
-            return Err(LOGIN_WINDOW.as_secs() - now.duration_since(*start).as_secs());
+        self.by_login.retain(|_, times| {
+            while times.front().is_some_and(|at| now.duration_since(*at) >= LOGIN_WINDOW) {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
+        let times = self.by_login.entry((name.to_owned(), is_known)).or_default();
+        if times.len() >= usize::from(LOGIN_ATTEMPTS)
+            && let Some(oldest) = times.front()
+        {
+            let elapsed = now.duration_since(*oldest).as_secs();
+            return Err(LOGIN_WINDOW.as_secs().saturating_sub(elapsed).max(1));
         }
-        *count += 1;
+        times.push_back(now);
         Ok(())
     }
 }
@@ -194,7 +202,9 @@ impl AuthStore {
 pub async fn run(app: Shared) {
     loop {
         time::sleep(REFRESH).await;
-        tokio::join!(app.auth.refresh_sessions(), app.auth.refresh_browsers(), app.auth.refresh_keys());
+        app.auth.refresh_sessions().await;
+        app.auth.refresh_browsers().await;
+        app.auth.refresh_keys().await;
     }
 }
 
@@ -378,6 +388,7 @@ pub async fn change_password(
         .await?;
     transaction.commit().await?;
     app.auth.end_sessions(|token, session| session.user == name && *token != login.token).await;
+    app.auth.refresh_browsers().await;
     tracing::info!("Changed the password of {name}");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -524,6 +535,15 @@ mod tests {
         assert_eq!(attempts.reserve("alice", false, start + LOGIN_WINDOW - Duration::from_millis(1)), Err(1));
         assert_eq!(attempts.reserve("alice", false, start + LOGIN_WINDOW), Ok(()));
         assert_eq!(attempts.by_login.len(), 1, "the others expired");
+
+        // Sliding window: four late guesses cannot be followed by five more right after the first expires.
+        let mut sliding = Attempts::default();
+        assert_eq!(sliding.reserve("alice", false, start), Ok(()));
+        for offset in 1..5 {
+            assert_eq!(sliding.reserve("alice", false, start + Duration::from_secs(25 + offset)), Ok(()));
+        }
+        assert_eq!(sliding.reserve("alice", false, start + LOGIN_WINDOW + Duration::from_secs(1)), Ok(()));
+        assert!(sliding.reserve("alice", false, start + LOGIN_WINDOW + Duration::from_secs(2)).is_err());
     }
 
     #[test]

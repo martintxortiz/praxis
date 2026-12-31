@@ -197,18 +197,26 @@ pub async fn create_node(
 ) -> ApiResult<(StatusCode, Json<Node>)> {
     let NodeCreate { name, node_type, mut content, parent_id } = input;
     check_name(&name)?;
-    let root: Option<String> = sqlx::query_scalar(
+    let (root, is_archived, parent_type): (Option<String>, bool, Option<String>) = sqlx::query_as(
         "WITH RECURSIVE lineage AS (
-             SELECT id, parent_id, name FROM node WHERE id = $1
+             SELECT id, parent_id, name, type, archived FROM node WHERE id = $1
              UNION
-             SELECT node.id, node.parent_id, node.name FROM node JOIN lineage ON node.id = lineage.parent_id
+             SELECT node.id, node.parent_id, node.name, node.type, node.archived FROM node JOIN lineage ON node.id = lineage.parent_id
          )
-         SELECT name FROM lineage WHERE parent_id IS NULL",
+         SELECT (SELECT name FROM lineage WHERE parent_id IS NULL),
+                EXISTS (SELECT FROM lineage WHERE archived),
+                (SELECT type FROM lineage WHERE id = $1)",
     )
     .bind(parent_id)
-    .fetch_optional(&app.pools.requests)
+    .fetch_one(&app.pools.requests)
     .await?;
     let tree = root.as_deref().and_then(Tree::parse).ok_or_else(|| ApiError::invalid("Parent node not found"))?;
+    if !matches!(parent_type.as_deref().and_then(NodeType::parse), Some(NodeType::Root | NodeType::Group)) {
+        return Err(ApiError::invalid("Parent node must be a root or folder"));
+    }
+    if is_archived {
+        return Err(ApiError::invalid("Cannot create a node inside an archived folder"));
+    }
     if !tree.allows(node_type) {
         return Err(ApiError::invalid(format!("{node_type} is not allowed in {tree}")));
     }
@@ -301,7 +309,14 @@ async fn change(app: &App, user: &str, changes: Vec<NodeChange>) -> ApiResult<Ve
     let mut parents = Parents::default();
     if changes.iter().any(|change| change.update.parent_id.is_some()) {
         lock_roots(&mut transaction).await?;
-        parents.0 = sqlx::query_as("SELECT id, parent_id FROM node").fetch_all(&mut *transaction).await?.into_iter().collect();
+        let rows: Vec<(Uuid, Option<Uuid>, String)> =
+            sqlx::query_as("SELECT id, parent_id, type FROM node").fetch_all(&mut *transaction).await?;
+        for (id, parent_id, node_type) in rows {
+            parents.0.insert(id, parent_id);
+            if matches!(NodeType::parse(&node_type), Some(NodeType::Root | NodeType::Group)) {
+                parents.1.insert(id);
+            }
+        }
     }
     let ids: Vec<Uuid> = changes.iter().map(|change| change.id).collect();
     let nodes: Vec<Node> = sqlx::query_as("SELECT * FROM node WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
@@ -344,7 +359,7 @@ async fn change(app: &App, user: &str, changes: Vec<NodeChange>) -> ApiResult<Ve
 }
 
 #[derive(Default)]
-struct Parents(HashMap<Uuid, Option<Uuid>>);
+struct Parents(HashMap<Uuid, Option<Uuid>>, HashSet<Uuid>);
 
 impl Parents {
     fn lineage(&self, id: Uuid) -> impl Iterator<Item = Uuid> {
@@ -364,6 +379,9 @@ fn apply(node: &mut Node, update: NodeUpdate, parents: &mut Parents) -> ApiResul
     if let Some(parent) = update.parent_id.filter(|parent| node.parent_id != Some(*parent)) {
         if !parents.0.contains_key(&parent) {
             return Err(ApiError::invalid("Parent node not found"));
+        }
+        if !parents.1.contains(&parent) {
+            return Err(ApiError::invalid("Parent node must be a root or folder"));
         }
         if parents.lineage(parent).any(|id| id == node.id) {
             return Err(ApiError::invalid("Cannot move a node into itself or its descendant"));

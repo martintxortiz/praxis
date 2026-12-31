@@ -4,6 +4,7 @@ services:
       context: ./db
       dockerfile: Dockerfile
     restart: unless-stopped
+    shm_size: 256m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-praxis}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -39,6 +40,11 @@ services:
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
     volumes:
       - backups:/backups
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "10"
 
   api:
     build:

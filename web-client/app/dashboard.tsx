@@ -11,6 +11,7 @@ import { Toaster } from "@/components/ui/toast";
 import { SETTINGS_PAGES, SettingsPanel } from "@/features/auth/settings-panel";
 import { EventBar } from "@/features/events/event-bar";
 import { NodeTree } from "@/features/nodes/node-tree";
+import { refreshNodes } from "@/features/nodes/nodes";
 import { Header } from "@/features/shell/header";
 import { Sidebar } from "@/features/shell/sidebar";
 import { announceTelemetryProblems } from "@/features/shell/telemetry-toasts";
@@ -43,9 +44,14 @@ function pageAt(path: string): (() => JSX.Element) | null {
   return null;
 }
 
-announceTelemetryProblems();
+let hasStarted = false;
 
 export function Dashboard() {
+  if (!hasStarted) {
+    hasStarted = true;
+    announceTelemetryProblems();
+    void refreshNodes();
+  }
   const page = createMemo(() => pageAt(currentPath()));
   return (
     <Contained fallback={(retry) => <FullPage text="Praxis stopped working because of an error" onRetry={retry} />}>

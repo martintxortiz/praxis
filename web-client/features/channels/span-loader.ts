@@ -12,11 +12,11 @@ export class SpanLoader {
   private margin = 0;
   private renewAt = 0;
   private loading: AbortController | null = null;
-  private readonly load: (span: Needed, signal: AbortSignal) => Promise<void>;
+  private readonly load: (span: Needed, signal: AbortSignal) => Promise<boolean | void>;
   private readonly onLoaded: (needed: Needed) => void;
 
   // `load` gets the span with its margin, and `onLoaded` the span that was needed when the request started.
-  constructor(load: (span: Needed, signal: AbortSignal) => Promise<void>, onLoaded: (needed: Needed) => void) {
+  constructor(load: (span: Needed, signal: AbortSignal) => Promise<boolean | void>, onLoaded: (needed: Needed) => void) {
     this.load = load;
     this.onLoaded = onLoaded;
   }
@@ -44,16 +44,28 @@ export class SpanLoader {
 
   private async run() {
     const loading = (this.loading = new AbortController());
-    while (this.needed && !this.isReady(this.needed)) {
-      const { needed } = this;
-      const { start, end, step } = needed;
-      const span = { start: start - this.margin, end: Math.max(end, Math.min(end + this.margin, Date.now())), step };
-      await this.load(span, loading.signal);
-      if (loading.signal.aborted) return;
-      this.loaded = span;
-      this.renewAt = (end + span.end) / 2;
-      this.onLoaded(needed);
+    try {
+      while (this.needed && !this.isReady(this.needed)) {
+        const { needed } = this;
+        const { start, end, step } = needed;
+        const span = { start: start - this.margin, end: Math.max(end, Math.min(end + this.margin, Date.now())), step };
+        let ok: boolean | void = false;
+        try {
+          ok = await this.load(span, loading.signal);
+        } catch {
+          ok = false;
+        }
+        if (loading.signal.aborted) return;
+        if (ok === false) {
+          this.onLoaded(needed);
+          return;
+        }
+        this.loaded = span;
+        this.renewAt = (end + span.end) / 2;
+        this.onLoaded(needed);
+      }
+    } finally {
+      if (this.loading === loading) this.loading = null;
     }
-    this.loading = null;
   }
 }

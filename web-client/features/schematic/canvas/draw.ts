@@ -11,7 +11,7 @@ import { routeToPoint } from "../routing/router.ts";
 import { routeConnection } from "../routing/routes.ts";
 import { Painter, layoutBadge } from "../widgets/painter.ts";
 import { definitionOf, rectOf, type Widget } from "../widgets/registry.ts";
-import { hasStaleSource } from "../widgets/source.ts";
+import { hasStaleRing } from "../widgets/source.ts";
 import type { CanvasView, Readout } from "./canvas-view.ts";
 import { drawingOrder, reshapableConnection } from "./pick.ts";
 
@@ -56,7 +56,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
     const definition = definitionOf(widget.kind);
     if (painter.isVisible(rect)) {
       definition.draw(painter, widget, rect);
-      if (hasStaleSource(widget)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
+      if (hasStaleRing(widget)) drawStaleRing(painter, rect, "borderRadius" in widget ? widget.borderRadius : 0);
     }
     const label = definition.outsideLabel?.(widget, rect);
     if (label) painter.badge(label);

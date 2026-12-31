@@ -30,7 +30,6 @@ type Attributes = Readonly<Record<string, string>>;
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const ROOT_PAINT: Paint = { fill: "currentColor", stroke: "none", dash: [], cap: "round", join: "round", matrix: IDENTITY };
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
-const PATH_TOKEN = /[a-zA-Z]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g;
 const TAG = /<(\/?)([a-zA-Z][\w:-]*)(?=[\s/>])([^<>]*)>/g;
 const ATTRIBUTE = /(?<![\w:.-])([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -40,6 +39,7 @@ const IGNORED_TAGS = new Set(["defs", "clippath", "mask", "pattern", "lineargrad
 
 export function parseSvg(source: string): SvgDrawing | null {
   if (!source.includes("<svg")) return null;
+  if (/<script\b/i.test(source) || /\bon[a-z]+\s*=/i.test(source)) return null;
   const svg = source.replace(/<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!DOCTYPE[\s\S]*?(?:>|$)/gi, "");
   const shapes: SvgShape[] = [];
   const bounds = new Bounds();
@@ -239,8 +239,7 @@ function readPoints(coordinates: readonly number[], isClosed: boolean, bounds: B
 }
 
 function addPathBounds(bounds: Bounds, d: string) {
-  const tokens = d.match(PATH_TOKEN) ?? [];
-  let next = 0;
+  let cursor = 0;
   let command = "";
   let previous = "";
   let x = 0,
@@ -250,12 +249,31 @@ function addPathBounds(bounds: Bounds, d: string) {
     controlX = 0,
     controlY = 0;
 
-  while (next < tokens.length) {
-    if (/[a-zA-Z]/.test(tokens[next])) command = tokens[next++];
+  const skipSeparators = () => {
+    while (cursor < d.length && /[\s,]/.test(d[cursor])) cursor++;
+  };
+  const readNumber = (origin = 0): number | null => {
+    skipSeparators();
+    const match = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(d.slice(cursor));
+    if (!match) return null;
+    cursor += match[0].length;
+    return Number(match[0]) + origin;
+  };
+  const readFlag = (): boolean | null => {
+    skipSeparators();
+    const ch = d[cursor];
+    if (ch !== "0" && ch !== "1") return null;
+    cursor++;
+    return ch === "1";
+  };
+
+  while (cursor < d.length) {
+    skipSeparators();
+    if (cursor >= d.length) break;
+    if (/[a-zA-Z]/.test(d[cursor])) command = d[cursor++];
     const type = command.toUpperCase();
     const originX = command === type ? 0 : x;
     const originY = command === type ? 0 : y;
-    const read = (origin = 0) => Number(tokens[next++]) + origin;
     const mirrored = (curves: string) => (curves.includes(previous) ? [2 * x - controlX, 2 * y - controlY] : [x, y]);
 
     if (type === "Z") {
@@ -263,8 +281,11 @@ function addPathBounds(bounds: Bounds, d: string) {
       y = startY;
       command = "";
     } else if (type === "M" || type === "L") {
-      x = read(originX);
-      y = read(originY);
+      const nx = readNumber(originX);
+      const ny = readNumber(originY);
+      if (nx === null || ny === null) break;
+      x = nx;
+      y = ny;
       bounds.add(x, y);
       if (type === "M") {
         startX = x;
@@ -272,17 +293,25 @@ function addPathBounds(bounds: Bounds, d: string) {
         command = command === "M" ? "L" : "l";
       }
     } else if (type === "H") {
-      x = read(originX);
+      const nx = readNumber(originX);
+      if (nx === null) break;
+      x = nx;
       bounds.add(x, y);
     } else if (type === "V") {
-      y = read(originY);
+      const ny = readNumber(originY);
+      if (ny === null) break;
+      y = ny;
       bounds.add(x, y);
     } else if (type === "C" || type === "S") {
-      const [x1, y1] = type === "C" ? [read(originX), read(originY)] : mirrored("CS");
-      controlX = read(originX);
-      controlY = read(originY);
-      const endX = read(originX),
-        endY = read(originY);
+      const first = type === "C" ? [readNumber(originX), readNumber(originY)] : mirrored("CS");
+      const cx2 = readNumber(originX);
+      const cy2 = readNumber(originY);
+      const endX = readNumber(originX);
+      const endY = readNumber(originY);
+      if (first[0] === null || first[1] === null || cx2 === null || cy2 === null || endX === null || endY === null) break;
+      const [x1, y1] = first;
+      controlX = cx2;
+      controlY = cy2;
       for (let i = 1; i <= 16; i++) {
         const t = i / 16;
         bounds.add(cubic(x, x1, controlX, endX, t), cubic(y, y1, controlY, endY, t));
@@ -290,9 +319,11 @@ function addPathBounds(bounds: Bounds, d: string) {
       x = endX;
       y = endY;
     } else if (type === "Q" || type === "T") {
-      [controlX, controlY] = type === "Q" ? [read(originX), read(originY)] : mirrored("QT");
-      const endX = read(originX),
-        endY = read(originY);
+      const ctrl = type === "Q" ? [readNumber(originX), readNumber(originY)] : mirrored("QT");
+      const endX = readNumber(originX);
+      const endY = readNumber(originY);
+      if (ctrl[0] === null || ctrl[1] === null || endX === null || endY === null) break;
+      [controlX, controlY] = ctrl;
       for (let i = 1; i <= 12; i++) {
         const t = i / 12;
         bounds.add(quadratic(x, controlX, endX, t), quadratic(y, controlY, endY, t));
@@ -300,18 +331,19 @@ function addPathBounds(bounds: Bounds, d: string) {
       x = endX;
       y = endY;
     } else if (type === "A") {
-      const rx = read(),
-        ry = read(),
-        rotation = read(),
-        largeArc = read(),
-        sweep = read();
-      const endX = read(originX),
-        endY = read(originY);
-      addArcBounds(bounds, x, y, rx, ry, rotation, largeArc !== 0, sweep !== 0, endX, endY);
+      const rx = readNumber();
+      const ry = readNumber();
+      const rotation = readNumber();
+      const largeArc = readFlag();
+      const sweep = readFlag();
+      const endX = readNumber(originX);
+      const endY = readNumber(originY);
+      if (rx === null || ry === null || rotation === null || largeArc === null || sweep === null || endX === null || endY === null) break;
+      addArcBounds(bounds, x, y, rx, ry, rotation, largeArc, sweep, endX, endY);
       x = endX;
       y = endY;
     } else {
-      next++;
+      cursor++;
     }
     previous = type;
   }

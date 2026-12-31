@@ -8,7 +8,7 @@ use tokio::time;
 
 use crate::rules::Tree;
 
-const MIGRATIONS: [(&str, &str); 9] = [
+const MIGRATIONS: [(&str, &str); 10] = [
     ("0001", include_str!("../migrations/0001_nodes_and_samples.sql")),
     ("0002", include_str!("../migrations/0002_command_log_and_clock_offset.sql")),
     ("0003", include_str!("../migrations/0003_device_session_and_telemetry_gap.sql")),
@@ -18,6 +18,7 @@ const MIGRATIONS: [(&str, &str); 9] = [
     ("0007", include_str!("../migrations/0007_users_and_device_keys.sql")),
     ("0008", include_str!("../migrations/0008_api_key.sql")),
     ("0009", include_str!("../migrations/0009_deletion.sql")),
+    ("0010", include_str!("../migrations/0010_indexes.sql")),
 ];
 const MIGRATION_LOCK: i64 = 7_243_392_201;
 
@@ -32,7 +33,7 @@ pub struct Pools {
 
 pub async fn connect() -> Result<Pools, Box<dyn Error>> {
     let options = connect_options()?.options([("idle_in_transaction_session_timeout", "30s")]);
-    let background = pool_options().max_connections(5).connect_with(options.clone()).await?;
+    let background = pool_options().max_connections(8).connect_with(options.clone()).await?;
     let requests = pool_options()
         .max_connections(15)
         .acquire_timeout(Duration::from_secs(10))
@@ -49,7 +50,6 @@ fn pool_options() -> PgPoolOptions {
     PgPoolOptions::new()
         .test_before_acquire(false)
         .before_acquire(|connection, _| Box::pin(async move { limit(CHECK, connection.ping()).await.map(|()| true) }))
-        .after_release(|connection, _| Box::pin(async move { limit(CHECK, connection.ping()).await.map(|()| true) }))
 }
 
 pub async fn limit<T>(limit: Duration, work: impl Future<Output = sqlx::Result<T>>) -> sqlx::Result<T> {
