@@ -1,0 +1,182 @@
+# The limits of the qualification program. The rig reads this file and prints a matrix of requirement, case and verdict.
+# Fix a limit before a run. A change after a result needs a reason in the commit message.
+#
+# metric: the name of the measured value in results.json
+# max or min: the limit that the metric must meet
+
+[[requirement]]
+id = "DI-01"
+title = "Praxis stores each acknowledged sample once, unaltered and with its exact time"
+metric = "samples_missing_duplicated_or_altered"
+max = 0
+source = "ECSS-E-ST-40C 5.6.3.1"
+cases = ["TC-01", "TC-04", "TC-07", "TC-12"]
+
+[[requirement]]
+id = "DI-02"
+title = "Praxis reports each sample that it discards or never stores"
+metric = "samples_lost_without_report"
+max = 0
+source = "2003 Northeast blackout, a failure that nobody was told about"
+cases = ["TC-01", "TC-04", "TC-07", "TC-08", "TC-10"]
+
+[[requirement]]
+id = "DI-03"
+title = "Acknowledged samples survive a killed API or database"
+metric = "samples_lost_after_crash"
+max = 0
+source = "Rebello and others, USENIX ATC 2020"
+cases = ["TC-07"]
+
+[[requirement]]
+id = "PF-01"
+title = "A new value reaches a viewer within 500 milliseconds at the mission profile"
+metric = "viewer_latency_p99_ms"
+max = 500
+goal = 200
+source = "FAA HF-STD-001 exhibit 8.15.6.1.2, 0.5 seconds for a local update and 0.2 seconds for data field entry as the goal"
+cases = ["TC-03"]
+
+[[requirement]]
+id = "PF-02"
+title = "The sustained rate of the scaled mission profile is at least twice the mission rate"
+metric = "sustained_samples_per_second"
+min = 135120
+source = "ECSS-E-ST-40C 2009 5.3.8.1, 50% load margin at the preliminary design review"
+cases = ["TC-02"]
+
+[[requirement]]
+id = "PF-03"
+title = "At the mission profile the API and the database use at most 75% of their processor and memory caps"
+metric = "resource_use_percent"
+max = 75
+source = "ECSS-E-ST-40C 2009 5.3.8.1, 25% margins at the qualification review"
+cases = ["TC-03"]
+
+[[requirement]]
+id = "PF-04"
+title = "A command gets its answer within 2 seconds, at the mission profile and during overload"
+metric = "command_round_trip_p99_ms"
+max = 2000
+source = "FAA HF-STD-001 exhibit 8.15.6.1.2, 2 seconds for a function selection"
+cases = ["TC-03", "TC-04"]
+
+[[requirement]]
+id = "PF-05"
+title = "A chart of all stored data of one channel loads within 2 seconds"
+metric = "history_chart_p99_ms"
+max = 2000
+source = "FAA HF-STD-001 exhibit 8.15.6.1.2, 2 seconds for a host update"
+cases = ["TC-06"]
+
+[[requirement]]
+id = "PF-06"
+title = "10,000 raw samples of one channel load within 10 seconds"
+metric = "history_raw_p99_ms"
+max = 10000
+source = "FAA HF-STD-001 exhibit 8.15.6.1.2, 10 seconds for a file update"
+cases = ["TC-06"]
+
+[[requirement]]
+id = "PF-07"
+title = "Ten viewers can watch at the mission profile within the PF-01 limit"
+metric = "viewers_within_latency_limit"
+min = 10
+source = "Program assumption. Set it to the number of consoles at your test site."
+cases = ["TC-05"]
+
+[[requirement]]
+id = "PF-08"
+title = "With 10,000 channels the channel tree loads within 2 seconds"
+metric = "tree_load_p99_ms_at_10000_channels"
+max = 2000
+source = "Synnax names 1 to 10,000 channels as its design range. FAA HF-STD-001 allows 2 seconds for a host update."
+cases = ["TC-05"]
+
+[[requirement]]
+id = "ST-01"
+title = "A steady run causes no restart and no memory trend that uses a quarter of a cap within 30 days"
+metric = "memory_growth_in_30_days_percent_of_cap"
+max = 25
+source = "ECSS-E-ST-40C 2009 25% memory margin. Machida and others, WoSAR 2013, on trend tests."
+cases = ["TC-12"]
+
+[[requirement]]
+id = "ST-02"
+title = "After a fault ends, latency returns inside the PF-01 limit within 60 seconds"
+metric = "fault_recovery_seconds"
+max = 60
+source = "Principles of chaos engineering, return to steady state"
+cases = ["TC-07"]
+
+[[requirement]]
+id = "ST-03"
+title = "After overload ends, the system recovers within 60 seconds and nobody restarts it"
+metric = "overload_recovery_seconds"
+max = 60
+source = "Huang and others, OSDI 2022, on metastable failures"
+cases = ["TC-04"]
+
+[[requirement]]
+id = "ST-04"
+title = "Overload causes no out of memory kill and no restart"
+metric = "processes_killed"
+max = 0
+source = "ECSS-E-ST-40C 5.6.3.1, stress inputs"
+cases = ["TC-04"]
+
+[[requirement]]
+id = "ST-05"
+title = "A database that stops storing, and a silent device, raise a critical event within 10 seconds"
+metric = "fault_announcement_seconds"
+max = 10
+source = "2003 Northeast blackout"
+cases = ["TC-07"]
+
+[[requirement]]
+id = "RB-01"
+title = "Bad input from one device never restarts the API and never alters the data of another device"
+metric = "bad_input_side_effects"
+max = 0
+source = "British air traffic failure of 2023. ECSS-E-ST-40C 5.5.3.2."
+cases = ["TC-09"]
+
+[[requirement]]
+id = "RB-02"
+title = "Praxis rejects or marks a timestamp that cannot be right"
+metric = "impossible_times_accepted_without_notice"
+max = 0
+source = "Patriot failure of 1991, a time error that grew unnoticed"
+cases = ["TC-08"]
+
+[[requirement]]
+id = "RB-03"
+title = "A full database disk does not stop the API, and storage resumes without loss"
+metric = "samples_lost_after_disk_full"
+max = 0
+source = "ECSS-E-ST-40C 5.6.3.1, isolate and reduce the effect of errors"
+cases = ["TC-07"]
+
+[[requirement]]
+id = "SC-01"
+title = "Each private route and socket refuses missing or wrong credentials"
+metric = "private_routes_open"
+max = 0
+source = "ECSS-E-ST-40C 5.6.3.1, security testing"
+cases = ["TC-11"]
+
+[[requirement]]
+id = "SC-02"
+title = "Command and event records are complete and no application user can delete them"
+metric = "audit_records_lost_or_deletable"
+max = 0
+source = "NIST SP 800-53 AU-9"
+cases = ["TC-10"]
+
+[[requirement]]
+id = "SC-03"
+title = "The API limits password guesses for one name"
+metric = "password_guesses_accepted_in_30_seconds"
+max = 5
+source = "NIST SP 800-53 AC-7"
+cases = ["TC-11"]

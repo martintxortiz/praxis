@@ -1,0 +1,22 @@
+# The caps of the reference configuration in config.toml. A run with --deployed leaves this file out.
+services:
+  db:
+    cpuset: ${QUAL_DB_CPUSET}
+    mem_limit: ${QUAL_DB_MEMORY}
+    memswap_limit: ${QUAL_DB_MEMORY}
+    cpu_shares: ${QUAL_CPU_SHARES}
+    environment: # timescaledb-tune would otherwise read the processors of the host.
+      TS_TUNE_MEMORY: ${QUAL_DB_TUNE_MEMORY}
+      TS_TUNE_NUM_CPUS: "2"
+
+  api:
+    cpuset: ${QUAL_API_CPUSET}
+    mem_limit: ${QUAL_API_MEMORY}
+    memswap_limit: ${QUAL_API_MEMORY}
+    cpu_shares: ${QUAL_CPU_SHARES}
+
+  web:
+    cpuset: ${QUAL_WEB_CPUSET}
+    mem_limit: ${QUAL_WEB_MEMORY}
+    memswap_limit: ${QUAL_WEB_MEMORY}
+    cpu_shares: ${QUAL_CPU_SHARES}

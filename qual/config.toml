@@ -1,0 +1,163 @@
+# The reference configuration, the mission profile and the run profiles. The rig reads each number from here.
+# A change under [reference] or [mission] makes the baseline invalid.
+
+fuzz_messages = 5000 # TC-09, random messages with a fixed seed.
+fuzz_days = 10_000 # TC-09, the number of days in one frame.
+
+[project]
+compose_name = "praxis-qual" # The rig touches only containers, networks and volumes of this Compose project.
+
+[reference]
+cpu_shares = 512 # Half the default, so the other containers of this machine get processor time first.
+oom_score_adj = 500 # The kernel kills these processes before any other process.
+
+[reference.database]
+cpuset = "0,2"
+memory_mb = 2560
+
+[reference.api]
+cpuset = "0,2"
+memory_mb = 1024
+
+[reference.web]
+cpuset = "0,2"
+memory_mb = 256
+
+[reference.load]
+cpuset = "1,3" # The other physical core. The rig checks this against the host topology.
+memory_mb = 1024
+
+[build] # Image builds and the existing tests. They use the processors of [reference.load].
+memory_mb = 3072
+image = "moby/buildkit:buildx-stable-1"
+
+[guard]
+min_available_memory_mb = 1500
+min_free_disk_gb = 15
+check_seconds = 2
+
+[neighbors] # Other work on this host disturbs a measurement. The rig waits for a quiet host and never stops that work.
+busy_percent = 12 # Neighbors that use more of the host than this in one second are busy. 25 is one processor.
+quiet_seconds = 20 # A case with timed limits starts after this many quiet seconds.
+wait_minutes = 30 # Then it starts anyway.
+allowed_percent_of_time = 5 # The rig repeats a case when the neighbors were busy for longer than this.
+attempts = 3
+
+[deployed] # The settings that timescaledb-tune chose for the local deployment. A run with --deployed must get the same.
+shared_buffers = "4794888kB"
+work_mem = "29975kB"
+max_wal_size = "1GB"
+
+[mission.low_speed]
+channels = 200
+rate_hz = 250
+samples_per_frame = 25
+
+[mission.fast_pressure]
+channels = 16
+rate_hz = 1000
+samples_per_frame = 20
+
+[mission.housekeeping]
+channels = 100
+rate_hz = 10
+samples_per_frame = 1
+
+[mission.valve_controller]
+channels = 20 # Bool states.
+events = 8 # Bool channels that are events.
+commands = 4
+rate_hz = 20
+samples_per_frame = 1
+
+[mission.viewers]
+count = 5
+channels_each = 60
+
+# TC-02 also searches the limit of these two shapes. The rate_hz is the starting rate of one device.
+[shape.deep] # Few channels, many samples in a frame.
+channels = 16
+rate_hz = 5000
+samples_per_frame = 500
+
+[shape.wide] # Many channels, one sample in a frame.
+channels = 2000
+rate_hz = 40
+samples_per_frame = 1
+
+[overload] # TC-04 runs each phase at two times and then at three times the sustained rate.
+burst_seconds = 5 # A perfect system stores this backlog in 30 seconds, half of the 60 seconds that ST-03 allows.
+flood_seconds = 30 # Long enough to fill the queue of the API.
+
+[scaling] # The steps of TC-05.
+viewers = [5, 10, 20, 40, 80, 160]
+channels = [1000, 10_000, 20_000, 50_000]
+
+[alarm_flood] # TC-10. Each channel is an event that changes with every sample.
+seconds = 20
+steps = [{ channels = 20, rate_hz = 10 }, { channels = 200, rate_hz = 50 }]
+
+[faults] # The lengths of the faults in TC-07, in seconds.
+steady = 10 # Normal behavior before each fault.
+announce = 15 # How long the killed database stays away, so that the 10 seconds of ST-05 can pass.
+overflow = 40 # Long enough to overflow the small buffer.
+observe = 65 # How long the rig watches the recovery. ST-02 allows 60 seconds.
+crash = 5 # How long a killed process stays away.
+freeze = 30
+slow = 60
+cut = 30
+silent = 20
+disk_full = 30
+disk_factor = 0.2 # The part of the mission rate in the disk full test, so that the small disk holds the run.
+disk_mb = 1200 # The memory file system of the disk full test.
+small_buffer_bytes = 3_000_000 # The library has 100,000,000. The overflow test shrinks it.
+
+[profile.smoke] # Checks that the rig works. Its numbers are not results.
+warmup_seconds = 3
+measure_seconds = 10
+repetitions = 1
+search_repetitions = 1
+search_shapes = ["mission", "deep", "wide"]
+history_samples = 1_000_000
+history_channels = 10
+history_days = 3 # The samples spread over this many past days, so most of them are compressed.
+history_queries = 100
+soak_seconds = 120
+soak_disk_budget_gb = 2
+
+[profile.standard]
+warmup_seconds = 10
+measure_seconds = 30
+repetitions = 5
+search_repetitions = 3
+search_shapes = ["mission", "deep", "wide"]
+history_samples = 30_000_000
+history_channels = 10
+history_days = 10 # The samples spread over this many past days, so most of them are compressed.
+history_queries = 100
+soak_seconds = 3600
+soak_disk_budget_gb = 12
+
+[profile.soak]
+warmup_seconds = 10
+measure_seconds = 60
+repetitions = 5
+search_repetitions = 3
+search_shapes = ["mission", "deep", "wide"]
+history_samples = 100_000_000
+history_channels = 10
+history_days = 30 # The samples spread over this many past days, so most of them are compressed.
+history_queries = 100
+soak_seconds = 28800
+soak_disk_budget_gb = 15
+
+[profile.compare] # One run of a comparison. run.py --versus alternates ten of them.
+warmup_seconds = 5
+measure_seconds = 20
+repetitions = 2
+search_repetitions = 1
+search_shapes = ["mission"]
+history_samples = 5_000_000
+history_channels = 10
+history_days = 5
+history_queries = 100

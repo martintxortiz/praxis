@@ -1,0 +1,8 @@
+# The disk full test keeps the database in a memory file system, so that it cannot fill the disk of the host.
+volumes:
+  timescaledb_data:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=${QUAL_DISK_MB}m,uid=1000,gid=1000,mode=0700

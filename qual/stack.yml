@@ -1,0 +1,24 @@
+# What the test stack changes in docker-compose.yml of the commit under test. run.py sets the variables from config.toml.
+# The higher score makes the kernel end these processes before those of any other container.
+services:
+  db:
+    build: !reset null
+    image: ${QUAL_DB_IMAGE}
+    pull_policy: never
+    oom_score_adj: ${QUAL_OOM_SCORE}
+
+  api:
+    build: !reset null
+    image: ${QUAL_API_IMAGE}
+    pull_policy: never
+    oom_score_adj: ${QUAL_OOM_SCORE}
+
+  web:
+    build: !reset null
+    image: ${QUAL_WEB_IMAGE}
+    pull_policy: never
+    oom_score_adj: ${QUAL_OOM_SCORE}
+
+networks:
+  default:
+    internal: true # The stack cannot reach the internet or another stack.
