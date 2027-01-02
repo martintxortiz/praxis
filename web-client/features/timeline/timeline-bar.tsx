@@ -5,7 +5,7 @@ import { SelectControl } from "@/components/ui/select-control";
 import { FOCUS_RING } from "@/components/ui/styles";
 import { telemetry } from "@/features/channels/telemetry";
 import { cn } from "@/lib/cn";
-import { follow } from "@/lib/follow";
+import { follow, visibilityInterval } from "@/lib/follow";
 import { clamp } from "@/lib/values";
 import { clock } from "./clock";
 import { durationLabel, momentLabel } from "./labels";
@@ -18,23 +18,19 @@ const SHOW_MS = 1;
 
 const SPEED_OPTIONS = SPEEDS.map((speed) => ({ value: `${speed}`, label: `${speed}×` }));
 
+// The timeline runs a moment behind the clock, so its seconds start at another time.
+const onTimelineSecond = visibilityInterval(1000, () => timeline.now());
+
 // Moves a replay on, frame by frame, and calls `tick` each second while nothing plays.
 function runTimeline(tick: () => void): () => void {
   let last = performance.now();
   let frame: number | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const step = (time: number) => {
     // The frame stays registered while advance notifies, so that no second loop starts.
     timeline.advance(clamp(time - last, 0, MAX_FRAME_MS));
     last = time;
     if (frame !== null) frame = requestAnimationFrame(step);
-  };
-  const schedule = () => {
-    timer = setTimeout(() => {
-      tick();
-      schedule();
-    }, 1000 - (timeline.now() % 1000));
   };
   const update = () => {
     tick();
@@ -46,17 +42,18 @@ function runTimeline(tick: () => void): () => void {
       cancelAnimationFrame(frame);
       frame = null;
     }
-    clearTimeout(timer);
-    if (!isPlaying && !document.hidden) schedule();
   };
   const stopTimeline = timeline.subscribe(update);
+  const stopTicking = onTimelineSecond(() => {
+    if (frame === null) tick();
+  });
   document.addEventListener("visibilitychange", update);
   update();
   return () => {
     stopTimeline();
+    stopTicking();
     document.removeEventListener("visibilitychange", update);
     if (frame !== null) cancelAnimationFrame(frame);
-    clearTimeout(timer);
   };
 }
 

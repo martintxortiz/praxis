@@ -29,7 +29,7 @@ import { momentLabel } from "@/features/timeline/labels";
 import { timeline } from "@/features/timeline/timeline";
 import { cn } from "@/lib/cn";
 import { follow, visibilityInterval } from "@/lib/follow";
-import type { Result } from "@/lib/result";
+import { createLoader } from "@/lib/loader";
 import { subscribeTheme } from "@/lib/theme";
 import { loadDeviceChannels } from "./api";
 import { channelKey, isLeaf, readbackKey, type Node } from "./node";
@@ -134,26 +134,16 @@ function ChannelDetails(props: { channel: Node }) {
 
 function CurrentValue(props: { channel: string; unit?: string }) {
   const channel = untrack(() => props.channel);
-  const [tick, setTick] = createSignal(0);
-  onCleanup(shown.subscribe(channel, () => setTick((count) => count + 1)));
-  const text = createMemo(() => {
-    tick();
-    return formatTelemetry(shown.latest(channel));
-  });
-  const isStale = createMemo(() => {
-    tick();
-    return shown.isStale(channel);
-  });
-  const isLoading = createMemo(() => {
-    tick();
-    return shown.isLoading(channel);
-  });
-  const hasValue = () => text() !== UNKNOWN;
+  const reading = follow(
+    (listener) => shown.subscribe(channel, listener),
+    () => ({ text: formatTelemetry(shown.latest(channel)), isStale: shown.isStale(channel), isLoading: shown.isLoading(channel) }),
+  );
+  const hasValue = () => reading().text !== UNKNOWN;
   return (
     <div class="flex h-10 min-w-0 items-center gap-3">
       <div class="flex min-w-0 flex-1 items-baseline gap-2 font-mono text-xl text-neutral-100 tabular-nums">
         <Show
-          when={!isLoading()}
+          when={!reading().isLoading}
           fallback={
             <span role="status" class="flex items-center gap-2 font-sans text-[13px] text-neutral-400">
               <Spinner />
@@ -161,13 +151,13 @@ function CurrentValue(props: { channel: string; unit?: string }) {
             </span>
           }
         >
-          <OverflowText>{text()}</OverflowText>
+          <OverflowText>{reading().text}</OverflowText>
         </Show>
         <Show when={hasValue()}>
           <span class="shrink-0 text-[13px] text-neutral-400">{props.unit}</span>
         </Show>
       </div>
-      <Show when={hasValue() && isStale()}>
+      <Show when={hasValue() && reading().isStale}>
         <span class="flex h-6 shrink-0 items-center rounded-[2px] bg-danger px-2 text-xs font-medium text-surface">
           Stale
         </span>
@@ -366,25 +356,12 @@ function ChannelChart(props: { channel: string; curve: "linear" | "step"; unit?:
 
 function DeviceDetails(props: { device: Node }) {
   const id = untrack(() => props.device.key);
-  const [keys, setKeys] = createSignal<Result<ReadonlySet<string>>>();
-  let isLeft = false;
-  let generation = 0;
-  const load = async () => {
-    const current = ++generation;
-    const loaded = await loadDeviceChannels(id);
-    if (isLeft || current !== generation) return;
-    setKeys(loaded);
-  };
-  void load();
-  const stopRefresh = onNodesRefresh(load);
-  onCleanup(() => {
-    isLeft = true;
-    stopRefresh();
-  });
+  const { load, value: keys, problem } = createLoader(() => loadDeviceChannels(id));
+  onCleanup(onNodesRefresh(load));
 
   const channels = createMemo(() => {
-    const loaded = keys();
-    return loaded?.ok ? nodesOf("Channels").filter((channel) => isLeaf(channel) && loaded.value.has(channelKey(channel))) : null;
+    const own = keys();
+    return own && nodesOf("Channels").filter((channel) => isLeaf(channel) && own.has(channelKey(channel)));
   });
   const events = follow(telemetry.onEventsChange, telemetry.events);
   const active = createMemo(() => inOrder(events().filter((event) => isActive(event) && event.device === id)));
@@ -405,7 +382,7 @@ function DeviceDetails(props: { device: Node }) {
       <Show
         when={channels()}
         fallback={
-          <Show when={keys()} fallback={<LoadingState label="Loading channels" />}>
+          <Show when={problem()} fallback={<LoadingState label="Loading channels" />}>
             <LoadError what="channels" onRetry={load} />
           </Show>
         }

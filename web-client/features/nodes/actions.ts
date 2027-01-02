@@ -78,7 +78,7 @@ export async function archiveNodes(tree: TreeName, ids: readonly string[], inclu
 
 const MAX_CHANGES = 10_000;
 
-async function changeNodes(changes: Parameters<typeof patchNodes>[0]): Promise<Result> {
+export async function changeNodes(changes: Parameters<typeof patchNodes>[0]): Promise<Result> {
   if (changes.length === 0) return success(undefined);
   let last: Result = success(undefined);
   let touched = false;

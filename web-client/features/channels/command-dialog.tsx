@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, onCleanup, Show, untrack } from "solid-js";
+import { createSignal, createUniqueId, Show, untrack } from "solid-js";
 import { DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
 import { FieldRow, type Option } from "@/components/ui/form-controls";
 import type { Message } from "@/components/ui/message";
@@ -160,20 +160,14 @@ export function ChannelValue(props: {
   staleClass?: string;
 }) {
   const { channel, readings } = untrack(() => ({ channel: props.channel, readings: props.from }));
-  const [tick, setTick] = createSignal(0);
-  onCleanup(readings.subscribe(channel, () => setTick((count) => count + 1)));
-  const text = createMemo(() => {
-    tick();
-    return formatTelemetry(readings.latest(channel));
-  });
-  const isStale = createMemo(() => {
-    tick();
-    return readings.isStale(channel) && !readings.isLoading(channel);
-  });
+  const reading = follow(
+    (listener) => readings.subscribe(channel, listener),
+    () => ({ text: formatTelemetry(readings.latest(channel)), isStale: readings.isStale(channel) && !readings.isLoading(channel) }),
+  );
   return (
-    <span class={cn("min-w-0", isStale() && (props.staleClass ?? "outline-2 outline-offset-3 outline-danger outline-dotted"))}>
-      <OverflowText>{text()}</OverflowText>
-      <Show when={isStale()}>
+    <span class={cn("min-w-0", reading().isStale && (props.staleClass ?? "outline-2 outline-offset-3 outline-danger outline-dotted"))}>
+      <OverflowText>{reading().text}</OverflowText>
+      <Show when={reading().isStale}>
         <span class="sr-only"> (stale)</span>
       </Show>
     </span>

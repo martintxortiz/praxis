@@ -7,10 +7,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { BUTTON, FOCUS_RING } from "@/components/ui/styles";
 import { telemetry } from "@/features/channels/telemetry";
 import { deviceName } from "@/features/nodes/nodes";
-import { onTick } from "@/features/shell/clock";
 import { clock } from "@/features/timeline/clock";
 import { cn } from "@/lib/cn";
-import { follow } from "@/lib/follow";
+import { follow, onSecond } from "@/lib/follow";
 import { countActive, formatAgo, formatEventTime, grouped, inOrder, isActive, systemsOf, type Level, type LiveEvent } from "./event";
 
 export const LOOKS: Record<Level, { readonly icon: IconShape; readonly active: string }> = {
@@ -111,7 +110,7 @@ export const LevelIcon = (props: { level: Level }) => (
 const CELL = "truncate px-2 text-left";
 
 function EventTable(props: { events: readonly LiveEvent[] }) {
-  const now = follow(onTick, () => Math.floor(Date.now() / 1000) * 1000);
+  const now = follow(onSecond, () => Math.floor(Date.now() / 1000) * 1000);
   const rows = createMemo(() => inOrder(grouped(props.events)));
   return (
     <Show when={rows().length > 0} fallback={<p class="px-2 py-1 text-[13px] text-neutral-400">No events</p>}>

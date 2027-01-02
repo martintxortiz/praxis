@@ -7,6 +7,7 @@ import { placeReadout } from "./draw.ts";
 import { press } from "./tools.ts";
 
 globalThis.window = new EventTarget();
+globalThis.document = { pointerLockElement: null };
 globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
 

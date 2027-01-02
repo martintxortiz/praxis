@@ -10,9 +10,10 @@ import { ResetIcon, TrashCanIcon } from "@/components/ui/icons";
 import { LoadError, LoadingState } from "@/components/ui/status";
 import { DIALOG_FIELD } from "@/components/ui/styles";
 import { showToast, type ToastOptions } from "@/components/ui/toast";
-import type { Result } from "@/lib/result";
+import { createLoader } from "@/lib/loader";
 import { formatCount, formatDay, isFiniteNumber, isRecord } from "@/lib/values";
-import { loadJson, patchNodes, request } from "./api";
+import { changeNodes } from "./actions";
+import { loadJson, request } from "./api";
 import { describe, describeUsed, hasData, planDelete, planRestore, readArchive, type ArchivedNode } from "./archive";
 import { TREE_NAMES } from "./node";
 import { NODE_TREES, NODE_TYPES } from "./node-trees";
@@ -21,34 +22,17 @@ import { isPending, onNodesRefresh, refreshNodes, whilePending } from "./nodes";
 export const notRestoredToast = (what: string, error: string): ToastOptions => ({ type: "error", title: `Couldn’t restore ${what}`, text: error });
 
 export function ArchivePage() {
-  const [archive, setArchive] = createSignal<Result<readonly ArchivedNode[]>>();
   const [prefs, setPrefs] = createSignal(NO_PREFS);
   const [selected, setSelected] = createSignal<readonly TreeNode[]>([]);
   const [dialog, open] = createDialog<{ readonly nodes: readonly ArchivedNode[]; readonly ids: readonly string[] }>();
-  let isLeft = false;
-  let generation = 0;
-  const load = async () => {
-    const current = ++generation;
-    const loaded = await loadJson("/archive", readArchive);
-    if (isLeft || current !== generation) return;
-    if (loaded.ok && !untrack(archive)) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
-    setArchive(loaded);
-  };
-  void load();
-  const stop = onNodesRefresh(load);
-  onCleanup(() => {
-    isLeft = true;
-    stop();
-  });
-
-  const nodes = () => {
-    const loaded = archive();
-    return loaded?.ok ? loaded.value : null;
-  };
-  const problem = () => {
-    const loaded = archive();
-    return loaded && !loaded.ok ? loaded.error : null;
-  };
+  const { load, value: nodes, problem } = createLoader(
+    () => loadJson("/archive", readArchive),
+    (loaded) => {
+      // The folders start closed.
+      if (loaded.ok && prefs() === NO_PREFS) setPrefs({ ...NO_PREFS, collapsed: loaded.value.filter(({ type }) => type === "GROUP").map(({ id }) => id) });
+    },
+  );
+  onCleanup(onNodesRefresh(load));
 
   const tree = createMemo(() => {
     const all = nodes() ?? [];
@@ -77,18 +61,7 @@ export function ArchivePage() {
     const what = targets.length === 1 ? targets[0].name : `${targets.length} items`;
     const result = await whilePending(
       changes.map(({ id }) => id),
-      async () => {
-        let last: Result = { ok: true, value: undefined };
-        for (let start = 0; start < changes.length; start += 10_000) {
-          const part = await patchNodes(changes.slice(start, start + 10_000));
-          if (!part.ok) {
-            last = part;
-            break;
-          }
-        }
-        await refreshNodes();
-        return last;
-      },
+      () => changeNodes(changes),
     );
     if (!result.ok) showToast(notRestoredToast(what, result.error));
   };
@@ -99,7 +72,7 @@ export function ArchivePage() {
   return (
     <PageFrame>
       <Switch fallback={<LoadingState label="Loading the archive" />}>
-        <Match when={problem()}>{(problem) => <LoadError what="the archive" text={problem()} onRetry={load} />}</Match>
+        <Match when={problem()}>{(problem) => <LoadError what="the archive" text={problem().error} onRetry={load} />}</Match>
         <Match when={nodes()}>
           <PageSection
             title="Archive"
@@ -172,7 +145,7 @@ function DeleteArchivedDialog(props: DialogProps & { nodes: readonly ArchivedNod
         <label class="flex w-fit cursor-pointer items-center gap-2 select-none">
           <CheckboxControl value={withData()} surface={DIALOG_FIELD} onChange={setWithData} />
           <span class="text-neutral-100">
-            Also delete the recorded data
+            Also delete the recorded samples
             <Show when={samples() !== undefined}> ({formatCount(samples() ?? 0, "sample")})</Show>
           </span>
         </label>

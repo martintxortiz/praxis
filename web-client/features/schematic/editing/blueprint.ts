@@ -17,7 +17,7 @@ export async function decodeBlueprint(text: string): Promise<Record<string, unkn
   try {
     const compressed = Uint8Array.from(atob(text.slice(PREFIX.length)), (char) => char.charCodeAt(0));
     const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
-    const chunks: Uint8Array[] = [];
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
     let total = 0;
     while (true) {
       const { done, value } = await reader.read();
@@ -29,13 +29,7 @@ export async function decodeBlueprint(text: string): Promise<Record<string, unkn
       }
       chunks.push(value);
     }
-    const output = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      output.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    const content = parseJson(new TextDecoder().decode(output));
+    const content = parseJson(await new Blob(chunks).text());
     return isRecord(content) ? content : null;
   } catch {
     return null;

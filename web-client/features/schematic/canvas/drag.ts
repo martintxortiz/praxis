@@ -27,189 +27,67 @@ export interface Drag extends DragHandlers {
 
 export const MODIFIERS = new Set(["Shift", "Control", "Meta", "Alt"]);
 
-export const pointerWithKeys = ({ clientX, clientY }: PointerInput, { shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent): PointerInput => ({
-  clientX,
-  clientY,
-  shiftKey,
-  ctrlKey,
-  metaKey,
-  altKey,
-});
+export const pointerWithKeys = (
+  { clientX, clientY }: Pick<PointerInput, "clientX" | "clientY">,
+  { shiftKey, ctrlKey, metaKey, altKey }: Omit<PointerInput, "clientX" | "clientY">,
+): PointerInput => ({ clientX, clientY, shiftKey, ctrlKey, metaKey, altKey });
 
-export type HorizontalEdge = "left" | "right";
+// Locks the pointer to an element, so that a drag goes on past the edge of the screen. Returns a function that ends the lock.
+// When the browser refuses, the drag goes on with the normal pointer. `onLost` runs when the user ends the lock, such as with Escape.
+export function lockPointer(target: HTMLElement, onLost: () => void): () => void {
+  let hasLock = false;
+  let isReleased = false;
+  const listening = new AbortController();
+  const { signal } = listening;
+  const isLocked = () => document.pointerLockElement === target;
+  const stopListening = () => listening.abort();
 
-export interface DragLock {
-  readonly target: HTMLElement;
-  // Returns the viewport edge to lock against using the real cursor X coordinate, or null while moving normally.
-  readonly edge: (clientX: number, deltaX: number) => HorizontalEdge | null;
+  const handleChange = () => {
+    if (isLocked()) {
+      hasLock = true;
+      // The browser may grant the lock after the drag has ended.
+      if (isReleased) document.exitPointerLock();
+    } else if (hasLock) {
+      stopListening();
+      if (!isReleased) onLost();
+    }
+  };
+  document.addEventListener("pointerlockchange", handleChange, { signal });
+  document.addEventListener("pointerlockerror", stopListening, { signal });
+  // Some browsers return no promise and only send the events, and some have no pointer lock.
+  Promise.resolve(target.requestPointerLock?.()).catch(stopListening);
+
+  return () => {
+    isReleased = true;
+    if (isLocked()) document.exitPointerLock();
+  };
 }
 
-export interface DragOptions {
-  readonly lock?: DragLock;
-}
-
-// Distance in pixels from the viewport edge where outward movement engages pointer lock.
-const EDGE_MARGIN = 4;
-
-// Maximum single-event movement accepted right after pointer lock engages, to ignore browser cursor-warp spikes.
+// The first move of a lock may be the jump of the pointer to its locked place. A hand does not move this many pixels in one event.
 const LOCK_JUMP_LIMIT = 200;
 
-// Safety timeout for cleaning up a pending pointer-lock exit listener if the browser never settles the request.
-const PENDING_LOCK_CLEANUP_MS = 1000;
-
-// Returns which viewport edge the pointer is pushing into, or null if not pushing outward at an edge.
-export function horizontalEdgeAt(clientX: number, deltaX: number, viewportWidth: number): HorizontalEdge | null {
-  if (viewportWidth <= 0) return null;
-  if (deltaX > 0 && clientX >= viewportWidth - 1 - EDGE_MARGIN) return "right";
-  if (deltaX < 0 && clientX <= EDGE_MARGIN) return "left";
-  return null;
-}
-
-export function trackDrag(start: PointerInput, { move, drop, cancel }: Required<DragHandlers>, options?: DragOptions): () => void {
-  const lock = options?.lock;
+export function trackDrag(start: PointerInput, { move, drop, cancel }: Required<DragHandlers>): () => void {
   let last = start;
-  let rawX = start.clientX;
-  let rawY = start.clientY;
-  let virtualX = start.clientX;
-  let virtualY = start.clientY;
   let held: PointerInput | null = null;
-  let stopped = false;
-  let lockRequested = false;
-  let lockSettled = false;
-  let wasLocked = false;
-  let justLocked = false;
-  let unlocking = false;
-  let cancelPendingLock = false;
-  let lockedEdge: HorizontalEdge | null = null;
-  let inward = 0;
+  let hasMovedLocked = false;
   const listening = new AbortController();
   const { signal } = listening;
 
-  const isLocked = () => lock !== undefined && typeof document !== "undefined" && document.pointerLockElement === lock.target;
-
-  const exitLock = () => {
-    if (isLocked() && typeof document.exitPointerLock === "function") document.exitPointerLock();
-  };
-
-  const resetLock = () => {
-    lockRequested = false;
-    lockSettled = false;
-    wasLocked = false;
-    justLocked = false;
-    unlocking = false;
-    cancelPendingLock = false;
-    lockedEdge = null;
-    inward = 0;
-  };
-
-  const unlockInward = () => {
-    if (unlocking) return;
-    unlocking = true;
-    exitLock();
-  };
-
-  const engageLock = () => {
-    if (wasLocked) return;
-    if (cancelPendingLock) {
-      unlockInward();
-      return;
-    }
-    wasLocked = true;
-    lockSettled = true;
-    justLocked = true;
-    inward = 0;
-  };
-
-  const requestLock = (edge: HorizontalEdge) => {
-    if (!lock || lockRequested || stopped) return;
-    if (typeof lock.target.requestPointerLock !== "function") return;
-    lockRequested = true;
-    lockSettled = false;
-    cancelPendingLock = false;
-    lockedEdge = edge;
-    inward = 0;
-    try {
-      const pending: unknown = lock.target.requestPointerLock();
-      if (pending instanceof Promise) {
-        void pending.then(
-          () => {
-            lockSettled = true;
-            if (stopped) exitLock();
-            else if (cancelPendingLock && isLocked()) unlockInward();
-          },
-          () => {
-            lockSettled = true;
-          },
-        );
-      }
-    } catch {
-      lockSettled = true;
-    }
-  };
-
-  const handleLockChange = () => {
-    if (stopped) return;
-    if (isLocked()) {
-      engageLock();
-    } else if (unlocking) {
-      // Programmatic unlock after pulling back away from the edge.
-      resetLock();
-    } else if (wasLocked) {
-      // Browser exited pointer lock externally, such as when the user pressed Escape.
-      resetLock();
-      cancel();
-    }
-  };
-
-  const handleLockError = () => {
-    lockSettled = true;
-  };
-
   const handleMove = (e: MouseEvent) => {
-    if (stopped) return;
-    let dx: number;
-    let dy: number;
-    if (isLocked()) {
-      if (!wasLocked) engageLock();
-      dx = e.movementX;
-      dy = e.movementY;
-      if (justLocked && (dx !== 0 || dy !== 0)) {
-        justLocked = false;
-        if (Math.abs(dx) > LOCK_JUMP_LIMIT || Math.abs(dy) > LOCK_JUMP_LIMIT) return;
-      }
-      virtualX += dx;
-      virtualY += dy;
-      if (!unlocking && lockedEdge !== null) {
-        const pulledInward = lockedEdge === "right" ? -dx : dx;
-        if (pulledInward > 0) {
-          inward += pulledInward;
-          if (inward > CLICK_TOLERANCE) unlockInward();
-        } else if (pulledInward < 0) {
-          inward = 0;
-        }
-      }
-    } else {
-      dx = e.clientX - rawX;
-      dy = e.clientY - rawY;
-      rawX = e.clientX;
-      rawY = e.clientY;
-      virtualX += dx;
-      virtualY += dy;
-      if (lockRequested && !lockSettled && lockedEdge !== null) {
-        const pulledInward = lockedEdge === "right" ? -dx : dx;
-        if (pulledInward > 0) cancelPendingLock = true;
-      }
+    let { clientX, clientY } = e;
+    if (document.pointerLockElement) {
+      // A locked pointer stays in place and only reports how far it was moved.
+      const distance = Math.hypot(e.movementX, e.movementY);
+      const isJump = !hasMovedLocked && distance > LOCK_JUMP_LIMIT;
+      hasMovedLocked ||= distance > 0;
+      if (isJump) return;
+      clientX = last.clientX + e.movementX;
+      clientY = last.clientY + e.movementY;
     }
-
-    const next = { clientX: virtualX, clientY: virtualY, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey };
+    const next = pointerWithKeys({ clientX, clientY }, e);
     if (held && screenDistance(held, next) > CLICK_TOLERANCE) held = null;
-    const { shiftKey, ctrlKey, metaKey, altKey } = held ?? e;
-    last = { clientX: virtualX, clientY: virtualY, shiftKey, ctrlKey, metaKey, altKey };
+    last = pointerWithKeys(next, held ?? next);
     move(last);
-    if (lock && !lockRequested && !stopped) {
-      const edge = lock.edge(rawX, dx);
-      if (edge !== null) requestLock(edge);
-    }
   };
 
   const handleKey = (e: KeyboardEvent) => {
@@ -234,27 +112,5 @@ export function trackDrag(start: PointerInput, { move, drop, cancel }: Required<
   window.addEventListener("blur", cancel, { signal });
   window.addEventListener("keydown", handleKey, { signal, capture: true });
   window.addEventListener("keyup", handleKey, { signal, capture: true });
-  if (lock && typeof document !== "undefined") {
-    document.addEventListener("pointerlockchange", handleLockChange, { signal });
-    document.addEventListener("pointerlockerror", handleLockError, { signal });
-  }
-
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    listening.abort();
-    exitLock();
-    // If pointer lock was requested before release and has not settled, exit it once it completes.
-    if (lock && lockRequested && !lockSettled && typeof document !== "undefined") {
-      const cleanup = new AbortController();
-      const timer = setTimeout(() => cleanup.abort(), PENDING_LOCK_CLEANUP_MS);
-      const settle = () => {
-        clearTimeout(timer);
-        cleanup.abort();
-        exitLock();
-      };
-      document.addEventListener("pointerlockchange", settle, { signal: cleanup.signal });
-      document.addEventListener("pointerlockerror", settle, { signal: cleanup.signal });
-    }
-  };
+  return () => listening.abort();
 }

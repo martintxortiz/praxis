@@ -9,7 +9,7 @@ import { BARE_INPUT, FOCUS_RING, INPUT, INPUT_BOX, PANEL_FIELD } from "@/compone
 import { cn } from "@/lib/cn";
 import { holdInteraction } from "@/lib/interaction";
 import { parseNumber } from "@/lib/values";
-import { CLICK_TOLERANCE, horizontalEdgeAt, trackDrag } from "../canvas/drag";
+import { CLICK_TOLERANCE, lockPointer, trackDrag } from "../canvas/drag";
 
 interface FieldProps<T> {
   readonly label: string;
@@ -200,49 +200,37 @@ export function NumberRow(props: NumberRowProps) {
     let lastX = e.clientX;
     let steps = 0;
     let change = 0;
-    let ownsCursor = false;
-    const stop = trackDrag(
-      e,
-      {
-        move(pointer) {
-          if (!hasDragged) {
-            const distance = pointer.clientX - e.clientX;
-            if (Math.abs(distance) <= CLICK_TOLERANCE) return;
-            hasDragged = true;
-            lastX += Math.sign(distance) * CLICK_TOLERANCE;
-            document.documentElement.dataset.cursor = "ew-resize";
-            ownsCursor = true;
-          }
-          steps += (pointer.clientX - lastX) / PIXELS_PER_STEP;
-          lastX = pointer.clientX;
-          // Only whole steps count, and the rest waits, so that pressing Shift during a drag never makes the number jump.
-          change += Math.trunc(steps) * stepFor(pointer);
-          steps %= 1;
-          props.onChange(valuesBefore.map((number) => number + change));
-        },
-        drop() {
-          stopDrag();
-          if (!hasDragged) input?.focus();
-        },
-        cancel() {
-          // Restore values before releasing the interaction so history drops the cancelled drag as a no-op.
-          props.onChange(valuesBefore);
-          stopDrag();
-        },
+    let unlock = () => {};
+    const cancel = () => {
+      // Restore values before releasing the interaction so history drops the cancelled drag as a no-op.
+      props.onChange(valuesBefore);
+      stopDrag();
+    };
+    const stop = trackDrag(e, {
+      move(pointer) {
+        if (!hasDragged) {
+          const distance = pointer.clientX - e.clientX;
+          if (Math.abs(distance) <= CLICK_TOLERANCE) return;
+          hasDragged = true;
+          lastX += Math.sign(distance) * CLICK_TOLERANCE;
+          unlock = lockPointer(target, cancel);
+        }
+        steps += (pointer.clientX - lastX) / PIXELS_PER_STEP;
+        lastX = pointer.clientX;
+        // Only whole steps count, and the rest waits, so that pressing Shift during a drag never makes the number jump.
+        change += Math.trunc(steps) * stepFor(pointer);
+        steps %= 1;
+        props.onChange(valuesBefore.map((number) => number + change));
       },
-      {
-        lock: {
-          target,
-          edge: (clientX, deltaX) => (hasDragged ? horizontalEdgeAt(clientX, deltaX, window.innerWidth) : null),
-        },
+      drop() {
+        stopDrag();
+        if (!hasDragged) input?.focus();
       },
-    );
+      cancel,
+    });
     stopDrag = () => {
       stop();
-      if (ownsCursor) {
-        delete document.documentElement.dataset.cursor;
-        ownsCursor = false;
-      }
+      unlock();
       releaseInteraction();
     };
   };

@@ -13,24 +13,8 @@ export const COLORS = {
 
 export const STATE_COLORS = { on: "#4caf50", off: "#f84d4d" } as const;
 
-interface CanvasColors {
-  readonly surface: string;
-  readonly card: string;
-  readonly accent: string;
-  readonly line: string;
-  readonly title: string;
-  readonly text: string;
-  readonly muted: string;
-  readonly stale: string;
-  readonly reading: string;
-  readonly grid: string;
-  readonly step: string;
-  readonly legend: string;
-  readonly hidden: string;
-  readonly track: string;
-  readonly toggleActive: string;
-  readonly sequenceIdle: string;
-}
+type CanvasColorName = keyof typeof COLORS | "reading" | "grid" | "step" | "legend" | "hidden" | "track" | "toggleActive" | "sequenceIdle";
+type CanvasColors = Readonly<Record<CanvasColorName, string>>;
 
 const CANVAS_PALETTES: Record<Theme, CanvasColors> = {
   default: {

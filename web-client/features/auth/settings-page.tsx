@@ -1,5 +1,5 @@
 import type { ComponentProps, JSX } from "@solidjs/web";
-import { createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
+import { createSignal, createUniqueId, For, Match, Show, Switch, untrack } from "solid-js";
 import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { createDialog, DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
 import { FieldRow } from "@/components/ui/form-controls";
@@ -13,6 +13,7 @@ import { DIALOG_INPUT, LIST_ROW } from "@/components/ui/styles";
 import { copyText, showToast } from "@/components/ui/toast";
 import { loadJson, request } from "@/features/nodes/api";
 import { cn } from "@/lib/cn";
+import { createLoader } from "@/lib/loader";
 import { UNEXPECTED_RESPONSE, failure, success, type Result } from "@/lib/result";
 import { isRecord, isText } from "@/lib/values";
 
@@ -88,20 +89,8 @@ function AccessPage(props: {
   remove: (name: string) => Task;
 }) {
   const path = untrack(() => props.path);
-  const [list, setList] = createSignal<Result<readonly string[]>>();
   const [dialog, open] = createDialog<Task>();
-  let isLeft = false;
-  let generation = 0;
-  const load = async () => {
-    const current = ++generation;
-    const loaded = await loadJson(path, readNames);
-    if (isLeft || current !== generation) return;
-    setList(loaded);
-  };
-  void load();
-  onCleanup(() => {
-    isLeft = true;
-  });
+  const { load, value: names, problem } = createLoader(() => loadJson(path, readNames));
 
   const run = async ({ method, name }: Task, form: FormData): Promise<Result<string | null>> => {
     const password = form.get("password");
@@ -117,14 +106,6 @@ function AccessPage(props: {
     return isRecord(result.value) && isText(result.value.key) ? success(result.value.key) : UNEXPECTED_RESPONSE;
   };
 
-  const names = () => {
-    const loaded = list();
-    return loaded?.ok ? loaded.value : null;
-  };
-  const problem = () => {
-    const loaded = list();
-    return loaded && !loaded.ok ? loaded : null;
-  };
   return (
     <PageFrame>
       <Switch fallback={<LoadingState label={`Loading ${props.title}`} />}>

@@ -21,12 +21,13 @@ const [toasts, setToasts] = createSignal<readonly Toast[]>([]);
 const timers = new Map<string, ReturnType<typeof setInterval>>();
 let isNotificationsRead = () => false;
 
+function stopTimer(id: string) {
+  clearInterval(timers.get(id));
+  timers.delete(id);
+}
+
 function scheduleDismiss(toast: Toast) {
-  const existing = timers.get(toast.id);
-  if (existing !== undefined) {
-    clearInterval(existing);
-    timers.delete(toast.id);
-  }
+  stopTimer(toast.id);
   if (toast.stays || toast.type === "loading") return;
   timers.set(
     toast.id,
@@ -51,11 +52,7 @@ export const closeToast = (id?: string) => {
     setToasts([]);
     return;
   }
-  const timer = timers.get(id);
-  if (timer !== undefined) {
-    clearInterval(timer);
-    timers.delete(id);
-  }
+  stopTimer(id);
   setToasts((current) => current.filter((toast) => toast.id !== id));
 };
 

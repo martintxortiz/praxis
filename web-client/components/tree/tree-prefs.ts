@@ -1,5 +1,5 @@
 import { readStored, writeStored } from "../../lib/storage.ts";
-import { isRecord, parseJson } from "../../lib/values.ts";
+import { isRecord } from "../../lib/values.ts";
 import { ROOT, type Drop, type SiblingOrder, type Tree } from "./tree.ts";
 
 export interface TreePrefs {
@@ -22,20 +22,8 @@ export const NO_PREFS = readTreePrefs(undefined);
 
 const storageKey = (name: string) => `praxis:tree-${name}`;
 
-export const loadTreePrefs = (name: string) => readTreePrefs(readStored(storageKey(name)) ?? readCookie(name));
+export const loadTreePrefs = (name: string) => readTreePrefs(readStored(storageKey(name)));
 export const saveTreePrefs = (name: string, prefs: TreePrefs) => void writeStored(storageKey(name), prefs);
-
-function readCookie(name: string): unknown {
-  const value = document.cookie
-    .split("; ")
-    .find((cookie) => cookie.startsWith(`praxis_tree_${name}=`))
-    ?.split("=")[1];
-  try {
-    return value && parseJson(decodeURIComponent(value));
-  } catch {
-    return undefined;
-  }
-}
 
 export const withOpened = (prefs: TreePrefs, id: string): TreePrefs =>
   prefs.collapsed.includes(id) ? { ...prefs, collapsed: prefs.collapsed.filter((other) => other !== id) } : prefs;

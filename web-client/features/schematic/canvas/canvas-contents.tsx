@@ -1,9 +1,9 @@
-import { createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { rowAfterKey } from "@/components/tree/tree";
 import { shown } from "@/features/channels/shown";
 import { formatTelemetry } from "@/features/channels/telemetry";
 import { channelUnits } from "@/features/channels/units";
-import { visibilityInterval } from "@/lib/follow";
+import { follow, visibilityInterval } from "@/lib/follow";
 import { toggled } from "@/lib/values";
 import { editorState } from "../editor-state";
 import { isTap, type ConnectionEnd } from "../model/connection";
@@ -18,10 +18,7 @@ import { controlsOf } from "./pick";
 
 const MAX_LISTED = 500;
 const READINGS_INTERVAL_MS = 2000;
-const subscribeReadings = visibilityInterval(READINGS_INTERVAL_MS);
-const [readingsTick, setReadingsTick] = createSignal(0);
-let readers = 0;
-let stopReadings: (() => void) | undefined;
+const onReadings = visibilityInterval(READINGS_INTERVAL_MS);
 
 export function CanvasContents(props: { view: CanvasView }) {
   const isEditing = editorState(
@@ -73,18 +70,7 @@ function Controls(props: { view: CanvasView }) {
   );
 }
 
-export function createReadingsTick(): Accessor<number> {
-  onSettled(() => {
-    if (readers++ === 0) stopReadings = subscribeReadings(() => setReadingsTick((count) => count + 1));
-    return () => {
-      if (--readers === 0) {
-        stopReadings?.();
-        stopReadings = undefined;
-      }
-    };
-  });
-  return readingsTick;
-}
+export const createReadingsTick = () => follow(onReadings, () => performance.now());
 
 export function Readings(props: { widgets: readonly Widget[] }) {
   const tick = createReadingsTick();
