@@ -76,7 +76,7 @@ export function TreeMenu(props: {
         </Show>
         <MenuItem icon={ShareIcon} label={`Share${count()}`} disabled />
         <ContextMenu.Sub gutter={8} shift={-4}>
-          <ContextMenu.SubTrigger class={cn(POPUP_ITEM, "data-[expanded]:bg-surface-raised-hover")}>
+          <ContextMenu.SubTrigger class={cn(POPUP_ITEM, "data-[expanded]:bg-popup-hover")}>
             <Icon icon={CopyIcon} class={POPUP_ICON} />
             <span class="whitespace-nowrap">Copy</span>
             <Icon icon={ChevronRightIcon} class="ml-auto text-neutral-400 group-data-[highlighted]:text-neutral-300" />

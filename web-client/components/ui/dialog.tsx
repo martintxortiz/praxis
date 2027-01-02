@@ -8,7 +8,7 @@ import { focusedControl } from "./menu";
 import { MessageDetails, MessageIcon, MessageText, type Message } from "./message";
 import { OverflowText } from "./overflow-text";
 import { Spinner } from "./spinner";
-import { BUTTON, FOCUS_RING } from "./styles";
+import { BUTTON, PRIMARY_BUTTON } from "./styles";
 
 const FADE = "transition-opacity duration-100 starting:opacity-0 data-[closed]:opacity-0";
 
@@ -59,7 +59,7 @@ export function ModalDialog(props: DialogProps & { title: JSX.Element; size?: "s
           onOpenAutoFocus={(e) => moveFocus(e, content?.querySelector("[data-autofocus]"))}
           onCloseAutoFocus={(e) => moveFocus(e, previous)}
           class={cn(
-            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-[2px] bg-surface-dialog px-3 pt-1.5 pb-3 text-[13px] text-neutral-100 outline-none",
+            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-[2px] bg-surface-dialog px-3 ring-1 ring-line-strong pt-1.5 pb-3 text-[13px] text-neutral-100 outline-none",
             props.size === "sm" ? "w-112" : "h-132 w-180",
             FADE,
           )}
@@ -126,8 +126,8 @@ export const DialogFooter = (props: {
       disabled={props.disabled || props.pending}
       aria-busy={props.pending ? "true" : undefined}
       class={cn(
-        FOCUS_RING,
-        "relative inline-flex h-7 cursor-pointer items-center justify-center rounded-[2px] bg-accent px-3 font-medium text-white enabled:hover:brightness-110 disabled:cursor-not-allowed",
+        PRIMARY_BUTTON,
+        "relative",
         !props.pending && "disabled:bg-surface-control disabled:text-neutral-500",
       )}
     >

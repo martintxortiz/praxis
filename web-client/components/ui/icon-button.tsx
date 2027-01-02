@@ -21,7 +21,7 @@ export function IconButton(props: IconButtonProps) {
       aria-label={props.label}
       aria-pressed={props.active === undefined ? undefined : `${props.active}`}
       class={cn(
-        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] disabled:pointer-events-none disabled:opacity-40",
+        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[2px] disabled:pointer-events-none disabled:opacity-65",
         FOCUS_RING,
         props.active ? (props.activeClass ?? "bg-surface-active text-neutral-100") : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-100",
         props.class,

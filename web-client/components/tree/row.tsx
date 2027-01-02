@@ -18,17 +18,17 @@ export interface RowLook {
 const isHighlighted = ({ isSelected, isActive, leadsToActive, dropAt }: RowLook) => isSelected || isActive || leadsToActive || dropAt === "inside";
 
 function rowColors(look: RowLook): string {
-  if (look.dropAt === "inside") return "bg-accent/15 text-white ring-1 ring-inset ring-accent/70";
-  if (look.isSelected) return "bg-accent/35 text-white hover:bg-accent/45";
-  if (look.isActive) return "bg-surface-active text-white hover:bg-surface-hover";
-  if (look.isMenuOpen) return cn("bg-surface-hover", look.leadsToActive ? "text-white" : "text-neutral-200");
-  return cn("hover:bg-surface-hover", look.leadsToActive ? "text-white" : "text-neutral-400 hover:text-neutral-200");
+  if (look.dropAt === "inside") return "bg-accent/15 text-neutral-50 ring-1 ring-inset ring-accent/70";
+  if (look.isSelected) return "bg-accent/35 text-neutral-50 hover:bg-accent/45";
+  if (look.isActive) return "bg-surface-active text-neutral-50 hover:bg-surface-hover";
+  if (look.isMenuOpen) return cn("bg-surface-hover", look.leadsToActive ? "text-neutral-50" : "text-neutral-200");
+  return cn("hover:bg-surface-hover", look.leadsToActive ? "text-neutral-50" : "text-neutral-400 hover:text-neutral-200");
 }
 
 export const rowClass = (look: RowLook) => cn(TREE_ROW, look.isMenuOpen && "outline-1 -outline-offset-1 outline-accent/70", rowColors(look));
 
 export function RowContent(props: { node: TreeNode; look: RowLook; depth: number; isOpen: boolean; isPending: boolean; hasFolderBeside: boolean }) {
-  const color = (muted: string) => (isHighlighted(props.look) ? "text-white" : muted);
+  const color = (muted: string) => (isHighlighted(props.look) ? "text-neutral-50" : muted);
   return (
     <>
       <Show when={props.look.dropAt === "before" || props.look.dropAt === "after"}>

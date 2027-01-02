@@ -52,11 +52,11 @@ export function SettingsPanel() {
                 aria-current={isActive() ? "page" : undefined}
                 class={cn(
                   TREE_ROW,
-                  isActive() ? "bg-surface-active text-white hover:bg-surface-hover" : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
+                  isActive() ? "bg-surface-active text-neutral-50 hover:bg-surface-hover" : "text-neutral-400 hover:bg-surface-hover hover:text-neutral-200",
                   "shrink-0 pl-1.5",
                 )}
               >
-                <Icon icon={icon} class={isActive() ? "text-white" : "text-neutral-400"} />
+                <Icon icon={icon} class={isActive() ? "text-neutral-50" : "text-neutral-400"} />
                 {label}
               </a>
             );

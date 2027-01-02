@@ -1,4 +1,4 @@
-import { defineDragData } from "../../lib/drag-data.ts";
+import { defineDragData } from "../../lib/values.ts";
 import { isRecord, isText } from "../../lib/values.ts";
 
 export interface DraggedChannel {

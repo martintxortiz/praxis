@@ -6,7 +6,7 @@ import { canConnect, isTap, reconnected, sameEnd, type Connection, type Connecti
 import { boundsOf, distance, growRect, pointAlongLine, pointInRect, pointOn, type Point, type Rect, type Size } from "../model/geometry.ts";
 import { attachEnd, junctions, widgetPorts } from "../model/ports.ts";
 import { STEP, snapToGrid } from "../model/steps.ts";
-import { SCREEN, canvasColors } from "../model/style.ts";
+import { SCREEN, canvasColors, lineOn } from "../model/style.ts";
 import { routeToPoint } from "../routing/router.ts";
 import { routeConnection } from "../routing/routes.ts";
 import { Painter, layoutBadge } from "../widgets/painter.ts";
@@ -21,8 +21,8 @@ const ARROW = { length: 8, halfWidth: 3.5 };
 const PORT_RADIUS = { normal: 3.5, highlighted: 4.5 };
 const GUIDE_DOT_RADIUS = 2.25;
 const PORT_DISPLAY_REACH = 140;
-const ACCENT_TRANSPARENT = { guide: "rgba(50, 93, 205, 0.9)", segment: "rgba(50, 93, 205, 0.45)", marquee: "rgba(50, 93, 205, 0.12)" };
-const WHITE = "#ffffff";
+// Added to a color to make it transparent.
+const ALPHA = { guide: "e6", segment: "73", marquee: "1f", hovered: "40", draft: "73" };
 const FOCUS_DISTANCE = 7;
 const READOUT_GAP = 10;
 const READOUT_MARGIN = 4;
@@ -68,7 +68,7 @@ export function drawCanvas(canvas: HTMLCanvasElement, view: CanvasView) {
   if (!view.isPanning) drawSelection(painter, view);
   drawGuides(painter, view);
   if (view.marquee) {
-    ctx.fillStyle = ACCENT_TRANSPARENT.marquee;
+    ctx.fillStyle = colors.accent + ALPHA.marquee;
     ctx.fillRect(view.marquee.x, view.marquee.y, view.marquee.width, view.marquee.height);
     painter.strokeRect(view.marquee, 0, 1 / scale, colors.accent);
   }
@@ -179,7 +179,8 @@ function drawConnection(
   { isSelected, isHovered }: { isSelected: boolean; isHovered: boolean },
 ) {
   const { scale } = painter;
-  const { strokeColor, strokeWidth, arrow, label, labelSize, showLabel } = connection;
+  const { strokeWidth, arrow, label, labelSize, showLabel } = connection;
+  const strokeColor = lineOn(connection.strokeColor);
   const isDashed = connection.lineStyle === "dashed";
   const width = Math.max(strokeWidth, 1 / scale);
 
@@ -188,7 +189,7 @@ function drawConnection(
     drawLine(painter, route, { color: colors.accent, width: width + 2 / scale });
     if (isDashed || alphaOf(strokeColor) < 1) drawLine(painter, route, { color: colors.surface, width });
   } else if (isHovered) {
-    drawLine(painter, route, { color: "rgba(255, 255, 255, 0.25)", width: width + 2 / scale });
+    drawLine(painter, route, { color: colors.line + ALPHA.hovered, width: width + 2 / scale });
   }
   drawLine(painter, route, {
     color: strokeColor,
@@ -205,7 +206,7 @@ function drawConnection(
   ] as const) {
     if (!isTap(end)) continue;
     if (isSelected) painter.dot(point, radius + 1 / scale, colors.accent);
-    painter.dot(point, Math.max(0.5 / scale, radius - width / 2), WHITE);
+    painter.dot(point, Math.max(0.5 / scale, radius - width / 2), colors.line);
     painter.stroke(width, strokeColor);
   }
 
@@ -291,18 +292,19 @@ function drawGuides(painter: Painter, { guides }: CanvasView) {
     ctx.lineTo(last.x, last.y);
     dots.push(...points);
   }
-  painter.stroke(1 / scale, ACCENT_TRANSPARENT.guide);
+  painter.stroke(1 / scale, accent + ALPHA.guide);
   for (const dot of dots) painter.dot(dot, GUIDE_DOT_RADIUS / scale, accent);
 }
 
 function drawPort(painter: Painter, point: Point, isHighlighted: boolean) {
-  painter.dot(point, (isHighlighted ? PORT_RADIUS.highlighted : PORT_RADIUS.normal) / painter.scale, WHITE);
-  if (isHighlighted) painter.stroke(1 / painter.scale, canvasColors().accent);
+  const { accent, line } = canvasColors();
+  painter.dot(point, (isHighlighted ? PORT_RADIUS.highlighted : PORT_RADIUS.normal) / painter.scale, line);
+  if (isHighlighted) painter.stroke(1 / painter.scale, accent);
 }
 
 function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
   if (!draft) return;
-  const { accent } = canvasColors();
+  const { accent, line } = canvasColors();
   const { scale } = painter;
   const { layout, shownDocument } = editor;
   const { connections } = shownDocument;
@@ -320,7 +322,7 @@ function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
       from && to ? routeConnection(from, to, waypoints, widgetRects) : routeToPoint(start.facing(pointer), pointer, widgetRects),
       end
         ? { color: accent, width: Math.max(LINE_WIDTH, 1 / scale) + 1 / scale }
-        : { color: "rgba(255, 255, 255, 0.45)", width: Math.max(LINE_WIDTH, 1 / scale), isDashed: true },
+        : { color: line + ALPHA.draft, width: Math.max(LINE_WIDTH, 1 / scale), isDashed: true },
     );
   }
 
@@ -344,6 +346,7 @@ function drawDraft(painter: Painter, { editor, draft }: CanvasView) {
 function drawHandles(painter: Painter, { editor, hover, draggedSegment }: CanvasView) {
   const { scale } = painter;
   const { layout, shownDocument } = editor;
+  const { accent, line } = canvasColors();
   const target = hover?.target;
 
   const single = reshapableConnection(editor);
@@ -352,15 +355,14 @@ function drawHandles(painter: Painter, { editor, hover, draggedSegment }: Canvas
     const active = draggedSegment ?? (target?.kind === "segment" ? target.segment.index : null);
     if (active !== null && active < route.length - 1) {
       const width = Math.max(connection.strokeWidth, 1 / scale) + 4 / scale;
-      drawLine(painter, [route[active], route[active + 1]], { color: ACCENT_TRANSPARENT.segment, width });
+      drawLine(painter, [route[active], route[active + 1]], { color: accent + ALPHA.segment, width });
     }
     const along = SCREEN.segmentHandleLength / scale,
       across = SCREEN.segmentHandleThickness / scale;
-    const { accent } = canvasColors();
     for (const { index, axis, middle } of draggableSegments(route, scale)) {
       const [width, height] = axis === "x" ? [along, across] : [across, along];
       const handle = { x: middle.x - width / 2, y: middle.y - height / 2, width, height };
-      painter.fillRect(handle, 1 / scale, index === active ? accent : WHITE);
+      painter.fillRect(handle, 1 / scale, index === active ? accent : line);
       if (index !== active) painter.strokeRect(handle, 1 / scale, 1 / scale, accent);
     }
   }

@@ -1,14 +1,43 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import type { JSX } from "@solidjs/web";
-import { createSignal, Show } from "solid-js";
+import { createSignal, Errored, Show } from "solid-js";
 import { Icon, type IconShape } from "@/components/ui/icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { KeyboardIcon, OverflowMenuHorizontalIcon } from "@/components/ui/icons";
 import { MenuItem, MenuPopup } from "@/components/ui/menu";
 import { ResizablePanel, type PanelSize } from "@/components/ui/resizable-panel";
+import { ErrorMessage } from "@/components/ui/status";
 import { BUTTON } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
 import { showShortcuts } from "./shortcuts";
+
+export function Contained(props: { fallback: (retry: () => void) => JSX.Element; children: JSX.Element }) {
+  const [attempt, setAttempt] = createSignal(1);
+  return (
+    <Show when={attempt()} keyed>
+      <Errored
+        fallback={(error) => {
+          console.error(error());
+          return props.fallback(() => setAttempt((count) => count + 1));
+        }}
+      >
+        {props.children}
+      </Errored>
+    </Show>
+  );
+}
+
+export const ContainedPage = (props: { children: JSX.Element }) => (
+  <Contained
+    fallback={(retry) => (
+      <PageFrame>
+        <ErrorMessage text="This page stopped working because of an error" onRetry={retry} />
+      </PageFrame>
+    )}
+  >
+    {props.children}
+  </Contained>
+);
 
 interface OpenedPanel {
   readonly itemIds: readonly string[];

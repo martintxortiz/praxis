@@ -26,10 +26,13 @@ import { controlsOf } from "./canvas/pick.ts";
 import { ChannelHistory, channelHistory } from "../channels/history.ts";
 import { telemetry } from "../channels/telemetry.ts";
 import { WIDGETS, definitionOf, rectOf } from "./widgets/registry.ts";
-import { textColorsOn } from "./widgets/card.ts";
 import { SchematicEditor } from "./editing/editor.ts";
 import { hasStaleRing } from "./widgets/source.ts";
+import { colorsOn, strokeOf, textOn } from "./widgets/card.ts";
 import { MAX_RULES, matchingRule, withNewRule, withRule } from "./widgets/rules.ts";
+import { contrastOf } from "../../lib/color.ts";
+import { setTheme } from "../../lib/theme.ts";
+import { themeColor } from "./model/style.ts";
 
 const box = (id, x, y, more = {}) => ({ kind: "asset", asset: "box", id, x, y, width: 100, height: 60, ...more });
 const line = (id, from, to, more = {}) => ({ id, from, to, ...more });
@@ -977,10 +980,30 @@ test("the first rules of a switch are its two states, and a number starts with a
 });
 
 test("text on a fill is dark when the fill is light, and light when it is dark", () => {
-  assert.equal(textColorsOn("#facc15").text, "#101010");
-  assert.equal(textColorsOn("#ffffff").text, "#101010");
-  assert.equal(textColorsOn("#112233").text, "#f5f5f5");
-  assert.equal(textColorsOn("#ffffff20").text, "#f5f5f5");
+  assert.equal(colorsOn("#facc15").text, "#000000");
+  assert.equal(colorsOn("#ffffff").text, "#000000");
+  assert.equal(colorsOn("#112233").text, "#ffffff");
+  assert.equal(colorsOn("#ffffff20").text, "#f5f5f5", "the background of the theme shows through");
+});
+
+test("each theme draws the default colors as its own, and keeps the picked ones visible", (t) => {
+  t.after(() => setTheme("dark"));
+  const card = "#1e1e1e";
+  const stroke = (strokeColor, fillColor = card) => strokeOf({ strokeColor, fillColor });
+  assert.equal(stroke("#ffffff"), "#ffffff");
+  assert.equal(stroke("#facc15"), "#facc15");
+  assert.equal(textOn("#ffffff", card), "#ffffff");
+
+  setTheme("light");
+  assert.equal(stroke("#ffffff"), "#000000", "the default line");
+  assert.equal(stroke(card), "#eeeeee", "a stroke in the color of the card stays hidden");
+  assert.ok(contrastOf(stroke("#facc15"), "#ffffff") >= 3);
+  assert.equal(textOn("#ffffff", card), "#000000", "white is the strongest color of a dark theme, and black of a light one");
+  assert.ok(contrastOf(textOn("#facc15", card), "#eeeeee") >= 4.5);
+  assert.equal(textOn("#ffffff", "#f84d4d"), "#ffffff", "both colors were picked");
+  assert.equal(textOn(null, "#112233"), "#ffffff");
+  assert.equal(themeColor(card, card), "#eeeeee");
+  assert.equal(themeColor("#facc15", card), "#facc15");
 });
 
 test("a chart with a fixed window listens only while its end is not reached", (t) => {

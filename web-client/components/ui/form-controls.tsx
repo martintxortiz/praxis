@@ -42,7 +42,7 @@ export function SegmentedControl<T extends string>(props: {
         {(option) => (
           <label
             title={option.label}
-            class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[2px] px-0.5 text-neutral-400 select-none hover:bg-surface-active hover:text-neutral-100 has-checked:bg-surface-raised has-checked:text-white has-focus-visible:outline-1 has-focus-visible:outline-accent-light"
+            class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[2px] px-0.5 text-neutral-400 select-none hover:bg-surface-active hover:text-neutral-100 has-checked:bg-surface-raised has-checked:text-neutral-50 has-focus-visible:outline-1 has-focus-visible:outline-accent-light"
           >
             <input
               type="radio"
@@ -70,7 +70,7 @@ export function SegmentedControl<T extends string>(props: {
 export const CheckboxControl = (props: { id?: string; value: boolean | undefined; surface?: string; onChange: (value: boolean) => void }) => (
   <span
     class={cn(
-      "relative flex size-4 shrink-0 items-center justify-center text-white ring-1 ring-white/20 ring-inset has-checked:bg-accent has-checked:ring-0 has-indeterminate:ring-0 has-checked:hover:bg-accent has-indeterminate:bg-accent has-indeterminate:hover:bg-accent has-focus-visible:outline-1 has-focus-visible:outline-accent-light",
+      "relative flex size-4 shrink-0 items-center justify-center text-white ring-1 ring-neutral-600 ring-inset has-checked:bg-accent has-checked:ring-0 has-indeterminate:ring-0 has-checked:hover:bg-accent has-indeterminate:bg-accent has-indeterminate:hover:bg-accent has-focus-visible:outline-1 has-focus-visible:outline-accent-light",
       props.surface ?? PANEL_FIELD,
     )}
   >

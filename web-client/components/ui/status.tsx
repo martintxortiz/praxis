@@ -13,7 +13,7 @@ export const LoadingState = (props: { label: string }) => (
 
 export const ErrorMessage = (props: { text: string; onRetry?: () => void; isHeading?: boolean }) => (
   <div role="alert" class="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-    <div class={cn("flex size-8 items-center justify-center rounded-[2px] text-white", props.onRetry ? "bg-danger" : "bg-surface-raised")}>
+    <div class={cn("flex size-8 items-center justify-center rounded-[2px]", props.onRetry ? "bg-danger text-surface" : "bg-surface-raised text-neutral-50")}>
       <Icon icon={ErrorFilledIcon} />
     </div>
     <Show when={props.isHeading} fallback={<p class="text-[13px] font-medium text-neutral-200">{props.text}</p>}>

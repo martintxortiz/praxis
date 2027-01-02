@@ -1,7 +1,7 @@
 import { choice, text } from "../model/fields.ts";
 import type { Point, Rect } from "../model/geometry.ts";
 import { textWidth } from "../model/text.ts";
-import { cardFields, cardFill, cardMetrics, cardTextFields, cardWidth, drawCard, keepAboveMinimum, textColorsOn } from "./card.ts";
+import { cardFields, cardFill, cardMetrics, cardTextFields, cardWidth, drawCard, keepAboveMinimum, strokeOf, textOn } from "./card.ts";
 import { defineWidget } from "./definition.ts";
 
 const LABEL_DIRECTIONS = ["left", "center", "right"] as const;
@@ -44,7 +44,7 @@ export const labelWidget = defineWidget({
         painter.ctx.save();
         painter.tracePolygon(outline);
         painter.ctx.clip();
-        painter.stroke(w.strokeWidth * 2, w.strokeColor);
+        painter.stroke(w.strokeWidth * 2, strokeOf(w));
         painter.ctx.restore();
       }
     }
@@ -55,7 +55,7 @@ export const labelWidget = defineWidget({
       y: rect.y + (rect.height - textHeight) / 2,
       width: rect.width - pad.left - pad.right,
       size: textSize,
-      color: w.textColor ?? textColorsOn(w.fillColor).text,
+      color: textOn(w.textColor, w.fillColor),
       align: "center",
     });
   },

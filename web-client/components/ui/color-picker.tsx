@@ -12,8 +12,8 @@ import { BARE_INPUT, CLEAR_BUTTON, FOCUS_RING, INPUT_BOX, PANEL_FIELD } from "./
 
 const CHECKERBOARD: JSX.CSSProperties = { background: "repeating-conic-gradient(#2d2d2d 0% 25%, #1b1b1b 0% 50%) 0 0 / 8px 8px" };
 const RAINBOW = "linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
-const MIXED_SWATCH = "linear-gradient(135deg, #525252 50%, #262626 50%)";
-const NONE_SWATCH = "linear-gradient(135deg, transparent 44%, #525252 44%, #525252 56%, transparent 56%)";
+const MIXED_SWATCH = "linear-gradient(135deg, var(--color-neutral-600) 50%, var(--color-surface-active) 50%)";
+const NONE_SWATCH = "linear-gradient(135deg, transparent 44%, var(--color-neutral-600) 44%, var(--color-neutral-600) 56%, transparent 56%)";
 const THUMB = "pointer-events-none absolute rounded-[1px] border border-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]";
 
 const PRESETS = [
@@ -181,7 +181,7 @@ function ColorPicker(props: { value: string; isSet: boolean; onChange: (hex: str
               checked={props.isSet && color().a > 0 && preset === opaque()}
               onChange={() => pick({ ...withKnownHue(hexToHsva(preset), color()), a: color().a || 1 })}
               class={cn(
-                "h-5 w-full cursor-pointer appearance-none rounded-[2px] checked:ring-1 checked:ring-white checked:ring-offset-1 checked:ring-offset-surface-dialog hover:scale-110",
+                "h-5 w-full cursor-pointer appearance-none rounded-[2px] checked:ring-1 checked:ring-neutral-50 checked:ring-offset-1 checked:ring-offset-surface-dialog hover:scale-110",
                 FOCUS_RING,
               )}
               style={{ "background-color": preset }}
@@ -218,7 +218,7 @@ export function ColorField(props: {
         >
           <span class={cn("relative size-4 overflow-hidden rounded-[2px]", !props.value && "bg-field")} style={props.value ? CHECKERBOARD : undefined}>
             <span
-              class="absolute inset-0 rounded-[2px] ring-1 ring-white/20 ring-inset"
+              class="absolute inset-0 rounded-[2px] ring-1 ring-neutral-600 ring-inset"
               style={{ background: props.value ?? (props.value === null ? NONE_SWATCH : MIXED_SWATCH) }}
             />
           </span>
@@ -247,7 +247,7 @@ export function ColorField(props: {
           {...ONE_INTERACTION}
           aria-label={props.label}
           onEscapeKeyDown={() => props.onCancel()}
-          class="z-50 w-64 rounded-[2px] bg-surface-dialog p-2.5 shadow-xl shadow-black/50 outline-none"
+          class="z-50 w-64 rounded-[2px] bg-surface-dialog p-2.5 ring-1 ring-line-strong shadow-xl shadow-shade outline-none"
         >
           <ColorPicker value={props.value ?? props.fallback} isSet={Boolean(props.value)} onChange={props.onChange} />
         </Popover.Content>

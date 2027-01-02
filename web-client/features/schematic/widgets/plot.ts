@@ -5,7 +5,7 @@ import { formatTelemetry } from "../../channels/telemetry.ts";
 import { clockOrigin, clockTime } from "../../timeline/labels.ts";
 import type { Clock } from "../../timeline/clock.ts";
 import type { Rect } from "../model/geometry.ts";
-import { canvasColors } from "../model/style.ts";
+import type { CanvasColors } from "../model/style.ts";
 import { fontOf } from "../model/text.ts";
 import type { Painter } from "./painter.ts";
 import { STEPS, TIME_STEPS_MS, decimalsOf, markedStep, stableRange, wholeSteps, withLimits, type Limits, type Range } from "./plot-scale.ts";
@@ -26,6 +26,7 @@ interface PlotStyle {
   readonly fontSize: number;
   readonly padX: number;
   readonly valueRoom: number;
+  readonly colors: Pick<CanvasColors, "muted" | "grid">;
 }
 
 const MIN_DOT = 3;
@@ -103,10 +104,9 @@ export function drawPlot(
   const [{ history: first }] = curves;
   const ofHistory = plots.get(first) ?? new Map<string, Drawn>();
   plots.set(first, ofHistory);
-  const colors = canvasColors();
   const timeLength = range < FINE_RANGE_MS ? FINE_TIME_LENGTH : TIME_LENGTH;
   const looks = curves.map(({ lineColor, lineWidth, curve, maxGap }) => [lineColor, lineWidth, curve, maxGap]);
-  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, timeLength, looks, colors.muted, colors.grid]);
+  const look = JSON.stringify([area.width, area.height, devicePixelRatio, style, timeLength, looks]);
   let drawn = ofHistory.get(id);
   const isSame = drawn?.look === look && curves.every(({ history }, i) => history === drawn?.curves[i].history);
   const isZooming = drawn !== undefined && drawn.scale !== scale && performance.now() - drawn.drawnAt < ZOOM_REDRAW_MS;
@@ -117,7 +117,7 @@ export function drawPlot(
       drawn.plot.ctx.canvas.height = 0;
     }
     const shown: Shown = { range, version: versionOf(curves), end: newest, limits, values: drawn?.shown.values ?? null, valueRoom: 0 };
-    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style, timeLength, colors) };
+    drawn = { look, curves, scale, drawnAt: performance.now(), shown, plot: createPlot(curves, shown, size, scale, style, timeLength) };
     ofHistory.set(id, drawn);
   }
   const { plot, shown } = drawn;
@@ -166,12 +166,11 @@ function createPlot(
   scale: number,
   style: PlotStyle,
   timeLength: number,
-  colors: { readonly muted: string; readonly grid: string },
 ): uPlot {
   const fontSize = Math.max(1, Math.round(style.fontSize * scale));
   const padX = style.padX * scale;
   const charWidth = CHAR_WIDTH * fontSize;
-  const { clock } = style;
+  const { clock, colors } = style;
   const timeWidth = (timeLength + (clock.mode === "mission" ? 3 : 0)) * charWidth;
   const isFine = timeLength === FINE_TIME_LENGTH;
   const axis = { stroke: colors.muted, font: fontOf(fontSize), gap: fontSize * AXIS_GAP, ticks: { show: false }, grid: { stroke: colors.grid, width: 1 } };

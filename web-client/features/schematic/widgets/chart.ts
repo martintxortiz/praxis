@@ -6,9 +6,9 @@ import { channelTypes, channelUnits } from "../../channels/units.ts";
 import { momentLabel } from "../../timeline/labels.ts";
 import { choice, color, flag, list, number, optionalNumber, readFields, text, type ValuesOf } from "../model/fields.ts";
 import { pointInRect, type Point, type Rect } from "../model/geometry.ts";
-import { CORNER_RADIUS, LIMITS, canvasColors, type SizePreset } from "../model/style.ts";
+import { CORNER_RADIUS, LIMITS, canvasColors, lineOn, type SizePreset } from "../model/style.ts";
 import { textWidth } from "../model/text.ts";
-import { cardMetrics, drawCard, scaled, titledCardFields } from "./card.ts";
+import { cardFill, cardMetrics, colorsOn, drawCard, scaled, titledCardFields } from "./card.ts";
 import { PLAYHEADS, TIME_WINDOWS } from "./chart-time.ts";
 import { defineWidget } from "./definition.ts";
 import type { Painter } from "./painter.ts";
@@ -106,7 +106,7 @@ export const chartWidget = defineWidget({
   },
 
   draw(painter, w, rect) {
-    const colors = canvasColors();
+    const colors = colorsOn(w.fillColor);
     drawCard(painter, w, rect);
     const { padX, padY, titleSize } = cardMetrics(w.size);
     const area = plotArea(w, rect);
@@ -124,7 +124,8 @@ export const chartWidget = defineWidget({
       const history = chartTime.historyOf(w, curve.channel);
       if (!history) return [];
       const maxGap = Math.max(staleMs(curve), history.step * 2);
-      const lineColor = focused && focused !== curve ? curve.lineColor.slice(0, 7) + FADED : curve.lineColor;
+      const color = lineOn(curve.lineColor, cardFill(w.fillColor));
+      const lineColor = focused && focused !== curve ? color.slice(0, 7) + FADED : color;
       return [{ history, lineColor, lineWidth: curve.lineWidth, curve: curve.curve, maxGap, source: curve }];
     });
     const histories = plotted.map(({ history }) => history);
@@ -144,6 +145,7 @@ export const chartWidget = defineWidget({
         padX: PLOT_PAD_X,
         fontSize: axisFontSize(w.size),
         valueRoom: chartTime.valueRoom,
+        colors: { muted: colors.muted, grid: colors.grid },
       });
     }
     const hasValues = histories.some(({ values }) => values.some((value) => value !== null));
@@ -183,6 +185,7 @@ interface ChartLook {
   readonly showLabel: boolean;
   readonly showValues: boolean;
   readonly legendPosition: (typeof LEGEND_POSITIONS)[number];
+  readonly fillColor: string;
   readonly curves: readonly ChartCurve[];
 }
 
@@ -232,7 +235,7 @@ const namedRows = (w: ChartLook, rect: Rect) => {
 type Changes = ReadonlyMap<ChartCurve, string>;
 
 // The values are those of the shown moment, like in every other widget. While the user measures, they are the change between both times.
-function drawLegend(painter: Painter, { curves, size, showValues }: ChartLook, rows: readonly Rect[], changes: Changes | null, decimals?: number) {
+function drawLegend(painter: Painter, { curves, size, showValues, fillColor }: ChartLook, rows: readonly Rect[], changes: Changes | null, decimals?: number) {
   const colors = canvasColors();
   const fontSize = axisFontSize(size);
   const named = namedCount(rows.length, curves.length);
@@ -251,7 +254,7 @@ function drawLegend(painter: Painter, { curves, size, showValues }: ChartLook, r
     const value = showValues || changes ? reading + unitOf(curve) : "";
     const nameX = x + pad + fontSize * 1.5;
     const nameWidth = Math.max(0, x + width - pad - nameX - textWidth(value && ` ${value}`, fontSize));
-    painter.fillRect({ x: x + pad, y: y + pad, width: fontSize, height: fontSize }, 0, isVisible ? lineColor : colors.hidden);
+    painter.fillRect({ x: x + pad, y: y + pad, width: fontSize, height: fontSize }, 0, isVisible ? lineOn(lineColor, cardFill(fillColor)) : colors.hidden);
     painter.text(curveName(curve), { ...line, x: nameX, width: nameWidth, color: isVisible ? colors.title : colors.hidden });
     const color = !isVisible ? colors.hidden : !changes && isStale(curve) ? colors.stale : colors.text;
     painter.text(value, { ...line, x: x + pad, width: width - pad * 2, color, align: "right" });
@@ -293,10 +296,10 @@ function drawTooltip(
   const rowHeight = scaled(17, size);
   const pad = (rowHeight - fontSize) / 2 + 2;
   const gap = POINTER_GAP / painter.scale;
-  const rows = curves.map(({ history, maxGap, source }) => {
+  const rows = curves.map(({ history, maxGap, lineColor, source }) => {
     const value = sampleAt(history, time, maxGap)?.value;
     const reading = formatTelemetry(value !== undefined && isSwitchCurve(source) ? value === 1 : value, decimals);
-    return { name: curveName(source), value: reading + unitOf(source), color: source.lineColor };
+    return { name: curveName(source), value: reading + unitOf(source), color: lineColor };
   });
   const title = momentLabel(time, 1, painter.chartTime.clock);
   const widest = Math.max(textWidth(title, fontSize), ...rows.map(({ name, value }) => textWidth(`${name}  ${value}`, fontSize) + fontSize * 1.5));
@@ -346,10 +349,10 @@ function drawDots(painter: Painter, curves: readonly PlottedCurve[], { inside, x
   ctx.beginPath();
   ctx.rect(inside.x, inside.y, inside.width, inside.height);
   ctx.clip();
-  for (const { history, maxGap, source } of curves) {
+  for (const { history, maxGap, lineWidth, lineColor } of curves) {
     for (const time of times) {
       const sample = sampleAt(history, time, maxGap);
-      if (sample) painter.dot({ x: xOf(sample.time), y: yOf(sample.value) }, source.lineWidth / 2 + 1.5, source.lineColor);
+      if (sample) painter.dot({ x: xOf(sample.time), y: yOf(sample.value) }, lineWidth / 2 + 1.5, lineColor.slice(0, 7));
     }
   }
   ctx.restore();

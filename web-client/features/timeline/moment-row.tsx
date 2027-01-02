@@ -13,7 +13,7 @@ import { clockParts, monthStart, parseMoment, shiftMonth } from "./labels";
 import { DAY } from "./timeline";
 
 const PICKER =
-  "z-50 max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-[2px] bg-surface-dialog p-3 text-[13px] text-neutral-200 tabular-nums shadow-xl shadow-black/50 outline-none [--color-accent-light:white]";
+  "z-50 max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-[2px] bg-surface-dialog p-3 ring-1 ring-line-strong text-[13px] text-neutral-200 tabular-nums shadow-xl shadow-shade outline-none [--color-accent-light:var(--color-neutral-50)]";
 const SELECTED = "rounded-[2px] text-surface bg-neutral-100";
 const WEEK = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
@@ -83,7 +83,7 @@ function Calendar(props: { date: string; today: string; bounded: boolean; onPick
                 class={cn(
                   "relative size-8 cursor-pointer rounded-[2px] max-[540px]:size-7 disabled:cursor-default disabled:text-neutral-600",
                   FOCUS_RING,
-                  day === selected ? SELECTED : "enabled:hover:bg-surface-raised enabled:hover:text-white",
+                  day === selected ? SELECTED : "enabled:hover:bg-surface-raised enabled:hover:text-neutral-50",
                   day === today && "after:absolute after:bottom-1 after:left-1/2 after:size-[3px] after:-translate-x-1/2 after:rounded-full after:bg-current",
                 )}
                 onKeyDown={keyDown}

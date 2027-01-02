@@ -1,6 +1,6 @@
 import { timeline } from "../../timeline/timeline.ts";
 import { CLICK_TOLERANCE, screenDistance, trackDrag } from "../canvas/drag.ts";
-import { wheelZoomFactor } from "../editing/viewport.ts";
+import { wheelZoomFactor } from "../../../lib/values.ts";
 import type { Point } from "../model/geometry.ts";
 import type { ChartTime, TimedChart } from "./chart-time.ts";
 

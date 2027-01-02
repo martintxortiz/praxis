@@ -45,7 +45,7 @@ export function describe(sources: readonly Source[]): string {
   return formatList(counts.filter((count) => !count.startsWith("0 ")));
 }
 
-const COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+const COLORS = ["#338ced", "#e76624", "#00a888", "#c08000", "#e24d8b", "#0aac23", "#8f7ce8", "#eb6263"];
 export const OTHER_COLOR = "#737373";
 
 export function withColors(colors: ReadonlyMap<string, string>, sources: readonly Source[]): ReadonlyMap<string, string> {

@@ -27,7 +27,7 @@ function createElement(className: string, text = ""): HTMLElement {
 }
 
 const createGrip = () =>
-  createElement("hidden w-fit rounded-sm bg-surface-raised px-2 py-1 text-[13px] text-neutral-200 [.dv-tab-ghost-drag_&]:block");
+  createElement("hidden w-fit rounded-sm bg-popup ring-1 ring-line-strong px-2 py-1 text-[13px] text-neutral-200 [.dv-tab-ghost-drag_&]:block");
 const createEmpty = () =>
   createElement("flex h-full items-center justify-center text-[13px] text-neutral-400 select-none", "Drop channels here to make a chart");
 

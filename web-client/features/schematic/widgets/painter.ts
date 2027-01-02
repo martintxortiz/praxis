@@ -4,7 +4,7 @@ import type { ChartTime } from "./chart-time.ts";
 import { fontMetrics, fontOf, textWidth, truncate } from "../model/text.ts";
 
 const MIN_TEXT_PX = 2.5;
-const FOCUS = { width: 1.5, color: "#6b9bff" };
+const FOCUS_WIDTH = 1.5;
 
 type TextAlign = "left" | "center" | "right";
 
@@ -53,7 +53,7 @@ export class Painter {
   }
 
   focusRing(rect: Rect) {
-    this.strokeRect(rect, 0, FOCUS.width / this.scale, FOCUS.color);
+    this.strokeRect(rect, 0, FOCUS_WIDTH / this.scale, canvasColors().focus);
   }
 
   polygon(points: readonly Point[], color: string) {

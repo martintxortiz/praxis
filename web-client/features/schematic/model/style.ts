@@ -1,5 +1,7 @@
+import { normalizeHexColor, visibleOn } from "../../../lib/color.ts";
 import { readTheme, type Theme } from "../../../lib/theme.ts";
 
+// Saved documents hold these colors where nobody picked another one. Each theme draws its own color in their place.
 export const COLORS = {
   surface: "#101010",
   card: "#1e1e1e",
@@ -13,42 +15,83 @@ export const COLORS = {
 
 export const STATE_COLORS = { on: "#4caf50", off: "#f84d4d" } as const;
 
-type CanvasColorName = keyof typeof COLORS | "reading" | "grid" | "step" | "legend" | "hidden" | "track" | "toggleActive" | "sequenceIdle";
-type CanvasColors = Readonly<Record<CanvasColorName, string>>;
+type CanvasColorName = keyof typeof COLORS | "focus" | "reading" | "grid" | "step" | "legend" | "hidden" | "track" | "toggleActive" | "sequenceIdle";
+export type CanvasColors = Readonly<Record<CanvasColorName, string>>;
 
 const CANVAS_PALETTES: Record<Theme, CanvasColors> = {
-  default: {
-    ...COLORS,
-    reading: "#facc15",
-    grid: "#2b2b2b",
-    step: "#161616",
-    legend: "#292929e6",
-    hidden: "#5a5a5a",
-    track: "#151515",
-    toggleActive: "#383838",
-    sequenceIdle: "#272727",
+  light: {
+    surface: "#ffffff",
+    card: "#eeeeee",
+    accent: "#325dcd",
+    focus: "#2450b8",
+    line: "#000000",
+    title: "#4d4d4d",
+    text: "#171717",
+    muted: "#5e5e5e",
+    stale: "#b91c1c",
+    reading: "#7d5100",
+    grid: "#d4d4d4",
+    step: "#eeeeee",
+    legend: "#ffffffe6",
+    hidden: "#747474",
+    track: "#ffffff",
+    toggleActive: "#c8c8c8",
+    sequenceIdle: "#d4d4d4",
   },
-  "high-contrast": {
+  dark: {
+    surface: "#101010",
+    card: "#222222",
+    accent: "#325dcd",
+    focus: "#6b9bff",
+    line: "#ffffff",
+    title: "#a6a6a6",
+    text: "#f5f5f5",
+    muted: "#939393",
+    stale: "#ff6464",
+    reading: "#facc15",
+    grid: "#363636",
+    step: "#1c1c1c",
+    legend: "#2c2c2ce6",
+    hidden: "#7e7e7e",
+    track: "#0f0f0f",
+    toggleActive: "#454545",
+    sequenceIdle: "#343434",
+  },
+  darker: {
     surface: "#000000",
-    card: "#101010",
+    card: "#1a1a1a",
     accent: "#295ad9",
+    focus: "#6b9bff",
     line: "#ffffff",
     title: "#ababab",
     text: "#ffffff",
-    muted: "#888888",
-    stale: "#ff4848",
+    muted: "#939393",
+    stale: "#ff6464",
     reading: "#ffdb0a",
-    grid: "#1f1f1f",
-    step: "#0a0a0a",
-    legend: "#1d1d1de6",
-    hidden: "#565656",
-    track: "#060606",
-    toggleActive: "#2f2f2f",
-    sequenceIdle: "#1b1b1b",
+    grid: "#2e2e2e",
+    step: "#121212",
+    legend: "#262626e6",
+    hidden: "#7e7e7e",
+    track: "#000000",
+    toggleActive: "#404040",
+    sequenceIdle: "#2b2b2b",
   },
 };
 
 export const canvasColors = (theme: Theme = readTheme()): CanvasColors => CANVAS_PALETTES[theme];
+
+// The color that the theme shows for a saved color, when that is the default one.
+export function themeColor(color: string, fallback: string): string {
+  const name = color === fallback && (Object.keys(COLORS) as (keyof typeof COLORS)[]).find((key) => COLORS[key] === fallback);
+  return name ? canvasColors()[name] : color;
+}
+
+export const isLine = (color: string) => normalizeHexColor(color) === COLORS.line;
+
+// The color to draw a line with. A color that was picked in one theme must also be seen in the others.
+export function lineOn(color: string, background: string = canvasColors().surface, contrast?: number): string {
+  return visibleOn(isLine(color) ? canvasColors().line : color, background, contrast);
+}
 
 export const FONT_FAMILY = '"IBM Plex Mono", monospace';
 export const CORNER_RADIUS = 2;

@@ -1,4 +1,4 @@
-import { defineDragData } from "../../lib/drag-data.ts";
+import { defineDragData } from "../../lib/values.ts";
 import { isRecord } from "../../lib/values.ts";
 import { createSymbolWidget, createWidget } from "./model/document.ts";
 import type { EditedType } from "./editing/editor.ts";

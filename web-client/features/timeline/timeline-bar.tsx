@@ -118,17 +118,17 @@ function Scrubber(props: { range: { readonly start: number; readonly end: number
       }}
       class="group relative h-4 cursor-pointer touch-none outline-none"
     >
-      <div class="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 bg-neutral-600 group-focus-visible:outline-1 group-focus-visible:outline-white" />
+      <div class="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 bg-neutral-600 group-focus-visible:outline-1 group-focus-visible:outline-neutral-50" />
       <Show when={mark()}>
-        {(left) => <span style={{ left: left() }} class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-connecting" />}
+        {(left) => <span style={{ left: left() }} class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-reading" />}
       </Show>
-      <span style={{ left: percentOf(moment()) }} class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white" />
+      <span style={{ left: percentOf(moment()) }} class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-neutral-50" />
       {/* The time beside the buttons already follows a drag. */}
       <Show when={hasPointer() && !isDragging() && mark()}>
         {(left) => (
           <span
             style={{ left: left() }}
-            class="pointer-events-none absolute bottom-full z-20 mb-1 -translate-x-1/2 rounded-[2px] bg-surface-raised px-2 py-1 font-mono text-[13px] text-neutral-100 shadow-lg"
+            class="pointer-events-none absolute bottom-full z-20 mb-1 -translate-x-1/2 rounded-[2px] bg-popup px-2 py-1 font-mono text-[13px] text-neutral-100 ring-1 ring-line-strong shadow-lg shadow-shade"
           >
             {momentLabel(pointed() ?? 0, SHOW_MS, shownClock())}
           </span>
@@ -162,7 +162,7 @@ export function TimelineBar() {
   return (
     <section
       aria-label="Timeline"
-      class="@container shrink-0 border-t border-line px-2 pt-1 pb-0.5 text-[13px] whitespace-nowrap text-neutral-400 tabular-nums select-none [--color-accent-light:white]"
+      class="@container shrink-0 border-t border-line px-2 pt-1 pb-0.5 text-[13px] whitespace-nowrap text-neutral-400 tabular-nums select-none [--color-accent-light:var(--color-neutral-50)]"
     >
       <Scrubber range={range()} at={at()} isConnected={isConnected()} />
       <div class="grid grid-cols-[1fr_auto_1fr] items-center">
@@ -176,7 +176,7 @@ export function TimelineBar() {
             label={isPaused() ? "Play" : "Pause"}
             title={isPaused() ? "Play (Space)" : "Pause (Space)"}
             onClick={() => timeline.togglePlaying()}
-            class="text-white"
+            class="text-neutral-50"
           />
           <IconButton icon={SkipForwardIcon} label="Forward 100 ms" disabled={isLive()} onClick={() => timeline.step(STEP_MS)} />
         </div>

@@ -1,5 +1,5 @@
 import type { ComponentProps, JSX } from "@solidjs/web";
-import { createSignal, createUniqueId, For, Match, Show, Switch, untrack } from "solid-js";
+import { createSignal, createUniqueId, For, Match, omit, Show, Switch, untrack } from "solid-js";
 import { PageButton, PageFrame, PageSection } from "@/components/page-frame";
 import { createDialog, DialogFooter, ModalDialog, type DialogProps } from "@/components/ui/dialog";
 import { FieldRow } from "@/components/ui/form-controls";
@@ -11,7 +11,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
 import { DIALOG_INPUT, LIST_ROW } from "@/components/ui/styles";
 import { copyText, showToast } from "@/components/ui/toast";
-import { loadJson, request } from "@/features/nodes/api";
+import { loadJson, request } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { createLoader } from "@/lib/loader";
 import { UNEXPECTED_RESPONSE, failure, success, type Result } from "@/lib/result";
@@ -213,9 +213,10 @@ const Text = (props: { children: JSX.Element }) => <p class="px-2 leading-5 text
 
 function Field(props: Omit<ComponentProps<"input">, "class" | "id"> & { label: string }) {
   const id = createUniqueId();
+  const inputProps = omit(props, "label");
   return (
     <FieldRow label={props.label} id={id} isRequired>
-      <input {...props} id={id} required spellcheck="false" class={DIALOG_INPUT} />
+      <input {...inputProps} id={id} required spellcheck="false" class={DIALOG_INPUT} />
     </FieldRow>
   );
 }

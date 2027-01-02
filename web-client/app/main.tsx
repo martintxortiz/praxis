@@ -3,7 +3,7 @@ import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/700.css";
 import { render } from "@solidjs/web";
-import { request } from "@/features/nodes/api";
+import { request } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { HOME, LOGIN, SETTINGS } from "@/lib/routes";
 import { applyTheme, readTheme } from "@/lib/theme";

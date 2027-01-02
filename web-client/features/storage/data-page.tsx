@@ -9,7 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorMessage, LoadError, LoadingState } from "@/components/ui/status";
 import { DIALOG_INPUT, LIST_ROW } from "@/components/ui/styles";
-import { loadJson, request } from "@/features/nodes/api";
+import { loadJson, request } from "@/lib/api";
 import { createLoader } from "@/lib/loader";
 import type { Result } from "@/lib/result";
 import { formatBytes } from "@/lib/values";

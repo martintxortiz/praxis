@@ -1,4 +1,4 @@
-import { clamp } from "../../../lib/values.ts";
+import { clamp, lineHeightOf, wheelZoomFactor } from "../../../lib/values.ts";
 import { centerOf, type Point, type Rect, type Size } from "../model/geometry.ts";
 
 export interface Viewport extends Point {
@@ -41,15 +41,6 @@ export function fitTo(bounds: Rect, { width, height }: Size, { padding, maxScale
   const fitted = Math.min((width - padding * 2) / Math.max(1, bounds.width), (height - padding * 2) / Math.max(1, bounds.height));
   const scale = clamp(fitted, MIN_SCALE, maxScale);
   return centerOn({ x: 0, y: 0, scale }, { width, height }, centerOf(bounds));
-}
-
-const lineHeightOf = ({ deltaMode }: WheelEvent) =>
-  deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
-
-// Browsers turn the wheel sideways while Shift is held.
-export function wheelZoomFactor(wheel: WheelEvent, perPixel = 0.002): number {
-  const delta = wheel.shiftKey && wheel.deltaY === 0 ? wheel.deltaX : wheel.deltaY;
-  return Math.exp(clamp(delta * lineHeightOf(wheel), -300, 300) * perPixel);
 }
 
 export function applyWheel(viewport: Viewport, wheel: WheelEvent, pointer: Point): Viewport {

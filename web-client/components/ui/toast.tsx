@@ -127,7 +127,7 @@ function ToastItem(props: { toast: Toast; onShowDetails: (message: Message) => v
         closeToast(props.toast.id);
       }}
       class={cn(
-        "flex items-start gap-1 rounded-[2px] bg-surface-dialog p-1 pl-2.5 text-[13px] text-neutral-100 shadow-lg shadow-black/40 select-none",
+        "flex items-start gap-1 rounded-[2px] bg-surface-dialog ring-1 ring-line-strong p-1 pl-2.5 text-[13px] text-neutral-100 shadow-lg shadow-shade select-none",
         FOCUS_RING,
       )}
     >
