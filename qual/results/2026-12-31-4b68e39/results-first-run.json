@@ -1,0 +1,5665 @@
+{
+ "commit": "4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+ "images": {
+  "db": "praxis-qual-db:4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+  "api": "praxis-qual-api:4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+  "web": "praxis-qual-web:4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+  "rig": "praxis-qual-rig:4b68e39-7c27db1ffc"
+ },
+ "digests": {
+  "db": "sha256:481cabccda575829f847b625845eefa315ab24e2cf60f101b257b7258357c5f0",
+  "api": "sha256:b9dca2f1907d7dd2a616d535203c52860235ca849e51259cc0db5b195bd74bcc",
+  "web": "sha256:5a525cac5561d7ac5f43c852b0fec62fad13620a09f0638fb0cfe4e1cb760552",
+  "rig": "sha256:9bbe190d0b8e072c6f993721c4d03ace82f315df7dac5e4c51268f002a0c2670"
+ },
+ "images_origin": "built by the local deployment",
+ "profile": "standard",
+ "has_caps": true,
+ "settings": {
+  "warmup_seconds": 10,
+  "measure_seconds": 30,
+  "repetitions": 5,
+  "search_repetitions": 3,
+  "search_shapes": [
+   "mission",
+   "deep",
+   "wide"
+  ],
+  "history_samples": 30000000,
+  "history_channels": 10,
+  "history_days": 10,
+  "history_queries": 100,
+  "soak_seconds": 3600,
+  "soak_disk_budget_gb": 12
+ },
+ "host": {
+  "processor": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+  "processors": 4,
+  "siblings_of_processor_0": "0,2",
+  "kernel": "6.12.121+deb13-cloud-amd64",
+  "docker": "29.10.2",
+  "available_memory_mb": 5113,
+  "free_disk_gb": 46.3
+ },
+ "started": "2026-12-31T10:39:37Z",
+ "cases": {
+  "TC-00": {
+   "requirements": {},
+   "metrics": {},
+   "details": {
+    "integrity": {
+     "without a fault": {
+      "expected": 547364,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "one sample deleted and one altered": {
+      "expected": 547364,
+      "missing": 2,
+      "altered": 1,
+      "reported": 0
+     },
+     "passes": true
+    },
+    "latency": {
+     "median_ms": 1.3,
+     "median_ms_with_200_ms_delay": 201.3,
+     "passes": true
+    },
+    "fault check": {
+     "integrity": {
+      "expected": 2717028,
+      "missing": 5448,
+      "altered": 0,
+      "reported": 5448
+     },
+     "passes": true
+    },
+    "access check": {
+     "open": [
+      "GET /health with no credentials: 200"
+     ],
+     "passes": true
+    },
+    "comparison": {
+     "verdicts": [
+      "worse",
+      "better",
+      "same"
+     ],
+     "passes": true
+    },
+    "trend": {
+     "passes": true
+    },
+    "finished": 1798714060.0236475
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 4.3,
+   "is_disturbed": false
+  },
+  "TC-01": {
+   "requirements": {
+    "DI-01": [
+     0
+    ],
+    "DI-02": [
+     0
+    ]
+   },
+   "metrics": {
+    "stored_bytes_per_sample": [
+     108.7
+    ]
+   },
+   "details": {
+    "integrity": {
+     "expected": 2750808,
+     "missing": 0,
+     "altered": 0,
+     "reported": 0
+    },
+    "load": {
+     "samples_per_second": 67560,
+     "viewer_ms": {
+      "p50": 12.2,
+      "p99": 23.0,
+      "p99.9": 25.4,
+      "max": 27.6,
+      "count": 13500
+     },
+     "acknowledgement_ms": {
+      "p50": 3.9,
+      "p99": 28.0,
+      "p99.9": 37.8,
+      "max": 38.9,
+      "count": 2700
+     },
+     "command_ms": {
+      "p50": 1.5,
+      "p99": 5.7,
+      "p99.9": 5.7,
+      "max": 5.7,
+      "count": 120
+     },
+     "command_problems": {},
+     "highest_queue_samples": 5448,
+     "device_disconnections": [],
+     "device_errors": [],
+     "viewer_disconnections": 0,
+     "generator_late_frames_percent": 0.0
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 12.5,
+   "is_disturbed": true
+  },
+  "TC-02": {
+   "requirements": {
+    "PF-02": [
+     435336.0,
+     414479.0,
+     457070.0
+    ]
+   },
+   "metrics": {
+    "sustained_samples_per_second": [
+     435336.0,
+     414479.0,
+     457070.0
+    ],
+    "sustained_deep_samples_per_second": [
+     432432.0,
+     484848.0,
+     484848.0
+    ],
+    "sustained_wide_samples_per_second": [
+     269070.0,
+     269070.0,
+     269070.0
+    ]
+   },
+   "details": {
+    "mission": {
+     "best": [
+      {
+       "factor": 6.442,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.6,
+        "cpu_percent_of_one_processor": {
+         "db": 89.2,
+         "rig": 6.1,
+         "web": 3.2,
+         "api": 6.8
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 721.1,
+         "rig": 83.0,
+         "web": 17.1,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 6.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 435336,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 99.5,
+        "p99": 777.1,
+        "p99.9": 804.8,
+        "max": 814.2,
+        "count": 17407
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 345544,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.1352,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 48.1,
+        "cpu_percent_of_one_processor": {
+         "db": 85.9,
+         "rig": 6.1,
+         "web": 3.3,
+         "api": 7.1
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 722.0,
+         "rig": 82.7,
+         "web": 17.1,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 414479,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 16.6,
+        "p99": 404.7,
+        "p99.9": 456.3,
+        "max": 473.2,
+        "count": 16565
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 155416,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.7641,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 51.2,
+        "cpu_percent_of_one_processor": {
+         "db": 92.2,
+         "rig": 6.1,
+         "web": 3.2,
+         "api": 6.9
+        },
+        "rig_cpu_percent": 3.1,
+        "memory_mb": {
+         "db": 722.1,
+         "rig": 83.1,
+         "web": 17.2,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 5.4,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 457070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 141.7,
+        "p99": 576.0,
+        "p99.9": 593.9,
+        "max": 602.5,
+        "count": 18254
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 256408,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      }
+     ],
+     "steps": [
+      {
+       "factor": 2.0,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 18.7,
+        "cpu_percent_of_one_processor": {
+         "db": 32.0,
+         "rig": 2.6,
+         "web": 1.5,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.3,
+        "memory_mb": {
+         "db": 638.5,
+         "rig": 70.8,
+         "web": 14.9,
+         "api": 46.0
+        },
+        "memory_percent": {
+         "db": 24.9,
+         "api": 4.5,
+         "web": 5.8
+        },
+        "other_processes_cpu_percent_of_host": 4.6,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 135120,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 4.2,
+        "p99": 32.8,
+        "p99.9": 230.6,
+        "max": 250.6,
+        "count": 5400
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 27024,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 4.0,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 35.3,
+        "cpu_percent_of_one_processor": {
+         "db": 61.5,
+         "rig": 4.6,
+         "web": 2.6,
+         "api": 6.4
+        },
+        "rig_cpu_percent": 2.3,
+        "memory_mb": {
+         "db": 710.2,
+         "rig": 74.3,
+         "web": 17.0,
+         "api": 53.7
+        },
+        "memory_percent": {
+         "db": 27.7,
+         "api": 5.2,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 4.6,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 270240,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 10.5,
+        "p99": 167.0,
+        "p99.9": 296.5,
+        "max": 322.2,
+        "count": 10800
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 39868,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 8.0,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the queue holds more than 2 seconds of data",
+        "the acknowledgement latency is over 2 seconds",
+        "the acknowledgement latency grows"
+       ],
+       "usage": {},
+       "samples_per_second": 540480,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 2919.5,
+        "p99": 4809.9,
+        "p99.9": 4846.4,
+        "max": 4861.0,
+        "count": 19056
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 2201468,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.6569,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 45.7,
+        "cpu_percent_of_one_processor": {
+         "db": 81.0,
+         "rig": 6.0,
+         "web": 3.2,
+         "api": 7.3
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 719.4,
+         "rig": 81.4,
+         "web": 17.0,
+         "api": 133.2
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 5.7,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 382105,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 12.6,
+        "p99": 500.1,
+        "p99.9": 552.0,
+        "max": 568.3,
+        "count": 15264
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 195924,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.7272,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 50.7,
+        "cpu_percent_of_one_processor": {
+         "db": 91.2,
+         "rig": 5.8,
+         "web": 3.2,
+         "api": 6.8
+        },
+        "rig_cpu_percent": 2.9,
+        "memory_mb": {
+         "db": 721.1,
+         "rig": 82.3,
+         "web": 17.1,
+         "api": 133.2
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 454011,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 377.2,
+        "p99": 1237.1,
+        "p99.9": 1276.3,
+        "max": 1291.4,
+        "count": 18138
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 567504,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.1688,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 47.8,
+        "cpu_percent_of_one_processor": {
+         "db": 85.3,
+         "rig": 5.9,
+         "web": 3.2,
+         "api": 7.1
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 721.1,
+         "rig": 82.8,
+         "web": 17.1,
+         "api": 133.2
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.3,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 417031,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 17.2,
+        "p99": 444.8,
+        "p99.9": 477.0,
+        "max": 489.9,
+        "count": 16664
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 183500,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.442,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.6,
+        "cpu_percent_of_one_processor": {
+         "db": 89.2,
+         "rig": 6.1,
+         "web": 3.2,
+         "api": 6.8
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 721.1,
+         "rig": 83.0,
+         "web": 17.1,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 6.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 435336,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 99.5,
+        "p99": 777.1,
+        "p99.9": 804.8,
+        "max": 814.2,
+        "count": 17407
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 345544,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.442,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 49.2,
+        "cpu_percent_of_one_processor": {
+         "db": 88.3,
+         "rig": 6.0,
+         "web": 3.2,
+         "api": 6.8
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 721.8,
+         "rig": 83.1,
+         "web": 17.1,
+         "api": 139.8
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.7,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 5.8,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 435336,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 177.4,
+        "p99": 794.7,
+        "p99.9": 823.2,
+        "max": 832.4,
+        "count": 17407
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 338120,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.1352,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 48.1,
+        "cpu_percent_of_one_processor": {
+         "db": 85.9,
+         "rig": 6.1,
+         "web": 3.3,
+         "api": 7.1
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 722.0,
+         "rig": 82.7,
+         "web": 17.1,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 414479,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 16.6,
+        "p99": 404.7,
+        "p99.9": 456.3,
+        "max": 473.2,
+        "count": 16565
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 155416,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.1352,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 48.8,
+        "cpu_percent_of_one_processor": {
+         "db": 87.3,
+         "rig": 5.9,
+         "web": 3.3,
+         "api": 7.0
+        },
+        "rig_cpu_percent": 3.0,
+        "memory_mb": {
+         "db": 722.0,
+         "rig": 82.8,
+         "web": 17.1,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.8,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 414479,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 20.9,
+        "p99": 705.8,
+        "p99.9": 761.2,
+        "max": 775.0,
+        "count": 16565
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 284100,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.442,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.6,
+        "cpu_percent_of_one_processor": {
+         "db": 88.8,
+         "rig": 6.3,
+         "web": 3.3,
+         "api": 7.1
+        },
+        "rig_cpu_percent": 3.2,
+        "memory_mb": {
+         "db": 722.0,
+         "rig": 82.9,
+         "web": 17.6,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.9
+        },
+        "other_processes_cpu_percent_of_host": 5.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 435336,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 22.3,
+        "p99": 516.9,
+        "p99.9": 557.0,
+        "max": 572.1,
+        "count": 17407
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 230692,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.7641,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 51.2,
+        "cpu_percent_of_one_processor": {
+         "db": 92.2,
+         "rig": 6.1,
+         "web": 3.2,
+         "api": 6.9
+        },
+        "rig_cpu_percent": 3.1,
+        "memory_mb": {
+         "db": 722.1,
+         "rig": 83.1,
+         "web": 17.2,
+         "api": 133.3
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 5.4,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 457070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 141.7,
+        "p99": 576.0,
+        "p99.9": 593.9,
+        "max": 602.5,
+        "count": 18254
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 256408,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 7.1023,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the queue holds more than 2 seconds of data",
+        "the acknowledgement latency is over 2 seconds",
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 50.4,
+        "cpu_percent_of_one_processor": {
+         "db": 90.7,
+         "rig": 5.8,
+         "web": 3.2,
+         "api": 6.9
+        },
+        "rig_cpu_percent": 2.9,
+        "memory_mb": {
+         "db": 722.3,
+         "rig": 83.3,
+         "web": 17.2,
+         "api": 133.5
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.4,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 479795,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 632.4,
+        "p99": 2575.3,
+        "p99.9": 2599.9,
+        "max": 2606.9,
+        "count": 19160
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 1120856,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      }
+     ]
+    },
+    "sustained_factor": 6.442,
+    "deep": {
+     "best": [
+      {
+       "factor": 5.417,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 44.4,
+        "cpu_percent_of_one_processor": {
+         "db": 84.5,
+         "rig": 2.1,
+         "web": 0.9,
+         "api": 3.5
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 722.6,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 6.1,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 432432,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 31.5,
+        "p99": 751.7,
+        "p99.9": 786.1,
+        "max": 797.6,
+        "count": 1622
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 328000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.9723,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.6,
+        "cpu_percent_of_one_processor": {
+         "db": 94.3,
+         "rig": 2.4,
+         "web": 1.0,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.2,
+        "memory_mb": {
+         "db": 722.7,
+         "rig": 61.1,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 484848,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 441.4,
+        "p99": 711.8,
+        "p99.9": 744.0,
+        "max": 747.9,
+        "count": 1818
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 336000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.9723,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.1,
+        "cpu_percent_of_one_processor": {
+         "db": 93.4,
+         "rig": 2.3,
+         "web": 1.0,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.2,
+        "memory_mb": {
+         "db": 722.7,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.2
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 484848,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 444.9,
+        "p99": 889.1,
+        "p99.9": 907.3,
+        "max": 907.7,
+        "count": 1818
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 432000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      }
+     ],
+     "steps": [
+      {
+       "factor": 2.0,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 16.0,
+        "cpu_percent_of_one_processor": {
+         "db": 30.0,
+         "rig": 0.9,
+         "web": 0.5,
+         "api": 1.5
+        },
+        "rig_cpu_percent": 0.5,
+        "memory_mb": {
+         "db": 716.9,
+         "rig": 60.8,
+         "web": 17.2,
+         "api": 133.5
+        },
+        "memory_percent": {
+         "db": 28.0,
+         "api": 13.0,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 3.8,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 160000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 16.2,
+        "p99": 27.9,
+        "p99.9": 51.2,
+        "max": 51.2,
+        "count": 600
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 8000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 4.0,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 33.1,
+        "cpu_percent_of_one_processor": {
+         "db": 62.7,
+         "rig": 1.6,
+         "web": 0.8,
+         "api": 2.7
+        },
+        "rig_cpu_percent": 0.8,
+        "memory_mb": {
+         "db": 722.5,
+         "rig": 61.0,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.7,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 320000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 17.1,
+        "p99": 266.0,
+        "p99.9": 313.3,
+        "max": 318.0,
+        "count": 1200
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 96000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 8.0,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the queue holds more than 2 seconds of data",
+        "the acknowledgement latency is over 2 seconds",
+        "the acknowledgement latency grows"
+       ],
+       "usage": {},
+       "samples_per_second": 640000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 3109.3,
+        "p99": 5378.3,
+        "p99.9": 5426.4,
+        "max": 5437.3,
+        "count": 1128
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 2568000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.6569,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 46.0,
+        "cpu_percent_of_one_processor": {
+         "db": 87.4,
+         "rig": 2.1,
+         "web": 0.9,
+         "api": 3.6
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 722.6,
+         "rig": 61.1,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 4.3,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 457143,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 280.6,
+        "p99": 1458.4,
+        "p99.9": 1493.5,
+        "max": 1496.1,
+        "count": 1714
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 664000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 4.7568,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 39.8,
+        "cpu_percent_of_one_processor": {
+         "db": 75.5,
+         "rig": 1.9,
+         "web": 0.8,
+         "api": 3.2
+        },
+        "rig_cpu_percent": 0.9,
+        "memory_mb": {
+         "db": 722.6,
+         "rig": 61.1,
+         "web": 17.0,
+         "api": 138.8
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.6,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 4.8,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 380952,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 17.3,
+        "p99": 375.3,
+        "p99.9": 446.3,
+        "max": 446.3,
+        "count": 1428
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 120000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.1874,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 42.1,
+        "cpu_percent_of_one_processor": {
+         "db": 79.9,
+         "rig": 2.0,
+         "web": 0.9,
+         "api": 3.4
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 722.6,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 410256,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 18.2,
+        "p99": 865.0,
+        "p99.9": 921.6,
+        "max": 936.5,
+        "count": 1539
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 352000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.417,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 44.4,
+        "cpu_percent_of_one_processor": {
+         "db": 84.5,
+         "rig": 2.1,
+         "web": 0.9,
+         "api": 3.5
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 722.6,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 6.1,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 432432,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 31.5,
+        "p99": 751.7,
+        "p99.9": 786.1,
+        "max": 797.6,
+        "count": 1622
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 328000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.417,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 44.8,
+        "cpu_percent_of_one_processor": {
+         "db": 85.1,
+         "rig": 2.1,
+         "web": 0.9,
+         "api": 3.5
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 722.7,
+         "rig": 61.1,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 4.6,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 432432,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 22.1,
+        "p99": 531.3,
+        "p99.9": 566.2,
+        "max": 577.2,
+        "count": 1622
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 224000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.6879,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 46.7,
+        "cpu_percent_of_one_processor": {
+         "db": 88.9,
+         "rig": 2.2,
+         "web": 0.8,
+         "api": 3.7
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 722.6,
+         "rig": 61.2,
+         "web": 23.2,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 9.1
+        },
+        "other_processes_cpu_percent_of_host": 4.6,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 457143,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 70.7,
+        "p99": 553.7,
+        "p99.9": 600.3,
+        "max": 606.9,
+        "count": 1714
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 256000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.9723,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.6,
+        "cpu_percent_of_one_processor": {
+         "db": 94.3,
+         "rig": 2.4,
+         "web": 1.0,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.2,
+        "memory_mb": {
+         "db": 722.7,
+         "rig": 61.1,
+         "web": 17.0,
+         "api": 134.1
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 484848,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 441.4,
+        "p99": 711.8,
+        "p99.9": 744.0,
+        "max": 747.9,
+        "count": 1818
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 336000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.2709,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the queue holds more than 2 seconds of data",
+        "the acknowledgement latency is over 2 seconds",
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 48.1,
+        "cpu_percent_of_one_processor": {
+         "db": 91.4,
+         "rig": 2.4,
+         "web": 1.0,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.2,
+        "memory_mb": {
+         "db": 722.7,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.2
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 6.0,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 500000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 609.8,
+        "p99": 2381.8,
+        "p99.9": 2393.6,
+        "max": 2393.9,
+        "count": 1875
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 1160000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 5.9723,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 49.1,
+        "cpu_percent_of_one_processor": {
+         "db": 93.4,
+         "rig": 2.3,
+         "web": 1.0,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.2,
+        "memory_mb": {
+         "db": 722.7,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.2
+        },
+        "memory_percent": {
+         "db": 28.2,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.5,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 484848,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 444.9,
+        "p99": 889.1,
+        "p99.9": 907.3,
+        "max": 907.7,
+        "count": 1818
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 432000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 6.2709,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the queue holds more than 2 seconds of data",
+        "the acknowledgement latency is over 2 seconds",
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 48.2,
+        "cpu_percent_of_one_processor": {
+         "db": 91.6,
+         "rig": 2.4,
+         "web": 1.0,
+         "api": 3.8
+        },
+        "rig_cpu_percent": 1.2,
+        "memory_mb": {
+         "db": 726.3,
+         "rig": 61.2,
+         "web": 17.0,
+         "api": 134.2
+        },
+        "memory_percent": {
+         "db": 28.4,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 4.4,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 500000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 581.8,
+        "p99": 2137.5,
+        "p99.9": 2153.0,
+        "max": 2154.0,
+        "count": 1875
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 1048000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      }
+     ]
+    },
+    "wide": {
+     "best": [
+      {
+       "factor": 3.3636,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 51.2,
+        "cpu_percent_of_one_processor": {
+         "db": 86.7,
+         "rig": 2.0,
+         "web": 1.6,
+         "api": 14.2
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 719.9,
+         "rig": 62.1,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 269070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 40.1,
+        "p99": 521.0,
+        "p99.9": 580.8,
+        "max": 598.2,
+        "count": 4036
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 134000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.3636,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 51.8,
+        "cpu_percent_of_one_processor": {
+         "db": 87.6,
+         "rig": 2.1,
+         "web": 1.5,
+         "api": 14.5
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 718.9,
+         "rig": 62.1,
+         "web": 19.6,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 7.6
+        },
+        "other_processes_cpu_percent_of_host": 5.9,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 269070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 114.5,
+        "p99": 603.6,
+        "p99.9": 634.6,
+        "max": 642.1,
+        "count": 4036
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 164000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.3636,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 52.2,
+        "cpu_percent_of_one_processor": {
+         "db": 88.8,
+         "rig": 2.0,
+         "web": 1.5,
+         "api": 14.0
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 719.1,
+         "rig": 62.1,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.3,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 269070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 41.1,
+        "p99": 365.5,
+        "p99.9": 386.4,
+        "max": 391.4,
+        "count": 4036
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 96000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      }
+     ],
+     "steps": [
+      {
+       "factor": 2.0,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 29.8,
+        "cpu_percent_of_one_processor": {
+         "db": 50.9,
+         "rig": 1.6,
+         "web": 1.0,
+         "api": 7.6
+        },
+        "rig_cpu_percent": 0.8,
+        "memory_mb": {
+         "db": 719.3,
+         "rig": 61.6,
+         "web": 17.0,
+         "api": 134.2
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 13.1,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 5.7,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 160000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 8.3,
+        "p99": 335.5,
+        "p99.9": 448.9,
+        "max": 473.9,
+        "count": 2400
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 64000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 4.0,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the queue holds more than 2 seconds of data",
+        "the acknowledgement latency is over 2 seconds",
+        "the acknowledgement latency grows"
+       ],
+       "usage": {},
+       "samples_per_second": 320000,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 1846.8,
+        "p99": 4709.3,
+        "p99.9": 4757.4,
+        "max": 4767.7,
+        "count": 4657
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 1282000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 2.8284,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 43.5,
+        "cpu_percent_of_one_processor": {
+         "db": 74.3,
+         "rig": 2.0,
+         "web": 1.4,
+         "api": 11.3
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 718.8,
+         "rig": 61.9,
+         "web": 17.0,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.7,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 226270,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 10.3,
+        "p99": 536.6,
+        "p99.9": 598.2,
+        "max": 615.9,
+        "count": 3394
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 128000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.3636,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 51.2,
+        "cpu_percent_of_one_processor": {
+         "db": 86.7,
+         "rig": 2.0,
+         "web": 1.6,
+         "api": 14.2
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 719.9,
+         "rig": 62.1,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 269070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 40.1,
+        "p99": 521.0,
+        "p99.9": 580.8,
+        "max": 598.2,
+        "count": 4036
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 134000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.668,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 53.9,
+        "cpu_percent_of_one_processor": {
+         "db": 89.9,
+         "rig": 2.1,
+         "web": 1.5,
+         "api": 16.3
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 718.2,
+         "rig": 62.2,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 5.4,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 293427,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 746.1,
+        "p99": 1346.8,
+        "p99.9": 1367.1,
+        "max": 1377.2,
+        "count": 4401
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 392000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.5125,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 53.3,
+        "cpu_percent_of_one_processor": {
+         "db": 89.4,
+         "rig": 2.1,
+         "web": 1.5,
+         "api": 15.7
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 718.9,
+         "rig": 62.1,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 5.6,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 281017,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 472.4,
+        "p99": 730.3,
+        "p99.9": 758.8,
+        "max": 770.6,
+        "count": 4215
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 212000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.3636,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 51.8,
+        "cpu_percent_of_one_processor": {
+         "db": 87.6,
+         "rig": 2.1,
+         "web": 1.5,
+         "api": 14.5
+        },
+        "rig_cpu_percent": 1.1,
+        "memory_mb": {
+         "db": 718.9,
+         "rig": 62.1,
+         "web": 19.6,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 7.6
+        },
+        "other_processes_cpu_percent_of_host": 5.9,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 269070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 114.5,
+        "p99": 603.6,
+        "p99.9": 634.6,
+        "max": 642.1,
+        "count": 4036
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 164000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.5318,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 53.2,
+        "cpu_percent_of_one_processor": {
+         "db": 89.0,
+         "rig": 2.0,
+         "web": 1.5,
+         "api": 15.8
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 718.9,
+         "rig": 62.1,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.2,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 282526,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 528.2,
+        "p99": 916.8,
+        "p99.9": 946.4,
+        "max": 1143.1,
+        "count": 4238
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 254000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.3636,
+       "is_sustained": true,
+       "is_valid": true,
+       "reasons": [],
+       "usage": {
+        "cpu_percent": 52.2,
+        "cpu_percent_of_one_processor": {
+         "db": 88.8,
+         "rig": 2.0,
+         "web": 1.5,
+         "api": 14.0
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 719.1,
+         "rig": 62.1,
+         "web": 17.1,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.7
+        },
+        "other_processes_cpu_percent_of_host": 4.3,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 269070,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 41.1,
+        "p99": 365.5,
+        "p99.9": 386.4,
+        "max": 391.4,
+        "count": 4036
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 96000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      },
+      {
+       "factor": 3.5318,
+       "is_sustained": false,
+       "is_valid": true,
+       "reasons": [
+        "the acknowledgement latency grows"
+       ],
+       "usage": {
+        "cpu_percent": 52.1,
+        "cpu_percent_of_one_processor": {
+         "db": 87.2,
+         "rig": 2.1,
+         "web": 1.5,
+         "api": 15.6
+        },
+        "rig_cpu_percent": 1.0,
+        "memory_mb": {
+         "db": 718.9,
+         "rig": 62.1,
+         "web": 17.0,
+         "api": 182.6
+        },
+        "memory_percent": {
+         "db": 28.1,
+         "api": 17.8,
+         "web": 6.6
+        },
+        "other_processes_cpu_percent_of_host": 6.0,
+        "stolen_cpu_percent_of_host": 0.0
+       },
+       "samples_per_second": 282526,
+       "viewer_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "acknowledgement_ms": {
+        "p50": 933.7,
+        "p99": 1539.3,
+        "p99.9": 1571.2,
+        "max": 1578.6,
+        "count": 4238
+       },
+       "command_ms": {
+        "p50": 1e+308,
+        "p99": 1e+308,
+        "p99.9": 1e+308,
+        "max": 1e+308,
+        "count": 0
+       },
+       "command_problems": {},
+       "highest_queue_samples": 372000,
+       "device_disconnections": [],
+       "device_errors": [],
+       "viewer_disconnections": 0,
+       "generator_late_frames_percent": 0.0
+      }
+     ]
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 2.8,
+   "is_disturbed": false
+  },
+  "TC-03": {
+   "requirements": {
+    "PF-01": [
+     23.0,
+     22.7,
+     22.5,
+     22.9,
+     23.0
+    ],
+    "PF-03": [
+     13.9,
+     14.1,
+     14.3,
+     14.3,
+     14.5
+    ],
+    "PF-04": [
+     5.9,
+     5.6,
+     5.3,
+     8.7,
+     5.3
+    ]
+   },
+   "metrics": {
+    "viewer_p50_ms": [
+     12.2,
+     12.1,
+     12.1,
+     12.1,
+     12.1
+    ],
+    "viewer_p99_ms": [
+     23.0,
+     22.7,
+     22.5,
+     22.9,
+     23.0
+    ],
+    "viewer_p99.9_ms": [
+     25.6,
+     23.8,
+     24.0,
+     25.5,
+     25.5
+    ],
+    "viewer_max_ms": [
+     26.7,
+     26.4,
+     26.8,
+     29.5,
+     26.5
+    ],
+    "acknowledgement_p50_ms": [
+     3.7,
+     3.7,
+     3.6,
+     3.7,
+     3.7
+    ],
+    "acknowledgement_p99_ms": [
+     27.7,
+     17.7,
+     17.3,
+     19.0,
+     21.6
+    ],
+    "acknowledgement_p99.9_ms": [
+     85.8,
+     32.6,
+     71.0,
+     112.8,
+     134.1
+    ],
+    "acknowledgement_max_ms": [
+     86.8,
+     36.4,
+     81.1,
+     113.8,
+     146.7
+    ],
+    "command_p50_ms": [
+     1.3,
+     1.4,
+     1.4,
+     1.4,
+     1.4
+    ],
+    "command_p99_ms": [
+     5.9,
+     5.6,
+     5.3,
+     8.7,
+     5.3
+    ],
+    "command_p99.9_ms": [
+     6.1,
+     5.8,
+     5.6,
+     12.5,
+     5.6
+    ],
+    "command_max_ms": [
+     6.1,
+     5.8,
+     5.6,
+     12.5,
+     5.6
+    ],
+    "cpu_percent": [
+     10.9,
+     10.8,
+     10.6,
+     10.7,
+     10.7
+    ],
+    "db_memory_mb": [
+     356.8,
+     361.6,
+     365.7,
+     366.3,
+     372.2
+    ],
+    "api_memory_mb": [
+     49.6,
+     43.7,
+     44.3,
+     44.6,
+     45.0
+    ]
+   },
+   "details": {
+    "repetitions": [
+     {
+      "samples_per_second": 67560,
+      "viewer_ms": {
+       "p50": 12.2,
+       "p99": 23.0,
+       "p99.9": 25.6,
+       "max": 26.7,
+       "count": 13500
+      },
+      "acknowledgement_ms": {
+       "p50": 3.7,
+       "p99": 27.7,
+       "p99.9": 85.8,
+       "max": 86.8,
+       "count": 2700
+      },
+      "command_ms": {
+       "p50": 1.3,
+       "p99": 5.9,
+       "p99.9": 6.1,
+       "max": 6.1,
+       "count": 120
+      },
+      "command_problems": {},
+      "highest_queue_samples": 5448,
+      "device_disconnections": [],
+      "device_errors": [],
+      "viewer_disconnections": 0,
+      "generator_late_frames_percent": 0.0,
+      "usage": {
+       "cpu_percent": 10.9,
+       "cpu_percent_of_one_processor": {
+        "db": 16.9,
+        "rig": 3.8,
+        "web": 1.5,
+        "api": 3.3
+       },
+       "rig_cpu_percent": 1.9,
+       "memory_mb": {
+        "db": 356.8,
+        "rig": 89.2,
+        "web": 17.1,
+        "api": 49.6
+       },
+       "memory_percent": {
+        "db": 13.9,
+        "api": 4.8,
+        "web": 6.7
+       },
+       "other_processes_cpu_percent_of_host": 5.4,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "samples_per_second": 67560,
+      "viewer_ms": {
+       "p50": 12.1,
+       "p99": 22.7,
+       "p99.9": 23.8,
+       "max": 26.4,
+       "count": 13500
+      },
+      "acknowledgement_ms": {
+       "p50": 3.7,
+       "p99": 17.7,
+       "p99.9": 32.6,
+       "max": 36.4,
+       "count": 2700
+      },
+      "command_ms": {
+       "p50": 1.4,
+       "p99": 5.6,
+       "p99.9": 5.8,
+       "max": 5.8,
+       "count": 120
+      },
+      "command_problems": {},
+      "highest_queue_samples": 320,
+      "device_disconnections": [],
+      "device_errors": [],
+      "viewer_disconnections": 0,
+      "generator_late_frames_percent": 0.0,
+      "usage": {
+       "cpu_percent": 10.8,
+       "cpu_percent_of_one_processor": {
+        "db": 16.7,
+        "rig": 3.8,
+        "web": 1.5,
+        "api": 3.4
+       },
+       "rig_cpu_percent": 1.9,
+       "memory_mb": {
+        "db": 361.6,
+        "rig": 92.1,
+        "web": 16.8,
+        "api": 43.7
+       },
+       "memory_percent": {
+        "db": 14.1,
+        "api": 4.3,
+        "web": 6.6
+       },
+       "other_processes_cpu_percent_of_host": 6.5,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "samples_per_second": 67560,
+      "viewer_ms": {
+       "p50": 12.1,
+       "p99": 22.5,
+       "p99.9": 24.0,
+       "max": 26.8,
+       "count": 13500
+      },
+      "acknowledgement_ms": {
+       "p50": 3.6,
+       "p99": 17.3,
+       "p99.9": 71.0,
+       "max": 81.1,
+       "count": 2700
+      },
+      "command_ms": {
+       "p50": 1.4,
+       "p99": 5.3,
+       "p99.9": 5.6,
+       "max": 5.6,
+       "count": 120
+      },
+      "command_problems": {},
+      "highest_queue_samples": 320,
+      "device_disconnections": [],
+      "device_errors": [],
+      "viewer_disconnections": 0,
+      "generator_late_frames_percent": 0.0,
+      "usage": {
+       "cpu_percent": 10.6,
+       "cpu_percent_of_one_processor": {
+        "db": 16.3,
+        "rig": 3.9,
+        "web": 1.5,
+        "api": 3.3
+       },
+       "rig_cpu_percent": 2.0,
+       "memory_mb": {
+        "db": 365.7,
+        "rig": 95.7,
+        "web": 16.8,
+        "api": 44.3
+       },
+       "memory_percent": {
+        "db": 14.3,
+        "api": 4.3,
+        "web": 6.6
+       },
+       "other_processes_cpu_percent_of_host": 5.8,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "samples_per_second": 67560,
+      "viewer_ms": {
+       "p50": 12.1,
+       "p99": 22.9,
+       "p99.9": 25.5,
+       "max": 29.5,
+       "count": 13500
+      },
+      "acknowledgement_ms": {
+       "p50": 3.7,
+       "p99": 19.0,
+       "p99.9": 112.8,
+       "max": 113.8,
+       "count": 2700
+      },
+      "command_ms": {
+       "p50": 1.4,
+       "p99": 8.7,
+       "p99.9": 12.5,
+       "max": 12.5,
+       "count": 120
+      },
+      "command_problems": {},
+      "highest_queue_samples": 320,
+      "device_disconnections": [],
+      "device_errors": [],
+      "viewer_disconnections": 0,
+      "generator_late_frames_percent": 0.0,
+      "usage": {
+       "cpu_percent": 10.7,
+       "cpu_percent_of_one_processor": {
+        "db": 16.4,
+        "rig": 4.0,
+        "web": 1.6,
+        "api": 3.4
+       },
+       "rig_cpu_percent": 2.0,
+       "memory_mb": {
+        "db": 366.3,
+        "rig": 96.9,
+        "web": 16.9,
+        "api": 44.6
+       },
+       "memory_percent": {
+        "db": 14.3,
+        "api": 4.4,
+        "web": 6.6
+       },
+       "other_processes_cpu_percent_of_host": 5.6,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "samples_per_second": 67560,
+      "viewer_ms": {
+       "p50": 12.1,
+       "p99": 23.0,
+       "p99.9": 25.5,
+       "max": 26.5,
+       "count": 13500
+      },
+      "acknowledgement_ms": {
+       "p50": 3.7,
+       "p99": 21.6,
+       "p99.9": 134.1,
+       "max": 146.7,
+       "count": 2700
+      },
+      "command_ms": {
+       "p50": 1.4,
+       "p99": 5.3,
+       "p99.9": 5.6,
+       "max": 5.6,
+       "count": 120
+      },
+      "command_problems": {},
+      "highest_queue_samples": 768,
+      "device_disconnections": [],
+      "device_errors": [],
+      "viewer_disconnections": 0,
+      "generator_late_frames_percent": 0.0,
+      "usage": {
+       "cpu_percent": 10.7,
+       "cpu_percent_of_one_processor": {
+        "db": 16.5,
+        "rig": 3.9,
+        "web": 1.6,
+        "api": 3.4
+       },
+       "rig_cpu_percent": 2.0,
+       "memory_mb": {
+        "db": 372.2,
+        "rig": 96.9,
+        "web": 16.9,
+        "api": 45.0
+       },
+       "memory_percent": {
+        "db": 14.5,
+        "api": 4.4,
+        "web": 6.6
+       },
+       "other_processes_cpu_percent_of_host": 6.8,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     }
+    ]
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 2.8,
+   "is_disturbed": false
+  },
+  "TC-04": {
+   "requirements": {
+    "DI-01": [
+     0
+    ],
+    "DI-02": [
+     209417608
+    ],
+    "PF-04": [
+     6.8
+    ],
+    "ST-03": [
+     31.9
+    ],
+    "ST-04": [
+     0
+    ]
+   },
+   "metrics": {
+    "burst_recovery_seconds": [
+     31.9
+    ],
+    "flood_drain_seconds": [
+     910.1
+    ]
+   },
+   "details": {
+    "sustained_factor": 6.442,
+    "burst": {
+     "phases": [
+      {
+       "multiple": 2,
+       "seconds": 5
+      },
+      {
+       "multiple": 3,
+       "seconds": 5
+      }
+     ],
+     "integrity": {
+      "expected": 29056808,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0,
+      "never_acknowledged": 0
+     },
+     "recovery_seconds": {
+      "storage": 31.9,
+      "viewers": 0.0
+     },
+     "extra_devices_drained_after_seconds": 16.9,
+     "command_ms": {
+      "p50": 1.6,
+      "p99": 6.8,
+      "p99.9": 7.9,
+      "max": 7.9,
+      "count": 337
+     },
+     "command_problems": {},
+     "viewer_ms_during_overload": {
+      "p50": 11.9,
+      "p99": 22.7,
+      "p99.9": 25.3,
+      "max": 27.2,
+      "count": 20310
+     },
+     "highest_queue_samples": 6180048,
+     "device_disconnections": [],
+     "usage": {
+      "cpu_percent": 51.7,
+      "cpu_percent_of_one_processor": {
+       "db": 89.4,
+       "rig": 12.0,
+       "web": 3.9,
+       "api": 10.2
+      },
+      "rig_cpu_percent": 6.0,
+      "memory_mb": {
+       "db": 719.4,
+       "rig": 157.6,
+       "web": 19.1,
+       "api": 294.8
+      },
+      "memory_percent": {
+       "db": 28.1,
+       "api": 28.8,
+       "web": 7.5
+      },
+      "other_processes_cpu_percent_of_host": 4.3,
+      "stolen_cpu_percent_of_host": 0.0
+     },
+     "processes_killed": 0
+    },
+    "flood": {
+     "phases": [
+      {
+       "multiple": 2,
+       "seconds": 30
+      },
+      {
+       "multiple": 3,
+       "seconds": 30
+      }
+     ],
+     "integrity": {
+      "expected": 23722700,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0,
+      "never_acknowledged": 209417608
+     },
+     "recovery_seconds": {
+      "storage": 0.0,
+      "viewers": 920.3
+     },
+     "extra_devices_drained_after_seconds": 910.1,
+     "command_ms": {
+      "p50": 1.6,
+      "p99": 6.8,
+      "p99.9": 3721.1,
+      "max": 4469.4,
+      "count": 3932
+     },
+     "command_problems": {
+      "409 {\"detail\":\"Device 3000000004: not connected. Nothing was sent.\"}": 5
+     },
+     "viewer_ms_during_overload": {
+      "p50": 15.0,
+      "p99": 939298.5,
+      "p99.9": 940162.5,
+      "max": 940259.5,
+      "count": 92850
+     },
+     "highest_queue_samples": 8067264,
+     "device_disconnections": [
+      "1008 has to resend what could not be stored",
+      "1006 ",
+      "1006 ",
+      "1006 ",
+      "1006 ",
+      "1006 ",
+      "1006 ",
+      "1006 ",
+      "1006 ",
+      "1006 "
+     ],
+     "usage": {
+      "cpu_percent": 42.8,
+      "cpu_percent_of_one_processor": {
+       "db": 75.2,
+       "rig": 6.1,
+       "web": 2.1,
+       "api": 8.2
+      },
+      "rig_cpu_percent": 3.0,
+      "memory_mb": {
+       "db": 746.9,
+       "rig": 306.7,
+       "web": 27.6,
+       "api": 385.4
+      },
+      "memory_percent": {
+       "db": 29.2,
+       "api": 37.6,
+       "web": 10.8
+      },
+      "other_processes_cpu_percent_of_host": 5.2,
+      "stolen_cpu_percent_of_host": 0.0
+     },
+     "processes_killed": 0
+    }
+   },
+   "inconclusive": {
+    "DI-02": "209417608 samples still waited in the devices when the rig stopped waiting"
+   },
+   "neighbors_busy_percent_of_time": 3.4,
+   "is_disturbed": false
+  },
+  "TC-05": {
+   "requirements": {
+    "PF-07": [
+     160
+    ],
+    "PF-08": [
+     54.4
+    ]
+   },
+   "metrics": {
+    "viewers_within_latency_limit": [
+     160
+    ],
+    "tree_load_p99_ms_at_10000_channels": [
+     54.4
+    ]
+   },
+   "details": {
+    "viewers": [
+     {
+      "viewers": 5,
+      "viewer_ms": {
+       "p50": 12.1,
+       "p99": 22.9,
+       "p99.9": 25.4,
+       "max": 27.2,
+       "count": 13500
+      },
+      "usage": {
+       "cpu_percent": 10.6,
+       "cpu_percent_of_one_processor": {
+        "db": 16.6,
+        "rig": 4.5,
+        "web": 1.4,
+        "api": 3.2
+       },
+       "rig_cpu_percent": 2.3,
+       "memory_mb": {
+        "db": 354.3,
+        "rig": 105.0,
+        "web": 17.0,
+        "api": 42.9
+       },
+       "memory_percent": {
+        "db": 13.8,
+        "api": 4.2,
+        "web": 6.7
+       },
+       "other_processes_cpu_percent_of_host": 7.1,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 10,
+      "viewer_ms": {
+       "p50": 12.1,
+       "p99": 22.9,
+       "p99.9": 25.6,
+       "max": 27.1,
+       "count": 27000
+      },
+      "usage": {
+       "cpu_percent": 11.1,
+       "cpu_percent_of_one_processor": {
+        "db": 16.3,
+        "rig": 6.5,
+        "web": 1.7,
+        "api": 4.1
+       },
+       "rig_cpu_percent": 3.3,
+       "memory_mb": {
+        "db": 365.6,
+        "rig": 111.1,
+        "web": 19.1,
+        "api": 44.6
+       },
+       "memory_percent": {
+        "db": 14.3,
+        "api": 4.4,
+        "web": 7.5
+       },
+       "other_processes_cpu_percent_of_host": 7.7,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 20,
+      "viewer_ms": {
+       "p50": 12.2,
+       "p99": 23.0,
+       "p99.9": 25.6,
+       "max": 32.8,
+       "count": 54000
+      },
+      "usage": {
+       "cpu_percent": 12.2,
+       "cpu_percent_of_one_processor": {
+        "db": 16.4,
+        "rig": 9.9,
+        "web": 2.3,
+        "api": 5.8
+       },
+       "rig_cpu_percent": 4.9,
+       "memory_mb": {
+        "db": 362.5,
+        "rig": 124.4,
+        "web": 21.1,
+        "api": 46.8
+       },
+       "memory_percent": {
+        "db": 14.2,
+        "api": 4.6,
+        "web": 8.3
+       },
+       "other_processes_cpu_percent_of_host": 5.8,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 40,
+      "viewer_ms": {
+       "p50": 12.3,
+       "p99": 23.3,
+       "p99.9": 26.7,
+       "max": 30.8,
+       "count": 108000
+      },
+      "usage": {
+       "cpu_percent": 14.5,
+       "cpu_percent_of_one_processor": {
+        "db": 16.7,
+        "rig": 16.8,
+        "web": 3.5,
+        "api": 8.9
+       },
+       "rig_cpu_percent": 8.4,
+       "memory_mb": {
+        "db": 363.7,
+        "rig": 147.1,
+        "web": 25.2,
+        "api": 51.9
+       },
+       "memory_percent": {
+        "db": 14.2,
+        "api": 5.1,
+        "web": 9.9
+       },
+       "other_processes_cpu_percent_of_host": 4.3,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 80,
+      "viewer_ms": {
+       "p50": 12.5,
+       "p99": 23.8,
+       "p99.9": 27.6,
+       "max": 34.5,
+       "count": 216000
+      },
+      "usage": {
+       "cpu_percent": 19.2,
+       "cpu_percent_of_one_processor": {
+        "db": 17.5,
+        "rig": 30.9,
+        "web": 5.7,
+        "api": 15.3
+       },
+       "rig_cpu_percent": 15.5,
+       "memory_mb": {
+        "db": 368.7,
+        "rig": 191.4,
+        "web": 30.6,
+        "api": 62.2
+       },
+       "memory_percent": {
+        "db": 14.4,
+        "api": 6.1,
+        "web": 12.0
+       },
+       "other_processes_cpu_percent_of_host": 6.0,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 160,
+      "viewer_ms": {
+       "p50": 13.7,
+       "p99": 30.6,
+       "p99.9": 41.4,
+       "max": 60.9,
+       "count": 432000
+      },
+      "usage": {
+       "cpu_percent": 28.3,
+       "cpu_percent_of_one_processor": {
+        "db": 18.4,
+        "rig": 57.7,
+        "web": 10.0,
+        "api": 28.2
+       },
+       "rig_cpu_percent": 28.9,
+       "memory_mb": {
+        "db": 371.4,
+        "rig": 281.2,
+        "web": 45.7,
+        "api": 83.8
+       },
+       "memory_percent": {
+        "db": 14.5,
+        "api": 8.2,
+        "web": 17.8
+       },
+       "other_processes_cpu_percent_of_host": 6.6,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     }
+    ],
+    "trees": [
+     {
+      "channels": 1000,
+      "tree_ms": {
+       "p50": 6.6,
+       "p99": 9.2,
+       "p99.9": 9.2,
+       "max": 9.2,
+       "count": 50
+      },
+      "bytes": 447055
+     },
+     {
+      "channels": 10000,
+      "tree_ms": {
+       "p50": 44.5,
+       "p99": 54.4,
+       "p99.9": 54.4,
+       "max": 54.4,
+       "count": 50
+      },
+      "bytes": 3489700
+     },
+     {
+      "channels": 20000,
+      "tree_ms": {
+       "p50": 92.3,
+       "p99": 114.2,
+       "p99.9": 114.2,
+       "max": 114.2,
+       "count": 50
+      },
+      "bytes": 6890442
+     },
+     {
+      "channels": 50000,
+      "tree_ms": {
+       "p50": 247.9,
+       "p99": 288.9,
+       "p99.9": 288.9,
+       "max": 288.9,
+       "count": 50
+      },
+      "bytes": 17092644
+     }
+    ]
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 4.6,
+   "is_disturbed": false
+  },
+  "TC-06": {
+   "requirements": {
+    "PF-05": [
+     384.8
+    ],
+    "PF-06": [
+     22.6
+    ]
+   },
+   "metrics": {
+    "history_chart_p50_ms": [
+     352.7
+    ],
+    "history_chart_p99_ms": [
+     384.8
+    ],
+    "history_raw_p50_ms": [
+     12.5
+    ],
+    "history_raw_p99_ms": [
+     22.6
+    ]
+   },
+   "details": {
+    "rows": 30000000,
+    "load_seconds": 73,
+    "bytes_and_chunks": [
+     555491328,
+     9,
+     10
+    ],
+    "days": 10,
+    "history_chart": {
+     "p50": 352.7,
+     "p99": 384.8,
+     "p99.9": 399.7,
+     "max": 399.7,
+     "count": 100,
+     "failed": 0,
+     "failures": []
+    },
+    "history_raw": {
+     "p50": 12.5,
+     "p99": 22.6,
+     "p99.9": 28.2,
+     "max": 28.2,
+     "count": 100,
+     "failed": 0,
+     "failures": []
+    },
+    "backfill": {
+     "samples": 10000,
+     "stored_after_seconds": [
+      0.2,
+      0.3
+     ],
+     "health_afterwards": {
+      "status": "ok",
+      "timestamp": "2026-12-31T12:37:59.706901922Z",
+      "is_storing": true,
+      "queued_samples": 0
+     },
+     "healthy_device_longest_wait_seconds": 1.0,
+     "healthy_device_frames_never_stored": 0,
+     "healthy_device_disconnections": []
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 4.4,
+   "is_disturbed": false
+  },
+  "TC-07": {
+   "requirements": {
+    "DI-01": [
+     0
+    ],
+    "DI-02": [
+     0
+    ],
+    "DI-03": [
+     0
+    ],
+    "ST-02": [
+     26.7
+    ],
+    "ST-05": [
+     6.0
+    ]
+   },
+   "metrics": {
+    "recovery_seconds kill the API": [
+     1.0
+    ],
+    "recovery_seconds kill the database": [
+     0.0
+    ],
+    "recovery_seconds freeze the database": [
+     0.0
+    ],
+    "recovery_seconds slow database": [
+     0.0
+    ],
+    "recovery_seconds cut the network of the devices": [
+     26.7
+    ],
+    "recovery_seconds silent devices": [
+     1.1
+    ],
+    "recovery_seconds small buffer, database away": [
+     0.0
+    ],
+    "recovery_seconds small buffer, API away": [
+     1.0
+    ]
+   },
+   "details": {
+    "kill the API": {
+     "steady_viewer_ms": {
+      "p50": 12.2,
+      "p99": 23.0,
+      "p99.9": 27.2,
+      "max": 27.2,
+      "count": 902
+     },
+     "injection_seconds": 0.3,
+     "fault_seconds": 5.3,
+     "recovery_seconds": 1.0,
+     "announcement_seconds": null,
+     "integrity": {
+      "expected": 5763316,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000002,
+       "frames": 4266,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502"
+       ]
+      },
+      {
+       "device": 3000000004,
+       "frames": 1707,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502"
+       ]
+      },
+      {
+       "device": 3000000003,
+       "frames": 854,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502"
+       ]
+      },
+      {
+       "device": 3000000001,
+       "frames": 853,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502"
+       ]
+      }
+     ],
+     "events": [
+      "+6.1 s info: Device 3000000002 connected",
+      "+6.1 s info: Device 3000000004 connected",
+      "+6.1 s info: Device 3000000001 connected",
+      "+6.1 s info: Device 3000000003 connected",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "kill the database": {
+     "steady_viewer_ms": {
+      "p50": 11.9,
+      "p99": 22.2,
+      "p99.9": 23.4,
+      "max": 23.4,
+      "count": 902
+     },
+     "injection_seconds": 0.3,
+     "fault_seconds": 15.3,
+     "recovery_seconds": 0.0,
+     "announcement_seconds": 5.6,
+     "integrity": {
+      "expected": 6439584,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000003,
+       "frames": 954,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000001,
+       "frames": 953,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000004,
+       "frames": 1908,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000002,
+       "frames": 4768,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      }
+     ],
+     "events": [
+      "+5.6 s critical: The database is not storing telemetry",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "freeze the database": {
+     "steady_viewer_ms": {
+      "p50": 12.0,
+      "p99": 22.6,
+      "p99.9": 25.7,
+      "max": 25.7,
+      "count": 902
+     },
+     "injection_seconds": 0.0,
+     "fault_seconds": 30.0,
+     "recovery_seconds": 0.0,
+     "announcement_seconds": 5.7,
+     "integrity": {
+      "expected": 7438804,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000004,
+       "frames": 2203,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000003,
+       "frames": 1102,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000001,
+       "frames": 1101,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000002,
+       "frames": 5506,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      }
+     ],
+     "events": [
+      "+5.7 s critical: The database is not storing telemetry",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "slow database": {
+     "steady_viewer_ms": {
+      "p50": 12.3,
+      "p99": 22.5,
+      "p99.9": 32.5,
+      "max": 32.5,
+      "count": 902
+     },
+     "injection_seconds": 0.0,
+     "fault_seconds": 60.0,
+     "recovery_seconds": 0.0,
+     "announcement_seconds": null,
+     "integrity": {
+      "expected": 9459836,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000001,
+       "frames": 1400,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000004,
+       "frames": 2802,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000002,
+       "frames": 7004,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000003,
+       "frames": 1401,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      }
+     ],
+     "events": [
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "cut the network of the devices": {
+     "steady_viewer_ms": {
+      "p50": 12.1,
+      "p99": 23.3,
+      "p99.9": 29.3,
+      "max": 29.3,
+      "count": 902
+     },
+     "injection_seconds": 0.1,
+     "fault_seconds": 30.1,
+     "recovery_seconds": 26.7,
+     "announcement_seconds": 6.0,
+     "integrity": {
+      "expected": 7444792,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000004,
+       "frames": 2204,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "keepalive ping failed",
+        "Not connected: sent 1011 (internal error) keepalive ping timeout; no close frame received"
+       ]
+      },
+      {
+       "device": 3000000003,
+       "frames": 1102,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "unexpected internal error",
+        "Not connected: sent 1011 (internal error) keepalive ping timeout; no close frame received",
+        "keepalive ping failed"
+       ]
+      },
+      {
+       "device": 3000000002,
+       "frames": 5509,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent"
+       ]
+      },
+      {
+       "device": 3000000001,
+       "frames": 1102,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "unexpected internal error",
+        "Not connected: no close frame received or sent"
+       ]
+      }
+     ],
+     "events": [
+      "+6.0 s critical: Device 3000000003 is not connected",
+      "+6.0 s critical: Device 3000000001 is not connected",
+      "+6.0 s critical: Device 3000000004 is not connected",
+      "+6.0 s critical: Device 3000000002 is not connected",
+      "+54.7 s info: Device 3000000003 connected",
+      "+54.7 s info: Device 3000000002 connected",
+      "+54.8 s info: Device 3000000001 connected",
+      "+56.8 s info: Device 3000000004 connected",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event",
+      "+56.8 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "silent devices": {
+     "steady_viewer_ms": {
+      "p50": 12.4,
+      "p99": 25.5,
+      "p99.9": 26.9,
+      "max": 26.9,
+      "count": 902
+     },
+     "injection_seconds": 0.0,
+     "fault_seconds": 20.0,
+     "recovery_seconds": 1.1,
+     "announcement_seconds": 5.1,
+     "integrity": {
+      "expected": 6762756,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000004,
+       "frames": 2002,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: received 1008 (policy violation) went silent; then sent 1008 (policy violation) went silent"
+       ]
+      },
+      {
+       "device": 3000000003,
+       "frames": 1001,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: received 1008 (policy violation) went silent; then sent 1008 (policy violation) went silent"
+       ]
+      },
+      {
+       "device": 3000000002,
+       "frames": 5005,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: received 1008 (policy violation) went silent; then sent 1008 (policy violation) went silent"
+       ]
+      },
+      {
+       "device": 3000000001,
+       "frames": 1001,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: received 1008 (policy violation) went silent; then sent 1008 (policy violation) went silent"
+       ]
+      }
+     ],
+     "events": [
+      "+5.1 s critical: Device 3000000003 is not connected",
+      "+5.1 s critical: Device 3000000001 is not connected",
+      "+5.1 s critical: Device 3000000004 is not connected",
+      "+5.1 s critical: Device 3000000002 is not connected",
+      "+21.1 s info: Device 3000000004 connected",
+      "+21.1 s info: Device 3000000003 connected",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s warning: Rig event",
+      "+21.1 s info: Device 3000000002 connected",
+      "+21.1 s info: Device 3000000001 connected",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "small buffer, database away": {
+     "steady_viewer_ms": {
+      "p50": 12.2,
+      "p99": 22.8,
+      "p99.9": 27.0,
+      "max": 27.0,
+      "count": 902
+     },
+     "injection_seconds": 0.4,
+     "fault_seconds": 40.4,
+     "recovery_seconds": 0.0,
+     "announcement_seconds": null,
+     "integrity": {
+      "expected": 8134672,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000002,
+       "frames": 6021,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": [
+        "The API has been unavailable for too long: losing the oldest values"
+       ]
+      },
+      {
+       "device": 3000000001,
+       "frames": 1204,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": [
+        "The API has been unavailable for too long: losing the oldest values"
+       ]
+      },
+      {
+       "device": 3000000003,
+       "frames": 1205,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000004,
+       "frames": 2409,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      }
+     ],
+     "events": [
+      "+5.2 s critical: The database is not storing telemetry",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+15.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event",
+      "+55.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    },
+    "small buffer, API away": {
+     "steady_viewer_ms": {
+      "p50": 12.1,
+      "p99": 22.8,
+      "p99.9": 26.5,
+      "max": 26.5,
+      "count": 902
+     },
+     "injection_seconds": 0.2,
+     "fault_seconds": 40.2,
+     "recovery_seconds": 1.0,
+     "announcement_seconds": null,
+     "integrity": {
+      "expected": 8127916,
+      "missing": 2125600,
+      "altered": 0,
+      "reported": 2125600
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000002,
+       "frames": 6016,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502",
+        "The API has been unavailable for too long: losing the oldest values"
+       ]
+      },
+      {
+       "device": 3000000004,
+       "frames": 2407,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502"
+       ]
+      },
+      {
+       "device": 3000000001,
+       "frames": 1203,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502",
+        "The API has been unavailable for too long: losing the oldest values"
+       ]
+      },
+      {
+       "device": 3000000003,
+       "frames": 1204,
+       "unconfirmed": 0,
+       "safe_calls": 2,
+       "log": [
+        "Not connected: no close frame received or sent",
+        "Not connected: server rejected WebSocket connection: HTTP 502"
+       ]
+      }
+     ],
+     "events": [
+      "+41.1 s info: Device 3000000002 connected",
+      "+41.2 s info: Device 3000000004 connected",
+      "+41.2 s warning: 1330 frames of Device 3000000002 did not arrive",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s warning: Rig event",
+      "+41.2 s info: Device 3000000003 connected"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 4.5,
+   "is_disturbed": false
+  },
+  "TC-07D": {
+   "requirements": {
+    "DI-02": [
+     0
+    ],
+    "RB-03": [
+     0
+    ],
+    "ST-02": [
+     0.0
+    ],
+    "ST-05": [
+     1.3
+    ]
+   },
+   "metrics": {
+    "recovery_seconds full disk": [
+     0.0
+    ]
+   },
+   "details": {
+    "full disk": {
+     "steady_viewer_ms": {
+      "p50": 0.6,
+      "p99": 8.9,
+      "p99.9": 11.7,
+      "max": 11.7,
+      "count": 182
+     },
+     "injection_seconds": 0.4,
+     "fault_seconds": 30.4,
+     "recovery_seconds": 0.0,
+     "announcement_seconds": 1.3,
+     "integrity": {
+      "expected": 1487756,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "queue_drained": true,
+     "library": [
+      {
+       "device": 3000000001,
+       "frames": 220,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000002,
+       "frames": 1104,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000003,
+       "frames": 221,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      },
+      {
+       "device": 3000000004,
+       "frames": 442,
+       "unconfirmed": 0,
+       "safe_calls": 1,
+       "log": []
+      }
+     ],
+     "events": [
+      "+1.3 s critical: The database is not storing telemetry",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event",
+      "+35.0 s warning: Rig event"
+     ],
+     "restarts": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     },
+     "kills": {
+      "db": 0,
+      "api": 0,
+      "web": 0
+     }
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 4.2,
+   "is_disturbed": false
+  },
+  "TC-08": {
+   "requirements": {
+    "DI-02": [
+     55
+    ],
+    "RB-02": [
+     71
+    ]
+   },
+   "metrics": {},
+   "details": {
+    "clock_steps_back": [
+     {
+      "step_seconds": 0.5,
+      "sent": 240,
+      "all_acknowledged": true,
+      "stored": 235,
+      "lost_without_report": 5,
+      "notices": []
+     },
+     {
+      "step_seconds": 5.0,
+      "sent": 240,
+      "all_acknowledged": true,
+      "stored": 190,
+      "lost_without_report": 50,
+      "notices": [
+       "The clock of Device 3500000002 is off by more than 1 second"
+      ]
+     }
+    ],
+    "impossible_times": [
+     {
+      "case": "a clock that is one hour ahead",
+      "impossible_samples_stored": 70,
+      "notices": [
+       "The clock of Device 3500000011 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "a clock that starts in 1970",
+      "impossible_samples_stored": 70,
+      "notices": [
+       "The clock of Device 3500000012 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "one sample from the year 2200",
+      "impossible_samples_stored": 1,
+      "notices": [
+       "The clock of Device 3500000013 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "one sample from 1970",
+      "impossible_samples_stored": 1,
+      "notices": [],
+      "accepted_without_notice": 1
+     },
+     {
+      "case": "resent samples from the year 2200",
+      "impossible_samples_stored": 70,
+      "notices": [],
+      "accepted_without_notice": 70
+     }
+    ],
+    "offset_of_2_seconds": {
+     "case": "a clock that is 2 seconds ahead",
+     "impossible_samples_stored": 0,
+     "notices": [
+      "The clock of Device 3500000016 is off by more than 1 second"
+     ],
+     "accepted_without_notice": 0
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 5.9,
+   "is_disturbed": true
+  },
+  "TC-09": {
+   "requirements": {
+    "RB-01": [
+     600200
+    ]
+   },
+   "metrics": {},
+   "details": {
+    "fuzz": {
+     "boundaries": {
+      "a frame of 1,000,000 characters": "accepted",
+      "a frame of 1,000,001 characters": "refused: A frame can have at most 1000000 characters",
+      "a message of 17 megabytes": "disconnected: no close frame received or sent",
+      "a binary message": "no answer",
+      "text that is not JSON": "refused: expected value at line 1 column 1",
+      "JSON that is nested 100,000 times": "refused: invalid type: sequence, expected i64 at line 1 column 1",
+      "the highest seq": "accepted",
+      "a seq that is too high": "refused: invalid value: integer `9223372036854775808`, expected i64 at line 1 column 27",
+      "a negative seq": "refused: seq and time cannot be negative",
+      "the highest time": "accepted",
+      "a time that is too high": "refused: invalid value: integer `9223372036854775808`, expected i64 at line 1 column 38",
+      "a negative time": "refused: seq and time cannot be negative",
+      "NaN": "refused: expected value at line 1 column 62",
+      "infinity": "refused: number out of range at line 1 column 42",
+      "the highest double": "accepted",
+      "a key of 128 characters": "accepted",
+      "a key of 129 characters": "refused: invalid value: string \"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "a text of 1024 characters": "accepted",
+      "a text of 1025 characters": "refused: a text here has 0 to 1024 characters, and no NUL at line 1 column 6216",
+      "a text with NUL": "refused: a text here has 0 to 1024 characters, and no NUL at line 1 column 74",
+      "a broken Unicode character": "refused: unexpected end of hex escape at line 1 column 48",
+      "the longest event": "accepted",
+      "an event that is a number": "refused: fuzz_a: only a bool channel can be an event",
+      "a value of the wrong type": "refused: fuzz_event: '7' is not a valid bool",
+      "10,000 channels": "accepted",
+      "a frame without values": "accepted",
+      "a result of an unknown command": "no answer",
+      "a command that has the name of a channel": "no answer"
+     },
+     "random_messages": 5000,
+     "connections": 1,
+     "api_restarts": 0,
+     "samples_of_the_healthy_device": {
+      "expected": 250000,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "samples_of_the_healthy_device_not_stored_after_60_s": 0,
+     "disconnections_of_the_healthy_device": [],
+     "highest_acknowledgement_ms_of_the_healthy_device": 133.9,
+     "health_afterwards": {
+      "status": "ok",
+      "timestamp": "2026-12-31T12:59:05.618841662Z",
+      "is_storing": true,
+      "queued_samples": 0
+     },
+     "side_effects": 0
+    },
+    "same_channel": {
+     "samples_sent_to_the_channel_of_the_other_device": 100,
+     "was_acknowledged": true,
+     "errors": [],
+     "api_restarts": 0,
+     "samples_of_the_healthy_device": {
+      "expected": 180000,
+      "missing": 100,
+      "altered": 100,
+      "reported": 0
+     },
+     "samples_of_the_healthy_device_not_stored_after_60_s": 0,
+     "disconnections_of_the_healthy_device": [],
+     "highest_acknowledgement_ms_of_the_healthy_device": 30.7,
+     "health_afterwards": {
+      "status": "ok",
+      "timestamp": "2026-12-31T12:59:27.274290642Z",
+      "is_storing": true,
+      "queued_samples": 0
+     },
+     "side_effects": 200
+    },
+    "many_days": {
+     "days": 10000,
+     "acknowledged_after_seconds": "never",
+     "api_restarts": 0,
+     "samples_of_the_healthy_device": {
+      "expected": 30000,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "samples_of_the_healthy_device_not_stored_after_60_s": 600000,
+     "disconnections_of_the_healthy_device": [],
+     "highest_acknowledgement_ms_of_the_healthy_device": 18.0,
+     "health_afterwards": {
+      "status": "degraded",
+      "timestamp": "2026-12-31T13:01:34.169774251Z",
+      "is_storing": false,
+      "queued_samples": 610000
+     },
+     "side_effects": 600000
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 3.9,
+   "is_disturbed": false
+  },
+  "TC-10": {
+   "requirements": {
+    "DI-02": [
+     0
+    ],
+    "SC-02": [
+     68738
+    ]
+   },
+   "metrics": {
+    "journal_records_per_second": [
+     1930
+    ]
+   },
+   "details": {
+    "floods": [
+     {
+      "changes_per_second": 200,
+      "events_expected": 2000,
+      "events_stored": 2000,
+      "events_without_an_end": 0,
+      "records_lost": 0,
+      "records_written_per_second": 200,
+      "journal_finished_after_seconds": 20.0,
+      "samples_lost": 0,
+      "all_acknowledged": true,
+      "sent_in_seconds": 20.0,
+      "generator_lag_seconds": -0.1,
+      "notices": []
+     },
+     {
+      "changes_per_second": 10000,
+      "events_expected": 100000,
+      "events_stored": 68603,
+      "events_without_an_end": 5895,
+      "records_lost": 68689,
+      "records_written_per_second": 1930,
+      "journal_finished_after_seconds": 68.0,
+      "samples_lost": 0,
+      "all_acknowledged": true,
+      "sent_in_seconds": 20.1,
+      "generator_lag_seconds": -0.02,
+      "notices": []
+     }
+    ],
+    "commands_in_outages": [
+     {
+      "commands": 20,
+      "answered": 20,
+      "recorded": 20,
+      "outcomes": [
+       "succeeded"
+      ]
+     },
+     {
+      "commands": 20,
+      "answered": 20,
+      "recorded": 0,
+      "outcomes": [
+       "succeeded"
+      ]
+     }
+    ],
+    "deletion": {
+     "status_for_a_user": 403,
+     "status_for_admin": 202,
+     "records_before": 38,
+     "records_after": 9,
+     "trace": [
+      "admin deleted the recorded data of Device 3000000004"
+     ]
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 2.8,
+   "is_disturbed": false
+  },
+  "TC-11": {
+   "requirements": {
+    "SC-01": [
+     0
+    ],
+    "SC-03": [
+     9
+    ]
+   },
+   "metrics": {},
+   "details": {
+    "routes": 27,
+    "open": [],
+    "sockets": {
+     "ingest without a key": 401,
+     "ingest with a wrong key": 401,
+     "ingest with a user session": 401,
+     "ingest from a web page": 403,
+     "live without a session": 401,
+     "live with a device key": 401,
+     "live from another web page": 403
+    },
+    "steady_guesses": {
+     "tried": 140,
+     "checked": 10,
+     "checked_in_the_worst_30_seconds": 6
+    },
+    "timed_guesses": {
+     "tried": 11,
+     "checked": 10,
+     "checked_in_the_worst_30_seconds": 9
+    }
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 5.4,
+   "is_disturbed": true
+  },
+  "TC-12": {
+   "requirements": {
+    "DI-01": [
+     0
+    ],
+    "ST-01": [
+     522.0
+    ]
+   },
+   "metrics": {
+    "soak_viewer_p99_ms": [
+     452.8
+    ],
+    "soak_acknowledgement_p99_ms": [
+     427.8
+    ]
+   },
+   "details": {
+    "samples_per_second": 30665,
+    "integrity": {
+     "expected": 110397512,
+     "missing": 0,
+     "altered": 0,
+     "reported": 0
+    },
+    "memory": {
+     "db": {
+      "is_trend": true,
+      "p_value": 0.0,
+      "growth_percent_of_cap_in_30_days": 522.0,
+      "first_mb": 698.12,
+      "last_mb": 709.27
+     },
+     "api": {
+      "is_trend": true,
+      "p_value": 0.0,
+      "growth_percent_of_cap_in_30_days": 32.0,
+      "first_mb": 39.23,
+      "last_mb": 41.14
+     }
+    },
+    "restarts": 0,
+    "reconnects": 236,
+    "load": {
+     "samples_per_second": 30665,
+     "viewer_ms": {
+      "p50": 3.5,
+      "p99": 452.8,
+      "p99.9": 1002.7,
+      "max": 1126.3,
+      "count": 733290
+     },
+     "acknowledgement_ms": {
+      "p50": 2.8,
+      "p99": 427.8,
+      "p99.9": 967.6,
+      "max": 1117.4,
+      "count": 146658
+     },
+     "command_ms": {
+      "p50": 1.2,
+      "p99": 3.6,
+      "p99.9": 6.9,
+      "max": 11.8,
+      "count": 14123
+     },
+     "command_problems": {
+      "409 {\"detail\":\"Device 3000000004: not connected. Nothing was sent.\"}": 237
+     },
+     "highest_queue_samples": 27932,
+     "device_disconnections": [],
+     "device_errors": [],
+     "viewer_disconnections": 0,
+     "generator_late_frames_percent": 0.0
+    }
+   },
+   "inconclusive": {
+    "ST-01": "a memory trend after 3600 seconds. The rules ask for 8 hours before this is a fail."
+   },
+   "neighbors_busy_percent_of_time": 3.4,
+   "is_disturbed": false
+  }
+ },
+ "discarded": [
+  {
+   "case": "TC-02",
+   "neighbors_busy_percent_of_time": 15.8,
+   "requirements": {
+    "PF-02": [
+     454011.0,
+     433072.0,
+     411958.0
+    ]
+   }
+  }
+ ],
+ "metrics": {
+  "stored_bytes_per_sample": [
+   108.7
+  ],
+  "sustained_samples_per_second": [
+   435336.0,
+   414479.0,
+   457070.0
+  ],
+  "sustained_deep_samples_per_second": [
+   432432.0,
+   484848.0,
+   484848.0
+  ],
+  "sustained_wide_samples_per_second": [
+   269070.0,
+   269070.0,
+   269070.0
+  ],
+  "viewer_p50_ms": [
+   12.2,
+   12.1,
+   12.1,
+   12.1,
+   12.1
+  ],
+  "viewer_p99_ms": [
+   23.0,
+   22.7,
+   22.5,
+   22.9,
+   23.0
+  ],
+  "viewer_p99.9_ms": [
+   25.6,
+   23.8,
+   24.0,
+   25.5,
+   25.5
+  ],
+  "viewer_max_ms": [
+   26.7,
+   26.4,
+   26.8,
+   29.5,
+   26.5
+  ],
+  "acknowledgement_p50_ms": [
+   3.7,
+   3.7,
+   3.6,
+   3.7,
+   3.7
+  ],
+  "acknowledgement_p99_ms": [
+   27.7,
+   17.7,
+   17.3,
+   19.0,
+   21.6
+  ],
+  "acknowledgement_p99.9_ms": [
+   85.8,
+   32.6,
+   71.0,
+   112.8,
+   134.1
+  ],
+  "acknowledgement_max_ms": [
+   86.8,
+   36.4,
+   81.1,
+   113.8,
+   146.7
+  ],
+  "command_p50_ms": [
+   1.3,
+   1.4,
+   1.4,
+   1.4,
+   1.4
+  ],
+  "command_p99_ms": [
+   5.9,
+   5.6,
+   5.3,
+   8.7,
+   5.3
+  ],
+  "command_p99.9_ms": [
+   6.1,
+   5.8,
+   5.6,
+   12.5,
+   5.6
+  ],
+  "command_max_ms": [
+   6.1,
+   5.8,
+   5.6,
+   12.5,
+   5.6
+  ],
+  "cpu_percent": [
+   10.9,
+   10.8,
+   10.6,
+   10.7,
+   10.7
+  ],
+  "db_memory_mb": [
+   356.8,
+   361.6,
+   365.7,
+   366.3,
+   372.2
+  ],
+  "api_memory_mb": [
+   49.6,
+   43.7,
+   44.3,
+   44.6,
+   45.0
+  ],
+  "burst_recovery_seconds": [
+   31.9
+  ],
+  "flood_drain_seconds": [
+   910.1
+  ],
+  "viewers_within_latency_limit": [
+   160
+  ],
+  "tree_load_p99_ms_at_10000_channels": [
+   54.4
+  ],
+  "history_chart_p50_ms": [
+   352.7
+  ],
+  "history_chart_p99_ms": [
+   384.8
+  ],
+  "history_raw_p50_ms": [
+   12.5
+  ],
+  "history_raw_p99_ms": [
+   22.6
+  ],
+  "recovery_seconds kill the API": [
+   1.0
+  ],
+  "recovery_seconds kill the database": [
+   0.0
+  ],
+  "recovery_seconds freeze the database": [
+   0.0
+  ],
+  "recovery_seconds slow database": [
+   0.0
+  ],
+  "recovery_seconds cut the network of the devices": [
+   26.7
+  ],
+  "recovery_seconds silent devices": [
+   1.1
+  ],
+  "recovery_seconds small buffer, database away": [
+   0.0
+  ],
+  "recovery_seconds small buffer, API away": [
+   1.0
+  ],
+  "recovery_seconds full disk": [
+   0.0
+  ],
+  "journal_records_per_second": [
+   1930
+  ],
+  "soak_viewer_p99_ms": [
+   452.8
+  ],
+  "soak_acknowledgement_p99_ms": [
+   427.8
+  ]
+ },
+ "verdicts": [
+  {
+   "id": "DI-01",
+   "title": "Praxis stores each acknowledged sample once, unaltered and with its exact time",
+   "limit": "at most 0",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-01",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-04",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-07",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-12",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "DI-02",
+   "title": "Praxis reports each sample that it discards or never stores",
+   "limit": "at most 0",
+   "verdict": "fail",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-01",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-04",
+     "values": [
+      209417608
+     ],
+     "verdict": "inconclusive",
+     "doubt": "209417608 samples still waited in the devices when the rig stopped waiting"
+    },
+    {
+     "case": "TC-07",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-07D",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-08",
+     "values": [
+      55
+     ],
+     "verdict": "fail",
+     "doubt": null
+    },
+    {
+     "case": "TC-10",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "DI-03",
+   "title": "Acknowledged samples survive a killed API or database",
+   "limit": "at most 0",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-07",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-01",
+   "title": "A new value reaches a viewer within 500 milliseconds at the mission profile",
+   "limit": "at most 500",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-03",
+     "values": [
+      23.0,
+      22.7,
+      22.5,
+      22.9,
+      23.0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-02",
+   "title": "The sustained rate of the scaled mission profile is at least twice the mission rate",
+   "limit": "at least 135120",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-02",
+     "values": [
+      435336.0,
+      414479.0,
+      457070.0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-03",
+   "title": "At the mission profile the API and the database use at most 75% of their processor and memory caps",
+   "limit": "at most 75",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-03",
+     "values": [
+      13.9,
+      14.1,
+      14.3,
+      14.3,
+      14.5
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-04",
+   "title": "A command gets its answer within 2 seconds, at the mission profile and during overload",
+   "limit": "at most 2000",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-03",
+     "values": [
+      5.9,
+      5.6,
+      5.3,
+      8.7,
+      5.3
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-04",
+     "values": [
+      6.8
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-05",
+   "title": "A chart of all stored data of one channel loads within 2 seconds",
+   "limit": "at most 2000",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-06",
+     "values": [
+      384.8
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-06",
+   "title": "10,000 raw samples of one channel load within 10 seconds",
+   "limit": "at most 10000",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-06",
+     "values": [
+      22.6
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-07",
+   "title": "Ten viewers can watch at the mission profile within the PF-01 limit",
+   "limit": "at least 10",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-05",
+     "values": [
+      160
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-08",
+   "title": "With 10,000 channels the channel tree loads within 2 seconds",
+   "limit": "at most 2000",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-05",
+     "values": [
+      54.4
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "ST-01",
+   "title": "A steady run causes no restart and no memory trend that uses a quarter of a cap within 30 days",
+   "limit": "at most 25",
+   "verdict": "inconclusive",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-12",
+     "values": [
+      522.0
+     ],
+     "verdict": "inconclusive",
+     "doubt": "a memory trend after 3600 seconds. The rules ask for 8 hours before this is a fail."
+    }
+   ]
+  },
+  {
+   "id": "ST-02",
+   "title": "After a fault ends, latency returns inside the PF-01 limit within 60 seconds",
+   "limit": "at most 60",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-07",
+     "values": [
+      26.7
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-07D",
+     "values": [
+      0.0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "ST-03",
+   "title": "After overload ends, the system recovers within 60 seconds and nobody restarts it",
+   "limit": "at most 60",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-04",
+     "values": [
+      31.9
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "ST-04",
+   "title": "Overload causes no out of memory kill and no restart",
+   "limit": "at most 0",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-04",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "ST-05",
+   "title": "A database that stops storing, and a silent device, raise a critical event within 10 seconds",
+   "limit": "at most 10",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-07",
+     "values": [
+      6.0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-07D",
+     "values": [
+      1.3
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "RB-01",
+   "title": "Bad input from one device never restarts the API and never alters the data of another device",
+   "limit": "at most 0",
+   "verdict": "fail",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-09",
+     "values": [
+      600200
+     ],
+     "verdict": "fail",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "RB-02",
+   "title": "Praxis rejects or marks a timestamp that cannot be right",
+   "limit": "at most 0",
+   "verdict": "fail",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-08",
+     "values": [
+      71
+     ],
+     "verdict": "fail",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "RB-03",
+   "title": "A full database disk does not stop the API, and storage resumes without loss",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-07"
+   ],
+   "cases": [
+    {
+     "case": "TC-07D",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "SC-01",
+   "title": "Each private route and socket refuses missing or wrong credentials",
+   "limit": "at most 0",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-11",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "SC-02",
+   "title": "Command and event records are complete and no application user can delete them",
+   "limit": "at most 0",
+   "verdict": "fail",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-10",
+     "values": [
+      68738
+     ],
+     "verdict": "fail",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "SC-03",
+   "title": "The API limits password guesses for one name",
+   "limit": "at most 5",
+   "verdict": "fail",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-11",
+     "values": [
+      9
+     ],
+     "verdict": "fail",
+     "doubt": null
+    }
+   ]
+  }
+ ],
+ "errors": {},
+ "entry_checks": {
+  "device": {
+   "passes": true,
+   "seconds": 16
+  },
+  "simulator": {
+   "passes": true,
+   "seconds": 8
+  },
+  "web-client": {
+   "passes": true,
+   "seconds": 25
+  },
+  "api": {
+   "passes": true,
+   "seconds": 267
+  }
+ },
+ "database_settings": {
+  "checkpoint_completion_target": "0.9",
+  "checkpoint_timeout": "5min",
+  "effective_cache_size": "1920MB",
+  "fsync": "on",
+  "full_page_writes": "on",
+  "maintenance_work_mem": "320MB",
+  "max_connections": "50",
+  "max_locks_per_transaction": "128",
+  "max_parallel_workers": "2",
+  "max_parallel_workers_per_gather": "1",
+  "max_wal_size": "1GB",
+  "max_worker_processes": "21",
+  "min_wal_size": "512MB",
+  "server_version": "17.12 (Ubuntu 17.12-1.pgdg22.04+1)",
+  "shared_buffers": "640MB",
+  "synchronous_commit": "on",
+  "timescaledb.max_background_workers": "16",
+  "wal_buffers": "16MB",
+  "work_mem": "20MB",
+  "timescaledb": "2.32.3"
+ },
+ "ended": "2026-12-31T14:08:40Z",
+ "lowest_available_memory_mb": 3843,
+ "disturbances": [
+  "2026-12-31T10:44:13Z audit-build stopped",
+  "2026-12-31T10:44:13Z audit-db stopped",
+  "2026-12-31T10:48:59Z audit-db started",
+  "2026-12-31T10:49:01Z audit-build started",
+  "2026-12-31T10:53:39Z audit-build stopped",
+  "2026-12-31T10:53:39Z audit-db stopped",
+  "2026-12-31T11:05:05Z audit-db started",
+  "2026-12-31T11:05:07Z audit-build started",
+  "2026-12-31T11:10:15Z yc37ahivpjdjtf724mfndfei started",
+  "2026-12-31T11:10:19Z audit-build stopped",
+  "2026-12-31T11:10:19Z audit-db stopped",
+  "2026-12-31T11:11:18Z db-h1ijua4nljhnhdxisrtto60x-20261231T094505 stopped",
+  "2026-12-31T11:11:18Z api-h1ijua4nljhnhdxisrtto60x-20261231T094505 stopped",
+  "2026-12-31T11:11:18Z web-h1ijua4nljhnhdxisrtto60x-20261231T094505 stopped",
+  "2026-12-31T11:11:18Z backup-h1ijua4nljhnhdxisrtto60x-20261231T094505 stopped",
+  "2026-12-31T11:11:20Z db-h1ijua4nljhnhdxisrtto60x-20261231T111019 started",
+  "2026-12-31T11:11:24Z db-h1ijua4nljhnhdxisrtto60x-20261231T111019 changed its health from starting to healthy",
+  "2026-12-31T11:11:24Z backup-h1ijua4nljhnhdxisrtto60x-20261231T111019 started",
+  "2026-12-31T11:11:24Z api-h1ijua4nljhnhdxisrtto60x-20261231T111019 started",
+  "2026-12-31T11:11:30Z yc37ahivpjdjtf724mfndfei stopped",
+  "2026-12-31T11:11:30Z web-h1ijua4nljhnhdxisrtto60x-20261231T111019 started",
+  "2026-12-31T11:11:30Z api-h1ijua4nljhnhdxisrtto60x-20261231T111019 changed its health from starting to healthy",
+  "2026-12-31T11:11:35Z web-h1ijua4nljhnhdxisrtto60x-20261231T111019 changed its health from starting to healthy",
+  "2026-12-31T12:52:06Z g1yvk7epgzm3dueghlaglhtk started",
+  "2026-12-31T12:52:23Z web-h1ijua4nljhnhdxisrtto60x-20261231T111019 stopped",
+  "2026-12-31T12:52:25Z db-h1ijua4nljhnhdxisrtto60x-20261231T125208 started",
+  "2026-12-31T12:52:25Z db-h1ijua4nljhnhdxisrtto60x-20261231T111019 stopped",
+  "2026-12-31T12:52:25Z backup-h1ijua4nljhnhdxisrtto60x-20261231T111019 stopped",
+  "2026-12-31T12:52:25Z api-h1ijua4nljhnhdxisrtto60x-20261231T111019 stopped",
+  "2026-12-31T12:52:31Z db-h1ijua4nljhnhdxisrtto60x-20261231T125208 changed its health from starting to healthy",
+  "2026-12-31T12:52:31Z backup-h1ijua4nljhnhdxisrtto60x-20261231T125208 started",
+  "2026-12-31T12:52:31Z api-h1ijua4nljhnhdxisrtto60x-20261231T125208 started",
+  "2026-12-31T12:52:35Z api-h1ijua4nljhnhdxisrtto60x-20261231T125208 changed its health from starting to healthy",
+  "2026-12-31T12:52:37Z g1yvk7epgzm3dueghlaglhtk stopped",
+  "2026-12-31T12:52:37Z web-h1ijua4nljhnhdxisrtto60x-20261231T125208 started",
+  "2026-12-31T12:52:41Z web-h1ijua4nljhnhdxisrtto60x-20261231T125208 changed its health from starting to healthy"
+ ]
+}

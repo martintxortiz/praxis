@@ -12,7 +12,7 @@ import signal
 import sys
 import time
 from dataclasses import asdict, dataclass, field
-from multiprocessing.synchronize import Event
+from multiprocessing.synchronize import Event, Lock
 from typing import Any
 
 import praxis_device.buffer
@@ -21,6 +21,7 @@ from praxis_device import Device as Library
 from rig.mission import Column, Device
 
 CLOSE_SECONDS = 90
+LOG_LINES = 50
 
 
 @dataclass
@@ -39,19 +40,17 @@ class _Log(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         line = record.getMessage()
-        if line not in self._lines:
+        if line not in self._lines and (len(self._lines) < LOG_LINES or line.startswith("Closed before")):
             self._lines.append(line)
 
 
-def _run(device: Device, drops_unsent: bool, stop: Event) -> None:
+def _run(device: Device, drops_unsent: bool, stop: Event, output: Lock) -> None:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     report = LibraryReport(device.id, 0)
     logging.getLogger().addHandler(_Log(report.log))
 
     def make_safe() -> None:
         report.safe_calls += 1
-        if drops_unsent:  # The planted fault: a device that forgets what Praxis has not stored.
-            library._buffer.remove_until(library._buffer.next_seq - 1)
 
     library = Library(device.id, os.environ["INGEST_URL"], on_connection_lost=make_safe)
     for column in device.columns:
@@ -77,23 +76,27 @@ def _run(device: Device, drops_unsent: bool, stop: Event) -> None:
             columns |= dict.fromkeys(column.keys(), values)
         library.push_batch(columns, timestamps_ns=times)
         report.frames += 1
+        if drops_unsent and not library.is_connected:  # The planted fault: a device that forgets what it measured while it was offline.
+            with library._changed:
+                library._buffer.remove_until(library._buffer.next_seq - 1)
     library.close(CLOSE_SECONDS)
     unconfirmed = [line for line in report.log if line.startswith("Closed before")]
     report.unconfirmed = int(unconfirmed[0].split()[-2]) if unconfirmed else 0
-    print(json.dumps(asdict(report)), flush=True)
+    with output:  # Two reports at the same time would mix.
+        print(json.dumps(asdict(report)), flush=True)
 
 
 def main() -> None:
     settings = json.loads(os.environ["DEVICES"])
     if "buffer_bytes" in settings:
         praxis_device.buffer.MAX_MEMORY_BYTES = settings["buffer_bytes"]
-    stop = multiprocessing.Event()
+    stop, output = multiprocessing.Event(), multiprocessing.Lock()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     processes = []
     for spec in settings["devices"]:
         columns = tuple(Column(**column) for column in spec.pop("columns"))
         device = Device(columns=columns, commands=tuple(spec.pop("commands")), **spec)
-        processes.append(multiprocessing.Process(target=_run, args=(device, settings.get("drops_unsent", False), stop)))
+        processes.append(multiprocessing.Process(target=_run, args=(device, settings.get("drops_unsent", False), stop, output)))
         processes[-1].start()
     for process in processes:
         process.join()

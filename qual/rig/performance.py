@@ -154,8 +154,8 @@ def mission_load(bench: Bench) -> CaseResult:
         values |= {"cpu_percent": used["cpu_percent"], "db_memory_mb": used["memory_mb"]["db"], "api_memory_mb": used["memory_mb"]["api"]}
         for name, value in values.items():
             metrics.setdefault(name, []).append(value)
-        if run.late_frames_percent() > 1 or run.commands.problems:
-            result.inconclusive["PF-01"] = "the generator was late or a command failed"
+        if run.late_frames_percent() > 1:
+            result.inconclusive["PF-01"] = "the generator was late"
         log(f"mission {number + 1}: viewer p99 {described['viewer_ms']['p99']} ms, processors {used['cpu_percent']}%")
     result.metrics = metrics
     return result
@@ -167,15 +167,19 @@ def _sustained_factor(bench: Bench) -> float:
 
 
 def _recovery(result: LoadResult, base: Sequence[Device], ended: float) -> dict[str, float]:
-    """Seconds from the end of the overload until the last late frame of the steady devices has arrived."""
+    """Seconds from the end of the overload until the last late frame of the steady devices has arrived.
+
+    A frame that never got its acknowledgement never arrived, so storage did not recover.
+    """
     ids = {device.id for device in base}
     acknowledged = [point for r in result.senders if r.device.id in ids for point in r.acknowledgements]
     seen = [point for report in result.viewers for point in report.latencies]
     stopped = result.end
     late_ack = [due + value for due, value in acknowledged if value > 2 and ended <= due < stopped]
     late_view = [due + value for due, value in seen if value > 0.5 and ended <= due < stopped]
+    is_stuck = any(r.samples_waiting for r in result.senders)
     return {
-        "storage": round(max(late_ack, default=ended) - ended, 1),
+        "storage": math.inf if is_stuck else round(max(late_ack, default=ended) - ended, 1),
         "viewers": round(max(late_view, default=ended) - ended, 1),
     }
 
@@ -184,15 +188,16 @@ def _overload(bench: Bench, factor: float, phases: Sequence[tuple[float, float]]
     """Half of the sustained rate runs all the time. Extra devices raise the total for each phase of (multiple, seconds)."""
     bench.empty_samples()
     spec = bench.config["mission"]
+    drain_seconds = 60 * bench.config["overload"]["drain_minutes"]
     before = ask_host("states")
-    base = Load(bench, mission(spec, factor * 0.5), viewers=5, with_commands=True, drain_seconds=300)
+    base = Load(bench, mission(spec, factor * 0.5), viewers=5, with_commands=True, drain_seconds=drain_seconds)
     begin = base.start + 5
     sleep_until(begin)
     extra: list[LoadResult] = []
     bursts: list[Load] = []
     for number, (multiple, seconds) in enumerate(phases):
         devices = mission(spec, factor * (multiple - 0.5), first_id=3_200_000_001 + 10 * number, name=f"burst{number}x")
-        burst = Load(bench, devices, drain_seconds=300)
+        burst = Load(bench, devices, drain_seconds=drain_seconds)
         bursts.append(burst)
         sleep_until(burst.start + seconds)
         burst.end_sending()
@@ -204,18 +209,23 @@ def _overload(bench: Bench, factor: float, phases: Sequence[tuple[float, float]]
     result = base.stop(begin, time.time() - 1)
     bench.wait_until_stored(300)
     after = ask_host("states")
-    found = bench.integrity([*result.senders, *(r for run in extra for r in run.senders)])
-    never = sum(sender.samples_waiting for sender in result.senders)
+    senders = [*result.senders, *(r for run in extra for r in run.senders)]
+    found = bench.integrity(senders)
+    never = sum(sender.samples_waiting for sender in senders)
+    with bench.database() as database:
+        row = database.execute("SELECT count(*) FROM sample").fetchone()
+        assert row is not None
+        stored = row[0]
     commands = [value for at, value in result.commands.times if begin_overload <= at]
     highest_queue = max((samples for run in (result, *extra) for _, samples in run.queue), default=0)
     log(f"overload {phases}: recovery {_recovery(result, base.devices, ended)}, drained after {drained - ended:.0f} s")
     return {
         "phases": [{"multiple": multiple, "seconds": seconds} for multiple, seconds in phases],
-        "integrity": vars(found) | {"never_acknowledged": never},
+        "integrity": vars(found) | {"still_waiting_in_devices": never, "stored": stored},
         "recovery_seconds": _recovery(result, base.devices, ended),
         "extra_devices_drained_after_seconds": round(drained - ended, 1),
         "command_ms": summary(commands),
-        "command_problems": result.commands.problems[:5],
+        "command_problems": dict(result.commands.problems.most_common(5)),
         "viewer_ms_during_overload": summary([value for r in result.viewers for at, value in r.latencies if begin_overload <= at < ended]),
         "highest_queue_samples": highest_queue,
         "device_disconnections": [reason for run in (result, *extra) for reason in run.disconnections()][:10],
@@ -231,12 +241,15 @@ def overload(bench: Bench) -> CaseResult:
     burst = _overload(bench, factor, [(2, seconds["burst_seconds"]), (3, seconds["burst_seconds"])], 70)
     flood = _overload(bench, factor, [(2, seconds["flood_seconds"]), (3, seconds["flood_seconds"])], 30)
     runs = (burst, flood)
+    undelivered = sum(run["integrity"]["still_waiting_in_devices"] for run in runs)
     return CaseResult(
         requirements={
             "DI-01": [sum(run["integrity"]["missing"] + run["integrity"]["altered"] for run in runs)],
-            "DI-02": [sum(max(0, run["integrity"]["never_acknowledged"] - run["integrity"]["reported"]) for run in runs)],
+            # A sample that still waits in its device is late and not lost, so the details count it apart.
+            "DI-02": [sum(max(0, run["integrity"]["missing"] - run["integrity"]["reported"]) for run in runs)],
             "PF-04": [max(run["command_ms"]["p99"] for run in runs)],
-            "ST-03": [max(burst["recovery_seconds"].values())],
+            # The flood may take longer than 60 seconds, but a backlog that never drains is no recovery.
+            "ST-03": [math.inf if undelivered else max(burst["recovery_seconds"].values())],
             "ST-04": [sum(run["processes_killed"] for run in runs)],
         },
         metrics={
@@ -244,6 +257,7 @@ def overload(bench: Bench) -> CaseResult:
             "flood_drain_seconds": [flood["extra_devices_drained_after_seconds"]],
         },
         details={"sustained_factor": factor, "burst": burst, "flood": flood},
+        inconclusive={"DI-02": f"{undelivered} samples still waited in the devices when the rig stopped waiting"} if undelivered else {},
     )
 
 
@@ -274,13 +288,14 @@ def scaling(bench: Bench) -> CaseResult:
     for total in bench.config["scaling"]["channels"]:
         _register(bench, known, total)
         known = total
-        loads = [bench.client.request("GET", "/nodes?tree=Channels") for _ in range(50)]
-        listed = sum(node["type"] == "DATA" for node in loads[0].json()) if loads[0].status == 200 else 0
-        if any(answer.status != 200 for answer in loads) or listed < total:
-            trees.append({"channels": total, "listed": listed, "statuses": sorted({answer.status for answer in loads})})
+        first = bench.client.request("GET", "/nodes?tree=Channels")
+        listed = sum(node["type"] == "DATA" for node in first.json()) if first.status == 200 else 0
+        loads = [(answer.status, answer.seconds) for answer in (bench.client.request("GET", "/nodes?tree=Channels") for _ in range(50))]
+        if any(status != 200 for status, _ in loads) or listed < total:
+            trees.append({"channels": total, "listed": listed, "statuses": sorted({status for status, _ in loads})})
             break
-        times = [answer.seconds for answer in loads]
-        trees.append({"channels": total, "tree_ms": summary(times), "bytes": len(loads[0].body)})
+        times = [seconds for _, seconds in loads]
+        trees.append({"channels": total, "tree_ms": summary(times), "bytes": len(first.body)})
         log(f"{total} channels: tree p99 {_ms(times)} ms")
         if total == 10_000:
             at_10000 = _ms(times)

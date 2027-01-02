@@ -1,0 +1,680 @@
+{
+ "commit": "11fcf71e878fd91cd5d319b29094f04c0b15a9f1",
+ "images": {
+  "db": "praxis-qual-db:11fcf71e878fd91cd5d319b29094f04c0b15a9f1",
+  "api": "praxis-qual-api:11fcf71e878fd91cd5d319b29094f04c0b15a9f1",
+  "web": "praxis-qual-web:11fcf71e878fd91cd5d319b29094f04c0b15a9f1",
+  "rig": "praxis-qual-rig:11fcf71-a23d19bd07"
+ },
+ "digests": {
+  "db": "sha256:92b099f10d5180924ffe74e665e6ef80fa14ff4d54f69392dc906e78202e0229",
+  "api": "sha256:109a94e28e623c5f8ed047a94e157358624ddb6072cde954434ee94714878297",
+  "web": "sha256:25831cec2d755fdcf94eb0ea8d8016113717e55bc0ac4d5fbc796e20bca3b44f",
+  "rig": "sha256:ba6024abef3f1babe572f70a2d90a12b87c63246752ff5a7aaedf9ce601a94a0"
+ },
+ "images_origin": "built by run.py from the archive of the commit",
+ "profile": "soak",
+ "has_caps": true,
+ "settings": {
+  "warmup_seconds": 10,
+  "measure_seconds": 60,
+  "repetitions": 5,
+  "search_repetitions": 3,
+  "search_shapes": [
+   "mission",
+   "deep",
+   "wide"
+  ],
+  "history_samples": 100000000,
+  "history_channels": 10,
+  "history_days": 30,
+  "history_queries": 100,
+  "soak_seconds": 28800,
+  "soak_disk_budget_gb": 15
+ },
+ "host": {
+  "processor": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+  "processors": 4,
+  "siblings_of_processor_0": "0,2",
+  "kernel": "6.12.121+deb13-cloud-amd64",
+  "docker": "29.10.2",
+  "available_memory_mb": 5207,
+  "free_disk_gb": 43.3
+ },
+ "started": "2027-01-01T21:42:04Z",
+ "cases": {
+  "TC-00": {
+   "requirements": {},
+   "metrics": {},
+   "details": {
+    "integrity": {
+     "without a fault": {
+      "expected": 952724,
+      "missing": 0,
+      "altered": 0,
+      "reported": 0
+     },
+     "one sample deleted and one altered": {
+      "expected": 952724,
+      "missing": 2,
+      "altered": 1,
+      "reported": 0
+     },
+     "passes": true
+    },
+    "latency": {
+     "median_ms": 1.3,
+     "median_ms_with_200_ms_delay": 201.3,
+     "passes": true
+    },
+    "fault check": {
+     "integrity": {
+      "expected": 2722348,
+      "missing": 405680,
+      "altered": 0,
+      "reported": 405680
+     },
+     "passes": true
+    },
+    "access check": {
+     "open": [
+      "GET /health with no credentials: 200"
+     ],
+     "passes": true
+    },
+    "comparison": {
+     "verdicts": [
+      "worse",
+      "better",
+      "same"
+     ],
+     "passes": true
+    },
+    "trend": {
+     "passes": true
+    },
+    "finished": 1798840314.8985977
+   },
+   "inconclusive": {},
+   "rig": "praxis-qual-rig:11fcf71-a23d19bd07",
+   "began": "2027-01-01T21:48:12Z",
+   "neighbors_busy_percent_of_time": 1.8,
+   "is_disturbed": false
+  },
+  "TC-08": {
+   "requirements": {
+    "DI-02": [
+     0
+    ],
+    "RB-02": [
+     0
+    ]
+   },
+   "metrics": {},
+   "details": {
+    "clock_steps_back": [
+     {
+      "step_seconds": 0.5,
+      "sent": 240,
+      "all_acknowledged": true,
+      "stored": 235,
+      "reported": 5,
+      "lost_without_report": 0,
+      "notices": [
+       "Praxis discarded 5 samples from Device 3500000001 because the channel already had a value at that time"
+      ]
+     },
+     {
+      "step_seconds": 5.0,
+      "sent": 240,
+      "all_acknowledged": true,
+      "stored": 190,
+      "reported": 50,
+      "lost_without_report": 0,
+      "notices": [
+       "Praxis discarded 50 samples from Device 3500000002 because the channel already had a value at that time",
+       "The clock of Device 3500000002 is off by more than 1 second"
+      ]
+     }
+    ],
+    "impossible_times": [
+     {
+      "case": "a clock that is one hour ahead",
+      "impossible_samples_stored": 70,
+      "notices": [
+       "Device 3500000011 sent a timestamp that cannot be right",
+       "The clock of Device 3500000011 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "a clock that starts in 1970",
+      "impossible_samples_stored": 70,
+      "notices": [
+       "Device 3500000012 sent a timestamp that cannot be right",
+       "The clock of Device 3500000012 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "one sample from the year 2200",
+      "impossible_samples_stored": 1,
+      "notices": [
+       "Device 3500000013 sent a timestamp that cannot be right",
+       "The clock of Device 3500000013 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "one sample from 1970",
+      "impossible_samples_stored": 1,
+      "notices": [
+       "Device 3500000014 sent a timestamp that cannot be right",
+       "The clock of Device 3500000014 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     },
+     {
+      "case": "resent samples from the year 2200",
+      "impossible_samples_stored": 70,
+      "notices": [
+       "Device 3500000015 sent a timestamp that cannot be right",
+       "The clock of Device 3500000015 is off by more than 1 second"
+      ],
+      "accepted_without_notice": 0
+     }
+    ],
+    "offset_of_2_seconds": {
+     "case": "a clock that is 2 seconds ahead",
+     "impossible_samples_stored": 0,
+     "notices": [
+      "The clock of Device 3500000016 is off by more than 1 second"
+     ],
+     "accepted_without_notice": 0
+    }
+   },
+   "inconclusive": {},
+   "rig": "praxis-qual-rig:11fcf71-a23d19bd07",
+   "began": "2027-01-01T21:51:56Z",
+   "neighbors_busy_percent_of_time": 5.9,
+   "is_disturbed": true
+  },
+  "TC-01": {
+   "requirements": {
+    "DI-01": [
+     0
+    ],
+    "DI-02": [
+     0
+    ]
+   },
+   "metrics": {
+    "stored_bytes_per_sample": [
+     108.7
+    ]
+   },
+   "details": {
+    "integrity": {
+     "expected": 4777608,
+     "missing": 0,
+     "altered": 0,
+     "reported": 0
+    },
+    "load": {
+     "samples_per_second": 67560,
+     "viewer_ms": {
+      "p50": 12.2,
+      "p99": 22.9,
+      "p99.9": 25.5,
+      "max": 27.1,
+      "count": 27000
+     },
+     "acknowledgement_ms": {
+      "p50": 3.8,
+      "p99": 27.1,
+      "p99.9": 37.4,
+      "max": 68.0,
+      "count": 5400
+     },
+     "command_ms": {
+      "p50": 3.4,
+      "p99": 10.8,
+      "p99.9": 57.6,
+      "max": 57.6,
+      "count": 240
+     },
+     "command_problems": {},
+     "highest_queue_samples": 5448,
+     "device_disconnections": [],
+     "device_errors": [],
+     "viewer_disconnections": 0,
+     "generator_late_frames_percent": 0.0
+    }
+   },
+   "inconclusive": {},
+   "rig": "praxis-qual-rig:11fcf71-a23d19bd07",
+   "began": "2027-01-01T21:53:01Z",
+   "neighbors_busy_percent_of_time": 1.9,
+   "is_disturbed": false
+  },
+  "TC-12": {
+   "requirements": {
+    "DI-01": [
+     0
+    ],
+    "ST-01": [
+     0.0
+    ]
+   },
+   "metrics": {
+    "soak_viewer_p99_ms": [
+     706.6
+    ],
+    "soak_acknowledgement_p99_ms": [
+     403.2
+    ]
+   },
+   "details": {
+    "samples_per_second": 4791,
+    "integrity": {
+     "expected": 137992416,
+     "missing": 0,
+     "altered": 0,
+     "reported": 0
+    },
+    "memory": {
+     "db": {
+      "is_trend": false,
+      "p_value": 0.08173,
+      "growth_percent_of_cap_in_30_days": 6.1,
+      "first_mb": 698.67,
+      "last_mb": 709.21
+     },
+     "api": {
+      "is_trend": false,
+      "p_value": 0.82462,
+      "growth_percent_of_cap_in_30_days": 0.0,
+      "first_mb": 6.56,
+      "last_mb": 6.74
+     }
+    },
+    "restarts": 0,
+    "reconnects": 1888,
+    "load": {
+     "samples_per_second": 4791,
+     "viewer_ms": {
+      "p50": 1.3,
+      "p99": 706.6,
+      "p99.9": 1414.0,
+      "max": 1434.1,
+      "count": 918820
+     },
+     "acknowledgement_ms": {
+      "p50": 3.3,
+      "p99": 403.2,
+      "p99.9": 950.1,
+      "max": 1024.8,
+      "count": 183764
+     },
+     "command_ms": {
+      "p50": 3.1,
+      "p99": 1e+308,
+      "p99.9": 1e+308,
+      "max": 1e+308,
+      "count": 115160
+     },
+     "command_problems": {
+      "409 {\"detail\":\"Device 3000000004: not connected. Nothing was sent.\"}": 1894,
+      "outcome unknown": 2
+     },
+     "highest_queue_samples": 5448,
+     "device_disconnections": [],
+     "device_errors": [],
+     "viewer_disconnections": 0,
+     "generator_late_frames_percent": 0.0
+    }
+   },
+   "inconclusive": {},
+   "rig": "praxis-qual-rig:11fcf71-a23d19bd07",
+   "began": "2027-01-01T21:54:44Z",
+   "neighbors_busy_percent_of_time": 3.0,
+   "is_disturbed": false
+  }
+ },
+ "discarded": [],
+ "metrics": {
+  "stored_bytes_per_sample": [
+   108.7
+  ],
+  "soak_viewer_p99_ms": [
+   706.6
+  ],
+  "soak_acknowledgement_p99_ms": [
+   403.2
+  ]
+ },
+ "verdicts": [
+  {
+   "id": "DI-01",
+   "title": "Praxis stores each acknowledged sample once, unaltered and with its exact time",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04",
+    "TC-07"
+   ],
+   "cases": [
+    {
+     "case": "TC-01",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-12",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "DI-02",
+   "title": "Praxis reports each sample that it discards or never stores",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04",
+    "TC-07",
+    "TC-07D",
+    "TC-07L",
+    "TC-10"
+   ],
+   "cases": [
+    {
+     "case": "TC-08",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    },
+    {
+     "case": "TC-01",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "DI-03",
+   "title": "Acknowledged samples survive a killed API or database",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-07"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-01",
+   "title": "A new value reaches a viewer within 500 milliseconds at the mission profile",
+   "limit": "at most 500",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-03"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-02",
+   "title": "The sustained rate of the scaled mission profile is at least twice the mission rate",
+   "limit": "at least 135120",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-02"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-03",
+   "title": "At the mission profile the API and the database use at most 75% of their processor and memory caps",
+   "limit": "at most 75",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-03"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-04",
+   "title": "A command gets its answer within 2 seconds, at the mission profile and during overload",
+   "limit": "at most 2000",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-03",
+    "TC-04"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-05",
+   "title": "A chart of all stored data of one channel loads within 2 seconds",
+   "limit": "at most 2000",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-06"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-06",
+   "title": "10,000 raw samples of one channel load within 10 seconds",
+   "limit": "at most 10000",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-06"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-07",
+   "title": "Ten viewers can watch at the mission profile within the PF-01 limit",
+   "limit": "at least 10",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-05"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-08",
+   "title": "With 10,000 channels the channel tree loads within 2 seconds",
+   "limit": "at most 2000",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-05"
+   ],
+   "cases": []
+  },
+  {
+   "id": "ST-01",
+   "title": "A steady run causes no restart and no memory trend that uses a quarter of a cap within 30 days",
+   "limit": "at most 25",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-12",
+     "values": [
+      0.0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "ST-02",
+   "title": "After a fault ends, latency returns inside the PF-01 limit within 60 seconds",
+   "limit": "at most 60",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-07",
+    "TC-07D",
+    "TC-07L"
+   ],
+   "cases": []
+  },
+  {
+   "id": "ST-03",
+   "title": "After overload ends, the system recovers within 60 seconds and nobody restarts it",
+   "limit": "at most 60",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": []
+  },
+  {
+   "id": "ST-04",
+   "title": "Overload causes no out of memory kill and no restart",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": []
+  },
+  {
+   "id": "ST-05",
+   "title": "A database that stops storing, and a silent device, raise a critical event within 10 seconds",
+   "limit": "at most 10",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-07",
+    "TC-07D",
+    "TC-07L"
+   ],
+   "cases": []
+  },
+  {
+   "id": "RB-01",
+   "title": "Bad input from one device never restarts the API and never alters the data of another device",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-09"
+   ],
+   "cases": []
+  },
+  {
+   "id": "RB-02",
+   "title": "Praxis rejects or marks a timestamp that cannot be right",
+   "limit": "at most 0",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-08",
+     "values": [
+      0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "RB-03",
+   "title": "A full database disk does not stop the API, and storage resumes without loss",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-07D"
+   ],
+   "cases": []
+  },
+  {
+   "id": "SC-01",
+   "title": "Each private route and socket refuses missing or wrong credentials",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-11"
+   ],
+   "cases": []
+  },
+  {
+   "id": "SC-02",
+   "title": "Command and event records are complete and no application user can delete them",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-10"
+   ],
+   "cases": []
+  },
+  {
+   "id": "SC-03",
+   "title": "The API limits password guesses for one name",
+   "limit": "at most 5",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-11"
+   ],
+   "cases": []
+  }
+ ],
+ "errors": {},
+ "entry_checks": {
+  "device": {
+   "passes": true,
+   "seconds": 14
+  },
+  "simulator": {
+   "passes": true,
+   "seconds": 7
+  },
+  "web-client": {
+   "passes": true,
+   "seconds": 23
+  },
+  "api": {
+   "passes": true,
+   "seconds": 301
+  }
+ },
+ "database_settings": {
+  "checkpoint_completion_target": "0.9",
+  "checkpoint_timeout": "5min",
+  "effective_cache_size": "1920MB",
+  "fsync": "on",
+  "full_page_writes": "on",
+  "maintenance_work_mem": "320MB",
+  "max_connections": "50",
+  "max_locks_per_transaction": "128",
+  "max_parallel_workers": "2",
+  "max_parallel_workers_per_gather": "1",
+  "max_wal_size": "1GB",
+  "max_worker_processes": "21",
+  "min_wal_size": "512MB",
+  "server_version": "17.12 (Ubuntu 17.12-1.pgdg22.04+1)",
+  "shared_buffers": "640MB",
+  "synchronous_commit": "on",
+  "timescaledb.max_background_workers": "16",
+  "wal_buffers": "16MB",
+  "work_mem": "20MB",
+  "timescaledb": "2.32.3"
+ },
+ "ended": "2027-01-02T05:57:58Z",
+ "lowest_available_memory_mb": 3942,
+ "disturbances": []
+}

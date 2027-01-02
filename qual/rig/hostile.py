@@ -162,24 +162,37 @@ def _same_channel(bench: Bench) -> dict[str, Any]:
     return _side_effects(bench, "same channel", healthy, before, details)
 
 
-def _many_days(bench: Bench) -> dict[str, Any]:
-    """One valid frame whose samples lie on many different days. Each day needs a table of its own."""
+def _many_days(bench: Bench, *, in_one_frame: bool) -> dict[str, Any]:
+    """Valid samples on many different days. Each day needs a table of its own, and the recorder stores many frames together."""
+    if not bench.health()["is_storing"]:  # The run before this one stopped the storage.
+        for action in ("kill", "start", "wait_healthy"):
+            ask_host(action, part="api")
     before = ask_host("states")
     healthy = _healthy(bench)
     days = bench.config["fuzz_days"]
     day_ns = 86_400 * 10**9
     first = time.time_ns() // day_ns * day_ns - (days + 10) * day_ns
-    with Probe(bench, FUZZER + 2, live_from=1) as probe:
-        probe.send({"seq": 0, "times": [first + index * day_ns for index in range(days)], "columns": {"fuzz_days": [1] * days}, "channels": {}})
-        waited = probe.wait_for(0, 60, keep_alive=True)
-    return _side_effects(
-        bench, "many days", healthy, before, {"days": days, "acknowledged_after_seconds": round(waited, 1) if waited < math.inf else "never"}
-    )
+    times = [first + index * day_ns for index in range(days)]
+    frames: list[dict[str, Any]] = [{"seq": seq, "time": at, "values": {"fuzz_days": 1}, "channels": {}} for seq, at in enumerate(times)]
+    if in_one_frame:
+        frames = [{"seq": 0, "times": times, "columns": {"fuzz_days": [1] * days}, "channels": {}}]
+    with Probe(bench, FUZZER + 2, live_from=len(frames)) as probe:
+        for frame in frames:
+            probe.send(frame)
+        waited = probe.wait_for(len(frames) - 1, 60, keep_alive=True)
+        errors = probe.errors
+    answer = {"acknowledged_after_seconds": round(waited, 1) if waited < math.inf else "never", "errors": errors[:3]}
+    return _side_effects(bench, f"many days in {len(frames)} frames", healthy, before, {"days": days, **answer})
 
 
 def robustness(bench: Bench) -> CaseResult:
-    """TC-09. The last run comes last on purpose, because it may stop the storage."""
-    runs = {"fuzz": _fuzz(bench), "same_channel": _same_channel(bench), "many_days": _many_days(bench)}
+    """TC-09. The runs with many days come last on purpose, because they may stop the storage."""
+    runs = {
+        "fuzz": _fuzz(bench),
+        "same_channel": _same_channel(bench),
+        "many_days_in_one_frame": _many_days(bench, in_one_frame=True),
+        "many_days_in_many_frames": _many_days(bench, in_one_frame=False),
+    }
     return CaseResult(requirements={"RB-01": [sum(run["side_effects"] for run in runs.values())]}, details=runs)
 
 

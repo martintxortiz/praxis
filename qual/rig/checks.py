@@ -31,6 +31,17 @@ class Integrity:
         return max(0, self.missing - self.reported)
 
 
+def reported_losses(database: Database, device: int, samples_per_frame: int) -> int:
+    # Older commits record only whole frames. A timestamp conflict can discard part of a frame.
+    row = database.execute(
+        """SELECT coalesce(sum(coalesce((to_jsonb(gap)->>'conflicting_samples')::bigint, frames * %s)), 0)
+           FROM telemetry_gap AS gap WHERE device = %s""",
+        (samples_per_frame, str(device)),
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 def check_integrity(database: Database, device: Device, frames_expected: int, frames_sent: int) -> Integrity:
     """Compares each stored row with the row that the device must have sent.
 
@@ -64,9 +75,7 @@ def check_integrity(database: Database, device: Device, frames_expected: int, fr
         total.expected += expected
         total.missing += expected - row[0]
         total.altered += row[1]
-    gap = database.execute("SELECT coalesce(sum(frames), 0) FROM telemetry_gap WHERE device = %s", (str(device.id),)).fetchone()
-    assert gap is not None
-    total.reported = int(gap[0]) * size * device.channels
+    total.reported = reported_losses(database, device.id, size * device.channels)
     return total
 
 

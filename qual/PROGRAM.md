@@ -16,7 +16,7 @@ The program is not a certification. It copies practices from the European space 
 | `run.py` | Runs a campaign. |
 | `compare.py` | Compares two sets of result files. |
 | `rig/` | The load generator, the probes and the checkers. They run in a container without Docker access. |
-| `stack.yml`, `stack-caps.yml`, `stack-disk.yml` | What the test stack changes in `docker-compose.yml`: the images and network, the caps, and the small disk of TC-07D. |
+| `stack.yml`, `stack-caps.yml`, `stack-deployed.yml`, `stack-disk.yml` | What the test stack changes in `docker-compose.yml`: the images and network, the caps, the settings of the deployed database, and the small disk of TC-07D. |
 | `results/` | One folder per campaign. |
 
 ## How to run
@@ -34,7 +34,7 @@ Run each command from the root of the repository. The host needs Docker, git and
 | Measure the noise of this host | `python3 qual/run.py --versus 4b68e39 --ref 4b68e39` |
 | Compare a new commit with an old one | `python3 qual/run.py --versus 4b68e39 --ref HEAD` |
 | Compare result files again | `python3 qual/compare.py --old old-*/results.json --new new-*/results.json --noise noise.json` |
-| Check the types of the rig | `python3 qual/run.py --check` |
+| Check the types and run the offline tests of the rig | `python3 qual/run.py --check` |
 | Prove that the guard removes the stack | `python3 qual/run.py --prove-guard` |
 | Remove what an interrupted run left, and the images of the rig | `python3 qual/run.py --clean` |
 
@@ -142,7 +142,7 @@ These are the known test exceptions:
 
 ### Run without caps
 
-`run.py --deployed` runs TC-02, TC-03, TC-04 and TC-05 with no processor set and no memory cap on the database, the API and the web proxy. The database tunes itself to the whole host. The rig stops when the result differs from the settings in the `[deployed]` section of `config.toml`. Resource use is measured against the whole host. The load generator stays on processors 1 and 3, so it takes time from the server. The numbers are therefore low estimates for the production server. The fixed budget stays the baseline for a comparison of versions.
+`run.py --deployed` runs TC-02, TC-03, TC-04 and TC-05 with no processor set and no memory cap on the database, the API and the web proxy. The database gets the settings of the local deployment from the `[deployed]` section of `config.toml`. Resource use is measured against the whole host. The load generator stays on processors 1 and 3, so it takes time from the server. The numbers are therefore low estimates for the production server. The fixed budget stays the baseline for a comparison of versions.
 
 ## Mission profile
 
@@ -168,7 +168,7 @@ The total is 67,560 samples per second. Five viewers watch 60 channels each. Lat
 | TC-04 overload | Sends two and three times the sustained rate, then half of it. | DI-01, DI-02, PF-04, ST-03, ST-04 |
 | TC-05 scaling | Adds viewers, then channels, until a limit fails. | PF-07, PF-08 |
 | TC-06 history | Loads an aged database and times chart queries and raw queries. | PF-05, PF-06 |
-| TC-07 and TC-07D fault matrix | Kills, freezes, slows, disconnects or fills one part at a time during load. | DI-01, DI-02, DI-03, RB-03, ST-02, ST-05 |
+| TC-07, TC-07D and TC-07L fault matrix | Kills, freezes, slows, disconnects or fills one part at a time during load. | DI-01, DI-02, DI-03, RB-03, ST-02, ST-05 |
 | TC-08 clock faults | Steps a device clock back, sends impossible times and offsets the clock. | DI-02, RB-02 |
 | TC-09 robustness | Sends seeded random input and boundary input next to a healthy device. | RB-01 |
 | TC-10 alarm flood | Switches events fast, sends commands during a database outage and counts the records. | DI-02, SC-02 |
@@ -185,6 +185,7 @@ The faults in TC-07 are these:
 - fill the database disk, then free it. This is TC-07D, because its database runs in a memory file system.
 - stop a device from sending while its connection stays open
 - keep the database away, and then the API, until the device buffer overflows, with a buffer that the test shrinks. While only the database is away, the API still holds the frames that the device drops.
+- keep the database away for 90 seconds at twice the mission rate, so that the queue of the API fills. This is TC-07L. The real library must then deliver the backlog.
 
 ## Method
 
@@ -195,6 +196,8 @@ Each channel sends its sample number as the value. The sample time is the start 
 ### Latency
 
 The time of the newest sample in a frame is the time the frame was due. A viewer subtracts that time from its own clock. A late sender therefore counts as latency, as an operator would see it.
+
+For PF-04 the rig measures the time between the scheduled command and the device answer. A device can answer with success or failure. The rig counts a refusal, an unknown outcome, a malformed reply or a connection failure as an infinite wait in the 99th percentile.
 
 ### Sustained rate
 
@@ -217,13 +220,15 @@ Processor use is the processor time of the database, the API and the web proxy t
 
 A repeated measurement passes when each repetition meets the limit. It fails when none does. It is inconclusive when the repetitions disagree.
 
+`requirements.toml` lists each case that must measure a requirement. A missing measurement makes a pass inconclusive. A failed measurement still counts as a failure. With `--keep`, a rerun replaces the result of that case even if the rerun stops with an error.
+
 ### Other work on the host
 
 The rig reads the processor time of each other container and of the login sessions once a second. It repeats a case with timed limits when that work was busy for more than 5% of the time. The processor time of the neighbors decides this, and the verdict does not. `results.json` lists each discarded attempt with its values under `discarded`. After three disturbed attempts a failed timed limit is inconclusive, and a pass stays a pass.
 
 ### Overload
 
-TC-04 has two parts. The burst is short, so that a perfect system can store its backlog within the 60 seconds of ST-03. Recovery ends when the latency of the steady devices is back under 2 seconds in storage and under the PF-01 limit at a viewer. The flood is long enough to fill the queue of the API. It tests ST-04 and the integrity, and the report states how long the backlog takes.
+TC-04 has two parts. The burst is short, so that a perfect system can store its backlog within the 60 seconds of ST-03. Recovery ends when the latency of the steady devices is back under 2 seconds in storage and under the PF-01 limit at a viewer. The flood is long enough to fill the queue of the API. It tests ST-04 and the integrity, and the report states how long the backlog takes. A perfect system delivers this backlog in 3 minutes. ST-03 fails when the devices still hold a part of it after the 15 minutes of `drain_minutes`, because a backlog that never drains is no recovery.
 
 ### Viewer latency
 
@@ -248,7 +253,11 @@ A sample time is impossible when it lies more than 60 seconds after the server c
 5. Call a metric the same when the medians differ by less than that.
 6. Call it inconclusive in every other case.
 
-Run the campaign again after a change to the API, the database, the web client, the device library, a Compose file or the reference configuration.
+### When to run
+
+The owner of Praxis starts each run and names its commit. A new commit never starts a run, and a campaign never moves to a newer commit.
+
+After a fix, run only the case that covers it, for example `python3 qual/run.py --profile standard --ref <commit> --cases TC-08`. Run the full campaign on a version that is about to go to the production server.
 
 ### Rig self test
 

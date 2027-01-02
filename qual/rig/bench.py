@@ -2,11 +2,16 @@
 
 import gzip
 import http.client
+import itertools
 import json
+import math
 import sys
 import threading
 import time
+import zlib
+from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,6 +25,7 @@ from rig.worker import Worker
 WEB = "web:3000"  # Every device and viewer goes through the web proxy, as in docker-compose.yml.
 SENDER_PROCESSES = 2
 DRAIN_SECONDS = 60.0
+COMMANDS_IN_FLIGHT = 40  # Praxis gives up on a command after some seconds, and four are sent each second.
 
 
 def log(text: str) -> None:
@@ -91,7 +97,29 @@ class CaseResult:
 @dataclass
 class CommandReport:
     times: list[tuple[float, float]] = field(default_factory=list)  # Send time and round trip, in seconds.
-    problems: list[str] = field(default_factory=list)
+    problems: Counter[str] = field(default_factory=Counter)  # How often each problem came.
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def send(self, client: Client, name: str, due: float) -> None:
+        """A command without a device answer stays in the percentile as an infinite wait."""
+        latency = math.inf
+        problem = None
+        try:
+            answer = client.request("POST", f"/commands/{name}", {"value": True})
+            if answer.status == 200:
+                outcome = answer.json()["outcome"]
+                if outcome in ("succeeded", "failed"):
+                    latency = time.time() - due
+                if outcome != "succeeded":
+                    problem = f"outcome {outcome}"
+            else:
+                problem = f"{answer.status} {answer.body[:200].decode(errors='replace')}"
+        except (OSError, http.client.HTTPException, EOFError, zlib.error, ValueError, KeyError, TypeError) as error:
+            problem = str(error)
+        with self._lock:
+            self.times.append((due, latency))
+            if problem is not None:
+                self.problems[problem] += 1
 
 
 @dataclass
@@ -130,7 +158,7 @@ class LoadResult:
             "viewer_ms": summary(self.viewer_latencies()),
             "acknowledgement_ms": summary(self.acknowledgements()),
             "command_ms": summary(self.window(self.commands.times)),
-            "command_problems": self.commands.problems[:5],
+            "command_problems": dict(self.commands.problems.most_common(5)),
             "highest_queue_samples": self.latest_queue(),
             "device_disconnections": self.disconnections()[:5],
             "device_errors": [error for report in self.senders for error in report.errors][:5],
@@ -242,19 +270,14 @@ class Load:
                 pass  # The API is down. The senders and the viewers record that.
 
     def _send_commands(self, names: Sequence[str]) -> None:
-        time.sleep(max(0.0, self.start + 2 - time.time()))
-        count = 0
-        while not self._has_enough_commands.is_set():
-            due = self.start + 2 + count * 0.25
-            time.sleep(max(0.0, due - time.time()))
-            try:
-                answer = self._bench.client.request("POST", f"/commands/{names[count % len(names)]}", {"value": True})
-                if answer.status != 200 or answer.json()["outcome"] != "succeeded":
-                    self._commands.problems.append(f"{answer.status} {answer.body[:200].decode()}")
-            except (OSError, http.client.HTTPException) as error:
-                self._commands.problems.append(str(error))
-            self._commands.times.append((due, time.time() - due))
-            count += 1
+        """Four commands a second. A command does not wait for the answer of the one before."""
+        with ThreadPoolExecutor(COMMANDS_IN_FLIGHT) as pool:
+            for count in itertools.count():
+                due = self.start + 2 + count * 0.25
+                time.sleep(max(0.0, due - time.time()))
+                if self._has_enough_commands.is_set():
+                    return
+                pool.submit(self._commands.send, self._bench.client, names[count % len(names)], due)
 
     def overflowing(self, seconds: float) -> bool:
         """Whether the queue holds more than this many seconds of data."""

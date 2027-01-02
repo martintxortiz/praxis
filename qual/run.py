@@ -40,7 +40,7 @@ NAME: str = CONFIG["project"]["compose_name"]
 NETWORK, RIG, DEVICE, DISK, BUILDER = (f"{NAME}_default", f"{NAME}-rig", f"{NAME}-device", f"{NAME}-disk", f"{NAME}-builder")
 SERVICES = {part: f"{NAME}-{part}-1" for part in ("db", "api", "web")}
 CONTAINERS = SERVICES | {"rig": RIG, "device": DEVICE}
-CASES = ("TC-00", "TC-01", "TC-02", "TC-03", "TC-04", "TC-05", "TC-06", "TC-07", "TC-07D", "TC-08", "TC-09", "TC-10", "TC-11", "TC-12")
+CASES = ("TC-00", "TC-01", "TC-02", "TC-03", "TC-04", "TC-05", "TC-06", "TC-07", "TC-07D", "TC-07L", "TC-08", "TC-09", "TC-10", "TC-11", "TC-12")
 COMPARED_CASES = ("TC-02", "TC-03", "TC-06")
 DEPLOYED_CASES = ("TC-02", "TC-03", "TC-04", "TC-05")
 TIMED_CASES = ("TC-02", "TC-03", "TC-04", "TC-05", "TC-06", "TC-07")  # Load from neighbors would change their numbers.
@@ -413,6 +413,7 @@ class Stack:
             "QUAL_DB_TUNE_MEMORY": f"{reference['database']['memory_mb']}MB",
             "QUAL_DISK_MB": str(CONFIG["faults"]["disk_mb"]),
         }
+        settings |= {f"QUAL_{name.upper()}": value for name, value in CONFIG["deployed"].items()}
         for part, name in (("DB", "database"), ("API", "api"), ("WEB", "web")):
             settings |= {
                 f"QUAL_{part}_IMAGE": version.images[part.lower()],
@@ -422,7 +423,7 @@ class Stack:
         keep = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "USER")}
         self._environment = keep | settings
         files = [version.source / "docker-compose.yml", QUAL / "stack.yml"]
-        files += [QUAL / "stack-caps.yml"] if has_caps else []
+        files += [QUAL / ("stack-caps.yml" if has_caps else "stack-deployed.yml")]
         files += [QUAL / "stack-disk.yml"] if has_small_disk else []
         self._compose = ["compose", "--project-name", NAME, "--project-directory", str(version.source), "--env-file", "/dev/null"]
         self._compose += [argument for file in files for argument in ("--file", str(file))]
@@ -459,7 +460,7 @@ class Stack:
         )  # fmt: skip
 
     def _check_deployed_settings(self) -> None:
-        """timescaledb-tune reads this host, so it must choose what it chose for the local deployment."""
+        """A database with other settings would not have the rating of the deployed one."""
         expected: dict[str, str] = CONFIG["deployed"]
         found = self.database_settings()
         if wrong := {name: found.get(name) for name, value in expected.items() if found.get(name) != value}:
@@ -608,7 +609,7 @@ def run_case(stack: Stack, meter: Meter, case: str, profile: dict[str, Any], kno
     rig.wait()
     copier.join()
     if result is None:
-        raise RuntimeError(f"{case} did not finish. See {log_file}")
+        raise RuntimeError(f"{case} did not finish. The rig ended with code {rig.returncode}. See {log_file.name}")
     return result
 
 
@@ -616,10 +617,10 @@ def run_case(stack: Stack, meter: Meter, case: str, profile: dict[str, Any], kno
 
 _CHECKS = {
     "device": (
-        "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
+        "ghcr.io/astral-sh/uv:0.14.0-python3.13-trixie-slim",
         "cd device && uv sync --locked && uv run python -m unittest discover -s tests && uv run --with mypy==2.5.0 mypy --strict src main.py && uv build",
     ),
-    "simulator": ("ghcr.io/astral-sh/uv:python3.13-bookworm-slim", "cd simulator && uv sync --locked && uv run python -m unittest discover -s tests"),
+    "simulator": ("ghcr.io/astral-sh/uv:0.14.0-python3.13-trixie-slim", "cd simulator && uv sync --locked && uv run python -m unittest discover -s tests"),
     "web-client": ("node:22-bookworm-slim", "cd web-client && npm ci && npm run lint && npm test && npm run build"),
     "api": (
         f"{NAME}-entry:1.92",
@@ -684,8 +685,13 @@ def judge(requirement: dict[str, Any], values: Sequence[float], doubt: str | Non
 def verdicts(cases: dict[str, Any], planned: Sequence[str] = CASES) -> list[dict[str, Any]]:
     found = []
     for requirement in REQUIREMENTS:
+        required = set(requirement["cases"]).intersection(planned)
+        if not required:
+            continue
         rows = []
         for case, result in cases.items():
+            if case not in required:
+                continue
             values = result.get("requirements", {}).get(requirement["id"])
             if values is not None:
                 doubt = result["inconclusive"].get(requirement["id"])
@@ -695,12 +701,10 @@ def verdicts(cases: dict[str, Any], planned: Sequence[str] = CASES) -> list[dict
                     verdict, doubt = "inconclusive", "a neighbor used the processors"
                 rows.append({"case": case, "values": values, "verdict": verdict, "doubt": doubt})
         states = {row["verdict"] for row in rows}
-        expected = set(requirement["cases"]) & set(planned) - {row["case"] for row in rows}
-        if not set(requirement["cases"]) & set(planned):
-            continue
-        overall = "fail" if "fail" in states else "inconclusive" if "inconclusive" in states or expected else "pass"
+        missing = required - {row["case"] for row in rows}
+        overall = "fail" if "fail" in states else "inconclusive" if "inconclusive" in states or missing else "pass"
         limit = f"at most {requirement['max']}" if "max" in requirement else f"at least {requirement['min']}"
-        found.append({"id": requirement["id"], "title": requirement["title"], "limit": limit, "verdict": overall, "missing": sorted(expected), "cases": rows})
+        found.append({"id": requirement["id"], "title": requirement["title"], "limit": limit, "verdict": overall, "missing": sorted(missing), "cases": rows})
     return found
 
 
@@ -713,9 +717,11 @@ def matrix(results: dict[str, Any]) -> str:
         "| Requirement | Case | Measured | Limit | Verdict |", "|---|---|---|---|---|",
     ]  # fmt: skip
     for item in results["verdicts"]:
-        for row in item["cases"] or [{"case": "not run", "values": [], "verdict": "inconclusive", "doubt": None}]:
-            measured = ", ".join(f"{value:g}" for value in row["values"]) + (f" ({row['doubt']})" if row["doubt"] else "")
+        for row in item["cases"]:
+            measured = ", ".join("never" if value > 1e300 else f"{value:g}" for value in row["values"]) + (f" ({row['doubt']})" if row["doubt"] else "")
             lines.append(f"| {item['id']} {item['title']} | {row['case']} | {measured} | {item['limit']} | {row['verdict']} |")
+        for case in item["missing"]:
+            lines.append(f"| {item['id']} {item['title']} | {case} | No measurement | {item['limit']} | inconclusive |")
     return "\n".join(lines) + "\n"
 
 
@@ -736,7 +742,7 @@ def describe_host() -> dict[str, Any]:
     }
 
 
-def campaign(version: Version, profile_name: str, cases: Sequence[str], folder: Path, guard: Guard, *, known: dict[str, Any] | None = None, has_caps: bool = True) -> dict[str, Any]:
+def campaign(version: Version, profile_name: str, cases: Sequence[str], folder: Path, guard: Guard, *, earlier: dict[str, Any] | None = None, has_caps: bool = True) -> dict[str, Any]:
     """Runs the cases, each on a fresh stack, and writes results.json after each one."""
     profile = CONFIG["profile"][profile_name]
     logs = folder / "logs"
@@ -744,15 +750,23 @@ def campaign(version: Version, profile_name: str, cases: Sequence[str], folder: 
     results: dict[str, Any] = {
         "commit": version.commit, "images": version.images, "digests": version.digests(), "images_origin": version.origin,
         "profile": profile_name, "has_caps": has_caps, "settings": profile, "host": describe_host(), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "cases": known or {}, "discarded": [], "metrics": {}, "verdicts": [], "errors": {},
+        "cases": {}, "discarded": [], "metrics": {}, "verdicts": [], "errors": {},
     }  # fmt: skip
+    if earlier:
+        if any(earlier.get(key) != results[key] for key in ("commit", "profile", "settings", "has_caps")):
+            raise ValueError("--keep needs the same commit, profile settings and resource caps as the saved run")
+        results |= {name: earlier[name] for name in ("cases", "discarded", "errors", "entry_checks", "started") if name in earlier}
+    old_disturbances: list[str] = earlier["disturbances"] if earlier else []
     file = folder / "results.json"
     meter = Meter(has_caps=has_caps)
     for case in cases:
         log(f"{case} begins")
         guard.check()
+        results["cases"].pop(case, None)
+        results["errors"].pop(case, None)
         try:
             if case == "TC-00":
+                results.pop("entry_checks", None)
                 results["entry_checks"] = entry_checks(version, logs)
                 if not all(check["passes"] for check in results["entry_checks"].values()):
                     raise RuntimeError("The existing tests fail, so the campaign cannot start")
@@ -768,6 +782,7 @@ def campaign(version: Version, profile_name: str, cases: Sequence[str], folder: 
                     finally:
                         stack.save_logs(logs, case)
                 share = meter.busy_share(begin, time.time())
+                result |= {"rig": version.images["rig"], "began": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(begin))}
                 result |= {"neighbors_busy_percent_of_time": share, "is_disturbed": share > CONFIG["neighbors"]["allowed_percent_of_time"]}
                 if not result["is_disturbed"] or attempt == attempts:
                     results["cases"][case] = result
@@ -775,19 +790,22 @@ def campaign(version: Version, profile_name: str, cases: Sequence[str], folder: 
                 # The load of the neighbors decides this. The verdict of the attempt does not.
                 log(f"{case} runs again, because neighbors were busy for {share}% of the time")
                 results["discarded"].append({"case": case, "neighbors_busy_percent_of_time": share, "requirements": result["requirements"]})
-        except Exception as error:
-            guard.check()
-            results["errors"][case] = str(error)
-            log(f"{case} ERROR: {error}")
-            if case == "TC-00":
+        except (Exception, KeyboardInterrupt) as error:
+            results["errors"][case] = str(error) or type(error).__name__
+            log(f"{case} ERROR: {results['errors'][case]}")
+            if case == "TC-00" or isinstance(error, KeyboardInterrupt):
                 raise
-        results["metrics"] = {name: values for result in results["cases"].values() for name, values in result["metrics"].items()}
-        results["verdicts"] = verdicts(results["cases"], CASES if has_caps else DEPLOYED_CASES)
-        results["ended"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        results["lowest_available_memory_mb"] = guard.lowest_memory_mb
-        results["disturbances"] = guard.disturbances
-        # JSON has no infinity. A value that never came is written as a very high number.
-        file.write_text(json.dumps(json.loads(json.dumps(results), parse_constant=lambda _: 1e308), indent=1))
+            guard.check()
+        finally:
+            # A stopped rerun must also replace the previous verdict on disk.
+            results["metrics"] = {name: values for result in results["cases"].values() for name, values in result["metrics"].items()}
+            results["verdicts"] = verdicts(results["cases"], CASES if has_caps else DEPLOYED_CASES)
+            results["ended"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            results["lowest_available_memory_mb"] = guard.lowest_memory_mb
+            results["disturbances"] = old_disturbances + guard.disturbances
+            # JSON has no infinity. A value that never came is written as a very high number.
+            file.write_text(json.dumps(json.loads(json.dumps(results), parse_constant=lambda _: 1e308), indent=1))
+            (folder / "matrix.md").write_text(matrix(results))
     return results
 
 
@@ -814,10 +832,10 @@ def versus(old: Version, new: Version, runs: int, folder: Path, guard: Guard) ->
 
 
 def static_check(version: Version) -> None:
-    """mypy --strict over run.py, compare.py and the rig."""
-    command = "uv sync --locked --project rig -q && python -m mypy --strict run.py compare.py && python -m mypy --strict -p rig"
+    """Check the types and run the offline tests before a campaign."""
+    command = "uv sync --locked --project rig -q && python -m mypy --strict run.py compare.py test_qual.py rig && python -m unittest test_qual"
     docker("run", "--rm", "--name", f"{NAME}-check", *limits("load"), version.images["rig"], "sh", "-c", command)
-    log("mypy --strict finds no problem")
+    log("The type checks and offline tests passed")
 
 
 def result_folder(name: str) -> Path:
@@ -835,7 +853,7 @@ def main() -> None:
     parser.add_argument("--versus", metavar="REF", help="compare --ref with this older commit")
     parser.add_argument("--runs", type=int, default=5, help="runs per version in a comparison")
     parser.add_argument("--keep", action="store_true", help="keep the cases of an earlier run in the same result folder")
-    parser.add_argument("--check", action="store_true", help="run mypy over this program")
+    parser.add_argument("--check", action="store_true", help="check the types and run the offline tests")
     parser.add_argument("--prove-guard", action="store_true", help="start a stack with a memory limit that this host already exceeds")
     parser.add_argument("--clean", action="store_true", help="remove everything that an interrupted campaign left behind, and its images")
     arguments = parser.parse_args()
@@ -868,10 +886,9 @@ def main() -> None:
                 profile = arguments.profile or "standard"
                 cases = [case for case in arguments.cases if case in DEPLOYED_CASES or not arguments.deployed]
                 folder = result_folder(version.short + "-deployed" * arguments.deployed + "-smoke" * (profile == "smoke"))
-                earlier = folder / "results.json"
-                known = json.loads(earlier.read_text())["cases"] if arguments.keep and earlier.exists() else None
-                results = campaign(version, profile, cases, folder, guard, known=known, has_caps=not arguments.deployed)
-                (folder / "matrix.md").write_text(matrix(results))
+                file = folder / "results.json"
+                earlier = json.loads(file.read_text()) if arguments.keep and file.exists() else None
+                results = campaign(version, profile, cases, folder, guard, earlier=earlier, has_caps=not arguments.deployed)
                 print(matrix(results))
             if arguments.prove_guard:
                 prove_guard(version)

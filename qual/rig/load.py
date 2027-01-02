@@ -78,7 +78,7 @@ class Sender:
         while True:
             try:
                 live_from = self._due + 1
-                async with connect(f"{self._url}&live_from={live_from}", additional_headers=self._headers, compression=None) as socket:
+                async with connect(f"{self._url}&live_from={live_from}", additional_headers=self._headers, compression=None, ping_interval=5, ping_timeout=5) as socket:  # As the library does.
                     self.report.connections += 1
                     await self._exchange(socket)
             except (OSError, WebSocketException, TimeoutError) as error:

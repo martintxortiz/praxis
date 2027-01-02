@@ -43,7 +43,7 @@ wait_minutes = 30 # Then it starts anyway.
 allowed_percent_of_time = 5 # The rig repeats a case when the neighbors were busy for longer than this.
 attempts = 3
 
-[deployed] # The settings that timescaledb-tune chose for the local deployment. A run with --deployed must get the same.
+[deployed] # The settings of the database in the local deployment. A run with --deployed sets the same.
 shared_buffers = "4794888kB"
 work_mem = "29975kB"
 max_wal_size = "1GB"
@@ -88,6 +88,7 @@ samples_per_frame = 1
 [overload] # TC-04 runs each phase at two times and then at three times the sustained rate.
 burst_seconds = 5 # A perfect system stores this backlog in 30 seconds, half of the 60 seconds that ST-03 allows.
 flood_seconds = 30 # Long enough to fill the queue of the API.
+drain_minutes = 15 # How long the rig waits until the devices have delivered their backlog.
 
 [scaling] # The steps of TC-05.
 viewers = [5, 10, 20, 40, 80, 160]
@@ -108,6 +109,9 @@ slow = 60
 cut = 30
 silent = 20
 disk_full = 30
+long_outage = 90 # TC-07L. At this load the queue of the API is full after about a minute.
+long_observe = 600 # A perfect system delivers the backlog within a minute.
+long_factor = 2 # The part of the mission rate in TC-07L. This is about a third of the sustained rate.
 disk_factor = 0.2 # The part of the mission rate in the disk full test, so that the small disk holds the run.
 disk_mb = 1200 # The memory file system of the disk full test.
 small_buffer_bytes = 3_000_000 # The library has 100,000,000. The overflow test shrinks it.

@@ -18,6 +18,7 @@ CASES: dict[str, Callable[[Bench], CaseResult]] = {
     "TC-06": performance.history,
     "TC-07": faults.fault_matrix,
     "TC-07D": faults.disk_full,
+    "TC-07L": faults.long_outage,
     "TC-08": faults.clocks,
     "TC-09": hostile.robustness,
     "TC-10": faults.alarm_flood,

@@ -1,0 +1,658 @@
+{
+ "commit": "4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+ "images": {
+  "db": "praxis-qual-db:4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+  "api": "praxis-qual-api:4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+  "web": "praxis-qual-web:4b68e390310b41331c7f1687cb41a8b1d1d6c909",
+  "rig": "praxis-qual-rig:4b68e39-7c27db1ffc"
+ },
+ "digests": {
+  "db": "sha256:481cabccda575829f847b625845eefa315ab24e2cf60f101b257b7258357c5f0",
+  "api": "sha256:b9dca2f1907d7dd2a616d535203c52860235ca849e51259cc0db5b195bd74bcc",
+  "web": "sha256:5a525cac5561d7ac5f43c852b0fec62fad13620a09f0638fb0cfe4e1cb760552",
+  "rig": "sha256:9bbe190d0b8e072c6f993721c4d03ace82f315df7dac5e4c51268f002a0c2670"
+ },
+ "images_origin": "built by the local deployment",
+ "profile": "smoke",
+ "has_caps": false,
+ "settings": {
+  "warmup_seconds": 3,
+  "measure_seconds": 10,
+  "repetitions": 1,
+  "search_repetitions": 1,
+  "search_shapes": [
+   "mission",
+   "deep",
+   "wide"
+  ],
+  "history_samples": 1000000,
+  "history_channels": 10,
+  "history_days": 3,
+  "history_queries": 100,
+  "soak_seconds": 120,
+  "soak_disk_budget_gb": 2
+ },
+ "host": {
+  "processor": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+  "processors": 4,
+  "siblings_of_processor_0": "0,2",
+  "kernel": "6.12.121+deb13-cloud-amd64",
+  "docker": "29.10.2",
+  "available_memory_mb": 5569,
+  "free_disk_gb": 48.6
+ },
+ "started": "2026-12-31T10:35:58Z",
+ "cases": {
+  "TC-03": {
+   "requirements": {
+    "PF-01": [
+     24.4
+    ],
+    "PF-03": [
+     7.6
+    ],
+    "PF-04": [
+     10.0
+    ]
+   },
+   "metrics": {
+    "viewer_p50_ms": [
+     12.6
+    ],
+    "viewer_p99_ms": [
+     24.4
+    ],
+    "viewer_p99.9_ms": [
+     26.0
+    ],
+    "viewer_max_ms": [
+     26.8
+    ],
+    "acknowledgement_p50_ms": [
+     5.1
+    ],
+    "acknowledgement_p99_ms": [
+     41.0
+    ],
+    "acknowledgement_p99.9_ms": [
+     60.1
+    ],
+    "acknowledgement_max_ms": [
+     60.1
+    ],
+    "command_p50_ms": [
+     2.7
+    ],
+    "command_p99_ms": [
+     10.0
+    ],
+    "command_p99.9_ms": [
+     10.0
+    ],
+    "command_max_ms": [
+     10.0
+    ],
+    "cpu_percent": [
+     7.6
+    ],
+    "db_memory_mb": [
+     259.6
+    ],
+    "api_memory_mb": [
+     45.6
+    ]
+   },
+   "details": {
+    "repetitions": [
+     {
+      "samples_per_second": 67560,
+      "viewer_ms": {
+       "p50": 12.6,
+       "p99": 24.4,
+       "p99.9": 26.0,
+       "max": 26.8,
+       "count": 4500
+      },
+      "acknowledgement_ms": {
+       "p50": 5.1,
+       "p99": 41.0,
+       "p99.9": 60.1,
+       "max": 60.1,
+       "count": 900
+      },
+      "command_ms": {
+       "p50": 2.7,
+       "p99": 10.0,
+       "p99.9": 10.0,
+       "max": 10.0,
+       "count": 40
+      },
+      "command_problems": {},
+      "highest_queue_samples": 320,
+      "device_disconnections": [],
+      "device_errors": [],
+      "viewer_disconnections": 0,
+      "generator_late_frames_percent": 0.0,
+      "usage": {
+       "cpu_percent": 7.6,
+       "cpu_percent_of_one_processor": {
+        "rig": 6.7,
+        "api": 5.2,
+        "db": 22.6,
+        "web": 2.4
+       },
+       "rig_cpu_percent": 3.3,
+       "memory_mb": {
+        "rig": 86.8,
+        "api": 45.6,
+        "db": 259.6,
+        "web": 13.5
+       },
+       "memory_percent": {
+        "db": 1.7,
+        "api": 0.3,
+        "web": 0.1
+       },
+       "other_processes_cpu_percent_of_host": 55.7,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     }
+    ]
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 91.1,
+   "is_disturbed": true
+  },
+  "TC-05": {
+   "requirements": {
+    "PF-07": [
+     160
+    ],
+    "PF-08": [
+     80.3
+    ]
+   },
+   "metrics": {
+    "viewers_within_latency_limit": [
+     160
+    ],
+    "tree_load_p99_ms_at_10000_channels": [
+     80.3
+    ]
+   },
+   "details": {
+    "viewers": [
+     {
+      "viewers": 5,
+      "viewer_ms": {
+       "p50": 12.5,
+       "p99": 24.7,
+       "p99.9": 27.8,
+       "max": 29.6,
+       "count": 4500
+      },
+      "usage": {
+       "cpu_percent": 7.7,
+       "cpu_percent_of_one_processor": {
+        "rig": 6.9,
+        "api": 5.3,
+        "db": 23.2,
+        "web": 2.4
+       },
+       "rig_cpu_percent": 3.5,
+       "memory_mb": {
+        "rig": 102.6,
+        "api": 45.1,
+        "db": 250.3,
+        "web": 15.0
+       },
+       "memory_percent": {
+        "db": 1.7,
+        "api": 0.3,
+        "web": 0.1
+       },
+       "other_processes_cpu_percent_of_host": 55.7,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 10,
+      "viewer_ms": {
+       "p50": 12.3,
+       "p99": 24.4,
+       "p99.9": 27.1,
+       "max": 30.1,
+       "count": 9000
+      },
+      "usage": {
+       "cpu_percent": 7.2,
+       "cpu_percent_of_one_processor": {
+        "rig": 9.0,
+        "api": 6.2,
+        "db": 19.9,
+        "web": 2.8
+       },
+       "rig_cpu_percent": 4.5,
+       "memory_mb": {
+        "rig": 104.8,
+        "api": 47.3,
+        "db": 258.3,
+        "web": 17.1
+       },
+       "memory_percent": {
+        "db": 1.7,
+        "api": 0.3,
+        "web": 0.1
+       },
+       "other_processes_cpu_percent_of_host": 49.9,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 20,
+      "viewer_ms": {
+       "p50": 12.4,
+       "p99": 23.7,
+       "p99.9": 26.4,
+       "max": 28.9,
+       "count": 18000
+      },
+      "usage": {
+       "cpu_percent": 7.3,
+       "cpu_percent_of_one_processor": {
+        "rig": 12.8,
+        "api": 8.1,
+        "db": 17.6,
+        "web": 3.6
+       },
+       "rig_cpu_percent": 6.4,
+       "memory_mb": {
+        "rig": 110.7,
+        "api": 50.6,
+        "db": 261.6,
+        "web": 17.9
+       },
+       "memory_percent": {
+        "db": 1.7,
+        "api": 0.3,
+        "web": 0.1
+       },
+       "other_processes_cpu_percent_of_host": 23.3,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 40,
+      "viewer_ms": {
+       "p50": 12.4,
+       "p99": 23.4,
+       "p99.9": 25.5,
+       "max": 27.5,
+       "count": 36000
+      },
+      "usage": {
+       "cpu_percent": 8.5,
+       "cpu_percent_of_one_processor": {
+        "rig": 18.9,
+        "api": 11.9,
+        "db": 16.8,
+        "web": 5.3
+       },
+       "rig_cpu_percent": 9.4,
+       "memory_mb": {
+        "rig": 121.2,
+        "api": 56.2,
+        "db": 267.2,
+        "web": 22.7
+       },
+       "memory_percent": {
+        "db": 1.8,
+        "api": 0.4,
+        "web": 0.2
+       },
+       "other_processes_cpu_percent_of_host": 8.9,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 80,
+      "viewer_ms": {
+       "p50": 13.3,
+       "p99": 26.4,
+       "p99.9": 36.6,
+       "max": 42.9,
+       "count": 72000
+      },
+      "usage": {
+       "cpu_percent": 11.5,
+       "cpu_percent_of_one_processor": {
+        "rig": 33.3,
+        "api": 19.8,
+        "db": 17.5,
+        "web": 8.6
+       },
+       "rig_cpu_percent": 16.6,
+       "memory_mb": {
+        "rig": 140.4,
+        "api": 68.0,
+        "db": 268.0,
+        "web": 29.2
+       },
+       "memory_percent": {
+        "db": 1.8,
+        "api": 0.5,
+        "web": 0.2
+       },
+       "other_processes_cpu_percent_of_host": 18.0,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     },
+     {
+      "viewers": 160,
+      "viewer_ms": {
+       "p50": 14.6,
+       "p99": 32.6,
+       "p99.9": 47.5,
+       "max": 54.4,
+       "count": 144000
+      },
+      "usage": {
+       "cpu_percent": 16.6,
+       "cpu_percent_of_one_processor": {
+        "rig": 58.8,
+        "api": 33.9,
+        "db": 18.5,
+        "web": 14.0
+       },
+       "rig_cpu_percent": 29.4,
+       "memory_mb": {
+        "rig": 182.7,
+        "api": 92.2,
+        "db": 262.6,
+        "web": 38.9
+       },
+       "memory_percent": {
+        "db": 1.8,
+        "api": 0.6,
+        "web": 0.3
+       },
+       "other_processes_cpu_percent_of_host": 14.7,
+       "stolen_cpu_percent_of_host": 0.0
+      }
+     }
+    ],
+    "trees": [
+     {
+      "channels": 1000,
+      "tree_ms": {
+       "p50": 6.6,
+       "p99": 8.3,
+       "p99.9": 8.3,
+       "max": 8.3,
+       "count": 50
+      },
+      "bytes": 447061
+     },
+     {
+      "channels": 10000,
+      "tree_ms": {
+       "p50": 45.4,
+       "p99": 80.3,
+       "p99.9": 80.3,
+       "max": 80.3,
+       "count": 50
+      },
+      "bytes": 3489706
+     },
+     {
+      "channels": 20000,
+      "tree_ms": {
+       "p50": 88.5,
+       "p99": 126.7,
+       "p99.9": 126.7,
+       "max": 126.7,
+       "count": 50
+      },
+      "bytes": 6890430
+     },
+     {
+      "channels": 50000,
+      "tree_ms": {
+       "p50": 244.3,
+       "p99": 298.2,
+       "p99.9": 298.2,
+       "max": 298.2,
+       "count": 50
+      },
+      "bytes": 17092602
+     }
+    ]
+   },
+   "inconclusive": {},
+   "neighbors_busy_percent_of_time": 52.1,
+   "is_disturbed": true
+  }
+ },
+ "discarded": [],
+ "metrics": {
+  "viewer_p50_ms": [
+   12.6
+  ],
+  "viewer_p99_ms": [
+   24.4
+  ],
+  "viewer_p99.9_ms": [
+   26.0
+  ],
+  "viewer_max_ms": [
+   26.8
+  ],
+  "acknowledgement_p50_ms": [
+   5.1
+  ],
+  "acknowledgement_p99_ms": [
+   41.0
+  ],
+  "acknowledgement_p99.9_ms": [
+   60.1
+  ],
+  "acknowledgement_max_ms": [
+   60.1
+  ],
+  "command_p50_ms": [
+   2.7
+  ],
+  "command_p99_ms": [
+   10.0
+  ],
+  "command_p99.9_ms": [
+   10.0
+  ],
+  "command_max_ms": [
+   10.0
+  ],
+  "cpu_percent": [
+   7.6
+  ],
+  "db_memory_mb": [
+   259.6
+  ],
+  "api_memory_mb": [
+   45.6
+  ],
+  "viewers_within_latency_limit": [
+   160
+  ],
+  "tree_load_p99_ms_at_10000_channels": [
+   80.3
+  ]
+ },
+ "verdicts": [
+  {
+   "id": "DI-01",
+   "title": "Praxis stores each acknowledged sample once, unaltered and with its exact time",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": []
+  },
+  {
+   "id": "DI-02",
+   "title": "Praxis reports each sample that it discards or never stores",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-01",
+   "title": "A new value reaches a viewer within 500 milliseconds at the mission profile",
+   "limit": "at most 500",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-03",
+     "values": [
+      24.4
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-02",
+   "title": "The sustained rate of the scaled mission profile is at least twice the mission rate",
+   "limit": "at least 135120",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-02"
+   ],
+   "cases": []
+  },
+  {
+   "id": "PF-03",
+   "title": "At the mission profile the API and the database use at most 75% of their processor and memory caps",
+   "limit": "at most 75",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-03",
+     "values": [
+      7.6
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-04",
+   "title": "A command gets its answer within 2 seconds, at the mission profile and during overload",
+   "limit": "at most 2000",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": [
+    {
+     "case": "TC-03",
+     "values": [
+      10.0
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-07",
+   "title": "Ten viewers can watch at the mission profile within the PF-01 limit",
+   "limit": "at least 10",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-05",
+     "values": [
+      160
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "PF-08",
+   "title": "With 10,000 channels the channel tree loads within 2 seconds",
+   "limit": "at most 2000",
+   "verdict": "pass",
+   "missing": [],
+   "cases": [
+    {
+     "case": "TC-05",
+     "values": [
+      80.3
+     ],
+     "verdict": "pass",
+     "doubt": null
+    }
+   ]
+  },
+  {
+   "id": "ST-03",
+   "title": "After overload ends, the system recovers within 60 seconds and nobody restarts it",
+   "limit": "at most 60",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": []
+  },
+  {
+   "id": "ST-04",
+   "title": "Overload causes no out of memory kill and no restart",
+   "limit": "at most 0",
+   "verdict": "inconclusive",
+   "missing": [
+    "TC-04"
+   ],
+   "cases": []
+  }
+ ],
+ "errors": {},
+ "database_settings": {
+  "checkpoint_completion_target": "0.9",
+  "checkpoint_timeout": "5min",
+  "effective_cache_size": "11240MB",
+  "fsync": "on",
+  "full_page_writes": "on",
+  "maintenance_work_mem": "1873MB",
+  "max_connections": "100",
+  "max_locks_per_transaction": "256",
+  "max_parallel_workers": "4",
+  "max_parallel_workers_per_gather": "2",
+  "max_wal_size": "1GB",
+  "max_worker_processes": "23",
+  "min_wal_size": "512MB",
+  "server_version": "17.12 (Ubuntu 17.12-1.pgdg22.04+1)",
+  "shared_buffers": "4794888kB",
+  "synchronous_commit": "on",
+  "timescaledb.max_background_workers": "16",
+  "wal_buffers": "16MB",
+  "work_mem": "29975kB",
+  "timescaledb": "2.32.3"
+ },
+ "ended": "2026-12-31T10:39:30Z",
+ "lowest_available_memory_mb": 4316,
+ "disturbances": [
+  "2026-12-31T10:36:04Z audit-db started",
+  "2026-12-31T10:36:06Z audit-build started"
+ ]
+}

@@ -18,7 +18,7 @@ title = "Praxis reports each sample that it discards or never stores"
 metric = "samples_lost_without_report"
 max = 0
 source = "2003 Northeast blackout, a failure that nobody was told about"
-cases = ["TC-01", "TC-04", "TC-07", "TC-08", "TC-10"]
+cases = ["TC-01", "TC-04", "TC-07", "TC-07D", "TC-07L", "TC-08", "TC-10"]
 
 [[requirement]]
 id = "DI-03"
@@ -107,7 +107,7 @@ title = "After a fault ends, latency returns inside the PF-01 limit within 60 se
 metric = "fault_recovery_seconds"
 max = 60
 source = "Principles of chaos engineering, return to steady state"
-cases = ["TC-07"]
+cases = ["TC-07", "TC-07D", "TC-07L"]
 
 [[requirement]]
 id = "ST-03"
@@ -131,7 +131,7 @@ title = "A database that stops storing, and a silent device, raise a critical ev
 metric = "fault_announcement_seconds"
 max = 10
 source = "2003 Northeast blackout"
-cases = ["TC-07"]
+cases = ["TC-07", "TC-07D", "TC-07L"]
 
 [[requirement]]
 id = "RB-01"
@@ -155,7 +155,7 @@ title = "A full database disk does not stop the API, and storage resumes without
 metric = "samples_lost_after_disk_full"
 max = 0
 source = "ECSS-E-ST-40C 5.6.3.1, isolate and reduce the effect of errors"
-cases = ["TC-07"]
+cases = ["TC-07D"]
 
 [[requirement]]
 id = "SC-01"

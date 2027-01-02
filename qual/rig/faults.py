@@ -1,7 +1,9 @@
 """TC-07, TC-08 and TC-10: faults of one part, wrong clocks and floods of events."""
 
+import http.client
 import json
 import math
+import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +12,7 @@ from typing import Any
 
 from rig import viewer
 from rig.bench import Bench, CaseResult, Client, Load, ask_host, log, sleep_until
-from rig.checks import Integrity, check_integrity, summary
+from rig.checks import Integrity, check_integrity, reported_losses, summary
 from rig.mission import mission, starting_at, watched
 from rig.probe import Probe
 from rig.worker import Worker
@@ -149,6 +151,42 @@ def fault_matrix(bench: Bench) -> CaseResult:
     )
 
 
+def long_outage(bench: Bench) -> CaseResult:
+    """TC-07L. The database is away until the queue of the API is full. The real device library then delivers the backlog."""
+    faults = bench.config["faults"]
+    queue: list[tuple[float, int | None]] = []
+    is_done = threading.Event()
+    start = time.time()
+
+    def watch_queue() -> None:
+        while not is_done.wait(5):
+            try:
+                queue.append((round(time.time() - start), bench.health()["queued_samples"]))
+            except (OSError, http.client.HTTPException, ValueError):
+                queue.append((round(time.time() - start), None))
+
+    watcher = threading.Thread(target=watch_queue, daemon=True)
+    watcher.start()
+    try:
+        run = run_fault(
+            bench, "long outage", _host("kill", "db"), faults["long_outage"], _host("start", "db"),
+            announcement=NOT_STORING, observe=faults["long_observe"], factor=faults["long_factor"],
+        )  # fmt: skip
+    finally:
+        is_done.set()
+        watcher.join()
+    unconfirmed = sum(item["unconfirmed"] for item in run["library"])
+    return CaseResult(
+        requirements={
+            "DI-02": [_unreported(run)],
+            "ST-02": [run["recovery_seconds"]],
+            "ST-05": [_seconds(run["announcement_seconds"])],
+        },
+        details={"long outage": run, "queue": queue, "frames_undelivered_at_the_end": unconfirmed},
+        inconclusive={"DI-02": f"{unconfirmed} frames still waited in the devices when the rig stopped them"} if unconfirmed else {},
+    )
+
+
 def disk_full(bench: Bench) -> CaseResult:
     """The part of TC-07 that fills the disk of the database. run.py gives this database a memory file system."""
     faults = bench.config["faults"]
@@ -199,14 +237,15 @@ def _clock_back(bench: Bench, device: int, step_seconds: float) -> dict[str, Any
     time.sleep(2)
     with bench.database() as database:
         row = database.execute("SELECT count(*) FROM sample WHERE channel = %s", (channel,)).fetchone()
-        gap = database.execute("SELECT coalesce(sum(frames), 0) FROM telemetry_gap WHERE device = %s", (str(device),)).fetchone()
-    assert row is not None and gap is not None
+        reported = reported_losses(database, device, 1)
+    assert row is not None
     return {
         "step_seconds": step_seconds,
         "sent": sent,
         "all_acknowledged": waited < math.inf,
         "stored": row[0],
-        "lost_without_report": max(0, sent - row[0] - int(gap[0])),
+        "reported": reported,
+        "lost_without_report": max(0, sent - row[0] - reported),
         "notices": _notices(bench, device) + errors,
     }
 
