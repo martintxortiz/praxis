@@ -7,6 +7,7 @@ coverage/
 npm-debug.log*
 
 target/
+.praxis-journal/
 
 .venv/
 venv/

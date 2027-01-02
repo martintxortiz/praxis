@@ -8,45 +8,28 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use sqlx::{Connection, PgConnection, Postgres, Transaction};
-use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
-    time,
-};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
+use tokio::time;
+
+mod queue;
+use queue::{Batch, Message, Queue, Queued};
 
 use crate::{
     App, Shared, db,
-    hub::DeviceLink,
-    lock, nodes,
+    events::Event,
+    hub::{self, DeviceLink},
+    journal, lock, nodes,
     protocol::{ChannelDefinition, ChannelKey, Commands, DeviceId, Frame, Value, sample_time},
     rules::{DataType, Level},
     tree,
 };
 
-const MAX_QUEUED_BYTES: usize = 250_000_000;
-const BATCH_SAMPLES: usize = 20_000;
 const RETRY: Duration = Duration::from_secs(1);
 const STUCK: Duration = Duration::from_secs(5);
-
-enum Message {
-    Frame(Frame),
-    Commands(Commands),
-}
-
-struct Queued {
-    link: Arc<DeviceLink>,
-    message: Message,
-    _space: Option<OwnedSemaphorePermit>,
-}
-
-impl Queued {
-    fn samples(&self) -> usize {
-        match &self.message {
-            Message::Frame(frame) => frame.samples(),
-            Message::Commands(_) => 0,
-        }
-    }
-}
+const MAX_CACHED_CHANNELS: usize = 65_536;
+const MAX_CACHED_DEVICES: usize = 16_384;
+// Discards of one device with less time than this between them share one warning.
+const EPISODE_GAP: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct Status {
@@ -54,26 +37,31 @@ struct Status {
     storing_since: Option<Instant>,
 }
 
+#[derive(Default)]
 pub struct Recorder {
-    queue: mpsc::UnboundedSender<Queued>,
-    space: Arc<Semaphore>,
+    queue: Queue,
     queued_samples: AtomicUsize,
     status: Mutex<Status>,
     has_smaller_tree: AtomicBool,
+    is_unreachable: AtomicBool,
 }
 
 impl Recorder {
-    pub fn new() -> (Self, Queue) {
-        let (queue, messages) = mpsc::unbounded_channel();
-        let space = Arc::new(Semaphore::new(MAX_QUEUED_BYTES));
-        let recorder =
-            Self { queue, space, queued_samples: AtomicUsize::new(0), status: Mutex::default(), has_smaller_tree: AtomicBool::new(false) };
-        (recorder, Queue(messages))
-    }
-
     pub fn is_storing(&self) -> bool {
         let status = lock(&self.status);
-        !status.has_failed && status.storing_since.is_none_or(|since| since.elapsed() < STUCK)
+        !self.is_unreachable.load(Ordering::Relaxed)
+            && !status.has_failed
+            && status.storing_since.is_none_or(|since| since.elapsed() < STUCK)
+    }
+
+    // Without telemetry no write can fail, so an idle API has to ask whether the database is there.
+    // Under load only the writes decide, or a slow answer here would raise a false alert.
+    pub async fn check_database(&self, pool: &PgPool) {
+        if self.queued_samples() > 0 && !self.is_unreachable.load(Ordering::Relaxed) {
+            return;
+        }
+        let answer = db::limit(STUCK, sqlx::query("SELECT 1").execute(pool)).await;
+        self.is_unreachable.store(answer.is_err(), Ordering::Relaxed);
     }
 
     pub fn queued_samples(&self) -> usize {
@@ -84,58 +72,24 @@ impl Recorder {
         self.has_smaller_tree.store(true, Ordering::Relaxed);
     }
 
-    pub fn has_caught_up(&self) -> bool {
-        self.space.available_permits() > MAX_QUEUED_BYTES / 2
+    pub fn add_commands(&self, link: &Arc<DeviceLink>, commands: Commands) -> std::io::Result<()> {
+        self.queue.push(link, Message::Commands(commands))
     }
 
-    pub fn try_add(&self, link: &Arc<DeviceLink>, frame: Frame) -> bool {
-        self.try_push(link, Message::Frame(frame))
-    }
-
-    pub fn try_add_commands(&self, link: &Arc<DeviceLink>, commands: Commands) -> bool {
-        self.try_push(link, Message::Commands(commands))
-    }
-
-    pub async fn add(&self, link: &Arc<DeviceLink>, frame: Frame) {
-        let message = Message::Frame(frame);
-        let space = Arc::clone(&self.space).acquire_many_owned(size(&message)).await.ok();
-        self.push(link, message, space);
-    }
-
-    fn try_push(&self, link: &Arc<DeviceLink>, message: Message) -> bool {
-        let Ok(space) = Arc::clone(&self.space).try_acquire_many_owned(size(&message)) else { return false };
-        self.push(link, message, Some(space));
-        true
-    }
-
-    fn push(&self, link: &Arc<DeviceLink>, message: Message, space: Option<OwnedSemaphorePermit>) {
-        let queued = Queued { link: Arc::clone(link), message, _space: space };
-        self.queued_samples.fetch_add(queued.samples(), Ordering::Relaxed);
-        if self.queue.send(queued).is_err() {
-            tracing::error!("Lost a frame, because the API is stopping");
+    pub fn add(&self, link: &Arc<DeviceLink>, frame: Frame) -> std::io::Result<()> {
+        let samples = frame.samples();
+        self.queued_samples.fetch_add(samples, Ordering::Relaxed);
+        if let Err(error) = self.queue.push(link, Message::Frame(frame)) {
+            self.queued_samples.fetch_sub(samples, Ordering::Relaxed);
+            return Err(error);
         }
+        Ok(())
     }
 }
-
-fn size(message: &Message) -> u32 {
-    let content: usize = match message {
-        Message::Frame(frame) => {
-            let columns = frame.values.iter().map(|(key, values)| {
-                let texts: usize = values.iter().filter_map(Value::text).map(str::len).sum();
-                150 + key.as_str().len() + size_of_val(values.as_slice()) + texts
-            });
-            columns.sum::<usize>() + size_of_val(frame.times.as_slice()) + frame.channels.len() * 800
-        }
-        Message::Commands(commands) => commands.keys().map(|key| 150 + key.as_str().len()).sum(),
-    };
-    let bytes = 500 + content;
-    u32::try_from(bytes.min(MAX_QUEUED_BYTES)).unwrap_or(u32::MAX)
-}
-
-pub struct Queue(mpsc::UnboundedReceiver<Queued>);
 
 struct Progress {
     seq: i64,
+    complete: i64,
     time: Option<DateTime<Utc>>,
     is_new: bool,
 }
@@ -145,13 +99,25 @@ struct Gap {
     session: String,
     first_seq: i64,
     frames: i64,
+    conflicting_samples: Option<i64>,
+    refused: usize,
     after: Option<DateTime<Utc>>,
     before: DateTime<Utc>,
 }
 
+// A clock that steps back collides with stored samples in many transactions.
+#[derive(Clone)]
+struct Episode {
+    warning: Event,
+    samples: i64,
+    last: Instant,
+}
+
+type Episodes = HashMap<DeviceId, Episode>;
+
 struct Stored {
     has_changed_tree: bool,
-    gaps: Vec<Gap>,
+    notices: Vec<Event>,
 }
 
 struct Worker<'a> {
@@ -159,27 +125,26 @@ struct Worker<'a> {
     channels: HashSet<ChannelKey>,
     untyped_channels: HashSet<ChannelKey>,
     devices: HashSet<DeviceId>,
+    episodes: Episodes,
 }
 
-pub async fn run(app: Shared, mut queue: Queue) {
-    let mut worker = Worker { app: &app, channels: HashSet::new(), untyped_channels: HashSet::new(), devices: HashSet::new() };
-    while let Some(first) = queue.0.recv().await {
-        let mut samples = first.samples();
-        let mut batch = vec![first];
-        while samples < BATCH_SAMPLES
-            && batch.len() < BATCH_SAMPLES
-            && let Ok(next) = queue.0.try_recv()
-        {
-            samples += next.samples();
-            batch.push(next);
-        }
-
+pub async fn run(app: Shared) {
+    let mut pending = None;
+    let mut worker =
+        Worker { app: &app, channels: HashSet::new(), untyped_channels: HashSet::new(), devices: HashSet::new(), episodes: HashMap::new() };
+    loop {
+        let Batch { messages: batch, samples, distant } = app.recorder.queue.next_batch(&mut pending, &app.recorder.queued_samples).await;
         let mut has_duplicates = false;
         let stored = loop {
             lock(&app.recorder.status).storing_since = Some(Instant::now());
-            match db::limit(db::GIVE_UP, worker.store(&batch, has_duplicates)).await {
+            match db::limit(db::GIVE_UP, worker.store(&batch, has_duplicates, distant)).await {
                 Ok(stored) => break stored,
-                Err(sqlx::Error::Database(error)) if error.is_unique_violation() && !has_duplicates => has_duplicates = true,
+                // TimescaleDB can reach the decompression limit before it checks uniqueness.
+                Err(sqlx::Error::Database(error))
+                    if !has_duplicates && (error.is_unique_violation() || error.code().as_deref() == Some("53400")) =>
+                {
+                    has_duplicates = true
+                }
                 Err(error) => {
                     lock(&app.recorder.status).has_failed = true;
                     tracing::error!("Could not store {samples} samples, trying again: {error}");
@@ -194,34 +159,85 @@ pub async fn run(app: Shared, mut queue: Queue) {
         *lock(&app.recorder.status) = Status::default();
         app.recorder.queued_samples.fetch_sub(samples, Ordering::Relaxed);
 
-        let mut missing: HashMap<DeviceId, i64> = HashMap::new();
-        for gap in stored.gaps {
-            let after = gap.after.map_or_else(|| "the start".into(), |time| time.to_string());
-            tracing::warn!("Device {}: {} frames are missing between {after} and {}", gap.device, gap.frames, gap.before);
-            let frames = missing.entry(gap.device).or_default();
-            *frames = frames.saturating_add(gap.frames);
-        }
-        for (device, frames) in missing {
-            let name = app.catalog.get().device_name(device);
-            let word = if frames == 1 { "frame" } else { "frames" };
-            lock(&app.events).add(Some(device), Level::Warning, format!("{frames} {word} of {name} did not arrive"));
+        for event in stored.notices {
+            lock(&app.events).publish(event);
         }
         for queued in batch {
             if let Message::Frame(frame) = queued.message {
-                queued.link.stored.send_replace(Some(frame.seq));
+                let stored = hub::Stored { seq: frame.seq, journal_position: frame.journal_position };
+                queued.link.stored.send_replace(Some(stored));
             }
         }
     }
 }
 
-impl Worker<'_> {
-    async fn store(&mut self, batch: &[Queued], has_duplicates: bool) -> sqlx::Result<Stored> {
-        if self.app.recorder.has_smaller_tree.swap(false, Ordering::Relaxed) {
-            self.channels.clear();
-            self.untyped_channels.clear();
-            self.devices.clear();
+// The first discard of an episode creates the warning. Each later one returns the same warning with the new total.
+fn warn_of_discards(episodes: &mut Episodes, discards: Vec<(DeviceId, String, i64)>, now: Instant) -> Vec<Event> {
+    episodes.retain(|_, episode| now.duration_since(episode.last) < EPISODE_GAP);
+    let mut warnings = Vec::new();
+    for (device, name, samples) in discards {
+        let new = || Episode { warning: Event::notice(Some(device), Level::Warning, String::new()), samples: 0, last: now };
+        let episode = episodes.entry(device).or_insert_with(new);
+        episode.samples = episode.samples.saturating_add(samples);
+        episode.last = now;
+        let total = episode.samples;
+        let word = if total == 1 { "sample" } else { "samples" };
+        episode.warning.text = format!("Praxis discarded {total} {word} from {name} because the channel already had a value at that time");
+        episode.warning.ended_at = Some(Utc::now());
+        tracing::warn!("{}", episode.warning.text);
+        warnings.push(episode.warning.clone());
+    }
+    warnings
+}
+
+fn notices(app: &App, gaps: Vec<Gap>, episodes: &mut Episodes) -> Vec<Event> {
+    let mut notices = Vec::new();
+    let mut missing: HashMap<DeviceId, i64> = HashMap::new();
+    let mut conflicts: HashMap<DeviceId, i64> = HashMap::new();
+    let mut refused: HashMap<DeviceId, usize> = HashMap::new();
+    for gap in gaps {
+        if let Some(samples) = gap.conflicting_samples {
+            if gap.refused > 0 {
+                *refused.entry(gap.device).or_default() += gap.refused;
+            }
+            if samples > gap.refused as i64 {
+                *conflicts.entry(gap.device).or_default() += samples - gap.refused as i64;
+            }
+            continue;
         }
-        let frames: Vec<(&DeviceLink, &Frame)> = batch
+        let after = gap.after.map_or_else(|| "the start".into(), |time| time.to_string());
+        tracing::warn!("Device {}: {} frames are missing between {after} and {}", gap.device, gap.frames, gap.before);
+        let frames = missing.entry(gap.device).or_default();
+        *frames = frames.saturating_add(gap.frames);
+    }
+    for (device, frames) in missing {
+        let name = app.catalog.get().device_name(device);
+        let word = if frames == 1 { "frame" } else { "frames" };
+        notices.push(Event::notice(Some(device), Level::Warning, format!("{frames} {word} of {name} did not arrive")));
+    }
+    for (device, samples) in refused {
+        let name = app.catalog.get().device_name(device);
+        let word = if samples == 1 { "sample" } else { "samples" };
+        let text = format!("Praxis refused {samples} {word} from {name} because the channel owner or value type did not match");
+        notices.push(Event::notice(Some(device), Level::Warning, text));
+    }
+    let discards = conflicts.into_iter().map(|(device, samples)| (device, app.catalog.get().device_name(device), samples)).collect();
+    notices.extend(warn_of_discards(episodes, discards, Instant::now()));
+    notices
+}
+
+impl Worker<'_> {
+    async fn store(&mut self, batch: &[Queued], has_duplicates: bool, distant: bool) -> sqlx::Result<Stored> {
+        // These sets only avoid redundant tree updates. A cache miss checks the database again.
+        let changed = self.app.recorder.has_smaller_tree.swap(false, Ordering::Relaxed);
+        if changed || self.channels.len() + self.untyped_channels.len() > MAX_CACHED_CHANNELS {
+            self.channels = HashSet::new();
+            self.untyped_channels = HashSet::new();
+        }
+        if changed || self.devices.len() > MAX_CACHED_DEVICES {
+            self.devices = HashSet::new();
+        }
+        let mut frames: Vec<(&DeviceLink, &Frame)> = batch
             .iter()
             .filter_map(|queued| match &queued.message {
                 Message::Frame(frame) => Some((&*queued.link, frame)),
@@ -283,14 +299,49 @@ impl Worker<'_> {
                 has_changed_tree |= changed;
             }
         }
+        // A replay of a committed session needs no sample lookup. A gap may still be filled by
+        // a delayed frame, so only skip a prefix known to be complete.
+        let progress = load_progress(&mut transaction, &frames).await?;
+        frames.retain(|(link, frame)| {
+            !frame.replay || progress.get(&(link.device, link.session.as_str())).is_none_or(|last| frame.seq > last.complete)
+        });
         if has_duplicates {
-            insert_new_samples(&mut transaction, &frames).await?;
+            sqlx::query("SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0").execute(&mut *transaction).await?;
+        }
+        // Sparse history must not create one table per day for decades. Even a read at startup
+        // then exhausts the server lock table. Change only new, distant chunks in this transaction.
+        let original = if distant && !frames.is_empty() {
+            let micros: i64 = sqlx::query_scalar(
+                "SELECT (extract(epoch FROM time_interval) * 1000000)::bigint FROM timescaledb_information.dimensions
+                 WHERE hypertable_schema = current_schema() AND hypertable_name = 'sample' AND column_name = 'time'",
+            )
+            .fetch_one(&mut *transaction)
+            .await?;
+            sqlx::query("SELECT set_chunk_time_interval('sample', interval '90 days')").execute(&mut *transaction).await?;
+            Some(micros)
+        } else {
+            None
+        };
+        let conflicts = if has_duplicates {
+            insert_new_samples(&mut transaction, &frames).await?
         } else {
             copy_samples(&mut transaction, &frames).await?;
+            Vec::new()
+        };
+        if let Some(micros) = original {
+            sqlx::query("SELECT set_chunk_time_interval('sample', $1::bigint)").bind(micros).execute(&mut *transaction).await?;
         }
-        let gaps = find_gaps(&mut transaction, &frames).await?;
+        let gaps = find_gaps(&mut transaction, &frames, &conflicts, progress).await?;
+        // The loss report and its warning must survive a kill between commit and acknowledgement.
+        // A failed transaction must not change the totals, so they change after the commit.
+        let mut episodes = self.episodes.clone();
+        let notices = notices(self.app, gaps, &mut episodes);
+        if !notices.is_empty() {
+            journal::insert_events(&mut transaction, &notices.iter().collect::<Vec<_>>()).await?;
+        }
         transaction.commit().await?;
 
+        self.episodes = episodes;
         if updated_channels {
             for key in channels.into_keys() {
                 if types.contains_key(key) {
@@ -304,7 +355,7 @@ impl Worker<'_> {
         if added_devices {
             self.devices.extend(devices);
         }
-        Ok(Stored { has_changed_tree, gaps })
+        Ok(Stored { has_changed_tree, notices })
     }
 }
 
@@ -365,7 +416,7 @@ fn encode_samples(frames: &[(&DeviceLink, &Frame)]) -> Vec<u8> {
     buffer
 }
 
-async fn insert_new_samples(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame)]) -> sqlx::Result<()> {
+async fn insert_new_samples(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame)]) -> sqlx::Result<Vec<usize>> {
     let capacity: usize = frames.iter().map(|(_, frame)| frame.samples()).sum();
     let device_ids: Vec<String> = frames.iter().map(|(link, _)| link.device.to_string()).collect();
     let mut times = Vec::with_capacity(capacity);
@@ -373,9 +424,13 @@ async fn insert_new_samples(connection: &mut PgConnection, frames: &[(&DeviceLin
     let mut values = Vec::with_capacity(capacity);
     let mut texts = Vec::with_capacity(capacity);
     let mut devices = Vec::with_capacity(capacity);
-    for ((_, frame), device) in frames.iter().zip(&device_ids) {
+    let mut anonymous_days = HashSet::new();
+    for ((link, frame), device) in frames.iter().zip(&device_ids) {
         for (key, column) in &frame.values {
             for (time, value) in frame.times.iter().zip(column) {
+                if link.anonymous && frame.replay {
+                    anonymous_days.insert(*time / crate::rules::DAY_NS);
+                }
                 times.push(sample_time(*time));
                 channels.push(key.as_str());
                 values.push(value.number());
@@ -384,59 +439,124 @@ async fn insert_new_samples(connection: &mut PgConnection, frames: &[(&DeviceLin
             }
         }
     }
-    sqlx::query(
+    // Without a session, only an explicitly replayed sample identical to a stored sample is
+    // evidence of a resend. Bound each lookup to one day even if two dates are decades apart.
+    let mut identical = HashSet::new();
+    for day in anonymous_days {
+        let start = sample_time(day * crate::rules::DAY_NS);
+        let matches: Vec<i64> = sqlx::query_scalar(
+            "SELECT incoming.position
+             FROM unnest($1::timestamptz[], $2::text[], $3::float8[], $4::text[], $5::text[])
+                  WITH ORDINALITY AS incoming(time, channel, value, text, device, position)
+             JOIN sample s USING (time, channel, device)
+             WHERE s.time >= $6 AND s.time < $7 AND s.value IS NOT DISTINCT FROM incoming.value
+                   AND s.text IS NOT DISTINCT FROM incoming.text",
+        )
+        .bind(&times)
+        .bind(&channels)
+        .bind(&values)
+        .bind(&texts)
+        .bind(&devices)
+        .bind(start)
+        .bind(start + chrono::Duration::days(1))
+        .persistent(false)
+        .fetch_all(&mut *connection)
+        .await?;
+        identical.extend(matches.into_iter().map(|position| (position - 1) as usize));
+    }
+    let written: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
         "INSERT INTO sample (time, channel, value, text, device)
-         SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::float8[], $4::text[], $5::text[]) ON CONFLICT DO NOTHING",
+         SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::float8[], $4::text[], $5::text[])
+         ON CONFLICT DO NOTHING RETURNING channel, time",
     )
-    .bind(times)
-    .bind(channels)
+    .bind(&times)
+    .bind(&channels)
     .bind(values)
     .bind(texts)
     .bind(devices)
-    .execute(connection)
+    .fetch_all(connection)
     .await?;
-    Ok(())
+    // Only the first occurrence of a key in this batch can claim the inserted row.
+    let mut inserted: HashSet<_> = written.iter().map(|(key, time)| (key.as_str(), *time)).collect();
+    let mut keys = channels.into_iter().zip(times).enumerate();
+    Ok(frames
+        .iter()
+        .map(|(link, frame)| {
+            keys.by_ref()
+                .take(frame.samples())
+                .filter(|(index, key)| !(inserted.remove(key) || link.anonymous && frame.replay && identical.contains(index)))
+                .count()
+        })
+        .collect())
 }
 
-async fn find_gaps(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame)]) -> sqlx::Result<Vec<Gap>> {
-    let runs: HashSet<(DeviceId, &str)> =
-        frames.iter().filter(|(link, _)| !link.session.is_empty()).map(|(link, _)| (link.device, link.session.as_str())).collect();
+type ProgressBySession<'a> = HashMap<(DeviceId, &'a str), Progress>;
+
+async fn load_progress<'a>(connection: &mut PgConnection, frames: &[(&'a DeviceLink, &Frame)]) -> sqlx::Result<ProgressBySession<'a>> {
+    let runs: HashSet<(DeviceId, &str)> = frames.iter().map(|(link, _)| (link.device, link.session.as_str())).collect();
     if runs.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HashMap::new());
     }
+    let runs: Vec<_> = runs.into_iter().collect();
     let (devices, sessions): (Vec<String>, Vec<&str>) = runs.iter().map(|(device, session)| (device.to_string(), *session)).unzip();
-    let known: Vec<(String, String, i64, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT device, session, seq, time FROM device_session WHERE (device, session) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
+    let replay = frames.iter().any(|(_, frame)| frame.replay);
+    let known: Vec<(i64, Option<DateTime<Utc>>, i64)> = sqlx::query_as(
+        "SELECT coalesce(s.seq, -1), s.time,
+             CASE WHEN $3 THEN coalesce((SELECT first_seq - 1 FROM telemetry_gap g
+                 WHERE g.device = s.device AND g.session = s.session AND conflicting_samples IS NULL
+                 ORDER BY first_seq LIMIT 1), s.seq, -1) ELSE -1 END
+         FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS run(device, session, position)
+         LEFT JOIN device_session s USING (device, session) ORDER BY run.position",
     )
     .bind(devices)
     .bind(sessions)
-    .fetch_all(&mut *connection)
+    .bind(replay)
+    .fetch_all(connection)
     .await?;
-    let mut last: HashMap<(DeviceId, &str), Progress> =
-        runs.into_iter().map(|run| (run, Progress { seq: -1, time: None, is_new: false })).collect();
-    for (device, session, seq, time) in &known {
-        if let Some(progress) = DeviceId::parse(device).and_then(|device| last.get_mut(&(device, session.as_str()))) {
-            (progress.seq, progress.time) = (*seq, Some(*time));
-        }
-    }
+    Ok(runs.into_iter().zip(known.into_iter().map(|(seq, time, complete)| Progress { seq, time, complete, is_new: false })).collect())
+}
 
+async fn find_gaps(
+    connection: &mut PgConnection,
+    frames: &[(&DeviceLink, &Frame)],
+    conflicts: &[usize],
+    mut last: ProgressBySession<'_>,
+) -> sqlx::Result<Vec<Gap>> {
     let mut gaps = Vec::new();
-    for (link, frame) in frames {
+    for (index, (link, frame)) in frames.iter().enumerate() {
         let Some(progress) = last.get_mut(&(link.device, link.session.as_str())).filter(|progress| frame.seq > progress.seq) else {
             continue;
         };
-        let missing = frame.seq.saturating_sub(progress.seq).saturating_sub(1);
+        // The first sequence of an anonymous connection may continue an earlier one.
+        let missing = if link.anonymous && progress.time.is_none() { 0 } else { (frame.seq - 1) - progress.seq };
         if missing > 0 {
             gaps.push(Gap {
                 device: link.device,
                 session: link.session.clone(),
                 first_seq: progress.seq + 1,
                 frames: missing,
+                conflicting_samples: None,
+                refused: 0,
                 after: progress.time,
                 before: sample_time(frame.start()),
             });
         }
-        *progress = Progress { seq: frame.seq, time: Some(sample_time(frame.end())), is_new: true };
+        let count = conflicts.get(index).copied().unwrap_or_default() + frame.refused;
+        if count > 0 {
+            gaps.push(Gap {
+                device: link.device,
+                session: link.session.clone(),
+                first_seq: frame.seq,
+                frames: i64::from(count == frame.samples() + frame.refused),
+                refused: frame.refused,
+                conflicting_samples: Some(i64::try_from(count).unwrap_or(i64::MAX)),
+                after: Some(sample_time(frame.start())),
+                before: sample_time(frame.end()),
+            });
+        }
+        progress.seq = frame.seq;
+        progress.time = Some(sample_time(frame.end()));
+        progress.is_new = true;
     }
 
     let (mut devices, mut sessions, mut seqs, mut times) = (vec![], vec![], vec![], vec![]);
@@ -458,17 +578,19 @@ async fn find_gaps(connection: &mut PgConnection, frames: &[(&DeviceLink, &Frame
         .execute(&mut *connection)
         .await?;
     }
-    for gap in &gaps {
+    if !gaps.is_empty() {
         sqlx::query(
-            "INSERT INTO telemetry_gap (device, session, first_seq, frames, after, before, found_at)
-             VALUES ($1, $2, $3, $4, $5, $6, now()) ON CONFLICT DO NOTHING",
+            "INSERT INTO telemetry_gap (device, session, first_seq, frames, conflicting_samples, after, before, found_at)
+             SELECT *, now() FROM unnest($1::text[], $2::text[], $3::int8[], $4::int8[], $5::int8[], $6::timestamptz[], $7::timestamptz[])
+             ON CONFLICT DO NOTHING",
         )
-        .bind(gap.device.to_string())
-        .bind(&gap.session)
-        .bind(gap.first_seq)
-        .bind(gap.frames)
-        .bind(gap.after)
-        .bind(gap.before)
+        .bind(db::column(&gaps, |gap| gap.device.to_string()))
+        .bind(db::column(&gaps, |gap| gap.session.as_str()))
+        .bind(db::column(&gaps, |gap| gap.first_seq))
+        .bind(db::column(&gaps, |gap| gap.frames))
+        .bind(db::column(&gaps, |gap| gap.conflicting_samples))
+        .bind(db::column(&gaps, |gap| gap.after))
+        .bind(db::column(&gaps, |gap| gap.before))
         .execute(&mut *connection)
         .await?;
     }
@@ -480,16 +602,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commands_need_space_in_the_queue_too() {
-        let (outbox, _outgoing) = mpsc::channel(1);
-        let link = Arc::new(DeviceLink::new(DeviceId::parse("1000000001").unwrap(), String::new(), outbox));
-        let commands = HashMap::from([(ChannelKey::parse("a").unwrap(), DataType::Bool)]);
-        let (recorder, mut queue) = Recorder::new();
-        assert!(recorder.try_add_commands(&link, commands.clone()));
-        let rest = u32::try_from(recorder.space.available_permits()).unwrap();
-        let _full = recorder.space.try_acquire_many(rest).unwrap();
-        assert!(!recorder.try_add_commands(&link, commands.clone()));
-        drop(queue.0.try_recv().unwrap());
-        assert!(recorder.try_add_commands(&link, commands));
+    fn discards_share_one_warning_until_a_quiet_minute_passes() {
+        let device = DeviceId::parse("2000000001").unwrap();
+        let mut episodes = Episodes::new();
+        let start = Instant::now();
+        let mut discard = |samples, after| warn_of_discards(&mut episodes, vec![(device, "Tank".into(), samples)], start + after).remove(0);
+        let first = discard(1, Duration::ZERO);
+        discard(2, EPISODE_GAP / 2);
+        let third = discard(1, EPISODE_GAP);
+        assert!(first.text.starts_with("Praxis discarded 1 sample from Tank"));
+        assert!(third.text.starts_with("Praxis discarded 4 samples from Tank"));
+        assert_eq!((first.id, first.started_at), (third.id, third.started_at));
+        let later = discard(1, 2 * EPISODE_GAP);
+        assert!(later.text.starts_with("Praxis discarded 1 sample from Tank"));
+        assert_ne!(first.id, later.id);
     }
 }

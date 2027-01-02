@@ -20,6 +20,7 @@ from praxis_device.rules import (
     CHANNEL_KEY,
     DEVICE_ID,
     LEVELS,
+    MAX_BATCH_SPAN_NS,
     MAX_EVENT_TEXT_LENGTH,
     MAX_FRAME_CHARS,
     MAX_SYSTEM_LENGTH,
@@ -257,10 +258,11 @@ class Device:
         if len(times) == 1:
             self._add_frame(times[0], {name: column[0] for name, column in columns.items()}, channels)
             return
-        message = json.dumps({"seq": self._buffer.next_seq, "times": times, "columns": columns, "channels": channels})
-        if len(message) <= MAX_FRAME_CHARS:
-            self._buffer.add(message)
-            return
+        if times[-1] - times[0] <= MAX_BATCH_SPAN_NS:
+            message = json.dumps({"seq": self._buffer.next_seq, "times": times, "columns": columns, "channels": channels})
+            if len(message) <= MAX_FRAME_CHARS:
+                self._buffer.add(message)
+                return
         half = len(times) // 2
         self._add_batch(times[:half], {name: column[:half] for name, column in columns.items()}, channels)
         self._add_batch(times[half:], {name: column[half:] for name, column in columns.items()}, {})

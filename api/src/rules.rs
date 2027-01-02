@@ -8,6 +8,8 @@ pub const MAX_UNIT_LENGTH: usize = 32;
 pub const MAX_SYSTEM_LENGTH: usize = 32;
 pub const MAX_EVENT_TEXT_LENGTH: usize = 200;
 pub const MAX_FRAME_CHARS: usize = 1_000_000;
+pub const DAY_NS: i64 = 86_400 * 1_000_000_000;
+pub const MAX_BATCH_SPAN_NS: i64 = 7 * DAY_NS;
 
 macro_rules! text_enum {
     ($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $variant:ident = $text:literal,)+ }) => {
@@ -173,6 +175,7 @@ MAX_UNIT_LENGTH = {MAX_UNIT_LENGTH}
 MAX_SYSTEM_LENGTH = {MAX_SYSTEM_LENGTH}
 MAX_EVENT_TEXT_LENGTH = {MAX_EVENT_TEXT_LENGTH}
 MAX_FRAME_CHARS = {MAX_FRAME_CHARS}
+MAX_BATCH_SPAN_NS = {MAX_BATCH_SPAN_NS}
 "#,
             priorities = quoted(Priority::ALL.iter().rev()),
             levels = quoted(Level::ALL),

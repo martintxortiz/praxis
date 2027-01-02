@@ -4,7 +4,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 use sqlx::PgPool;
 use tokio::sync::watch;
@@ -16,13 +16,12 @@ use crate::{
     journal::{Journal, Record},
     protocol::{ChannelKey, DeviceId, EventDefinition, Frame, Value, sample_time},
     rules::Level,
-    storage::Deletion,
 };
 
 pub const PRAXIS: &str = "Praxis";
 const MAX_RECENT: usize = 100;
 
-#[derive(Clone, sqlx::FromRow)]
+#[derive(Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Event {
     pub id: Uuid,
     pub system: String,
@@ -35,13 +34,30 @@ pub struct Event {
     pub ended_at: Option<DateTime<Utc>>,
 }
 
+impl Event {
+    pub fn notice(device: Option<DeviceId>, level: Level, text: String) -> Self {
+        let now = Utc::now();
+        Self {
+            id: Uuid::new_v4(),
+            system: PRAXIS.into(),
+            level,
+            key: String::new(),
+            device: device.map(|device| device.to_string()),
+            text,
+            started_at: now,
+            ended_at: Some(now),
+        }
+    }
+}
+
 pub struct Snapshot {
     pub events: Box<RawValue>,
     pub systems: Box<RawValue>,
 }
 
 pub struct EventLog {
-    journal: Journal,
+    journal: Arc<Journal>,
+    batch: Option<Vec<Record>>,
     pub changed: watch::Sender<()>,
     recent: VecDeque<Event>,
     active: HashMap<String, Uuid>,
@@ -52,9 +68,10 @@ pub struct EventLog {
 }
 
 impl EventLog {
-    pub fn new(journal: Journal) -> Self {
+    pub fn new(journal: Arc<Journal>) -> Self {
         Self {
             journal,
+            batch: None,
             changed: watch::Sender::new(()),
             recent: VecDeque::new(),
             active: HashMap::new(),
@@ -65,7 +82,7 @@ impl EventLog {
         }
     }
 
-    pub async fn load(journal: Journal, pool: &PgPool, catalog: &Catalog) -> sqlx::Result<Self> {
+    pub async fn load(journal: Arc<Journal>, pool: &PgPool, catalog: &Catalog) -> sqlx::Result<Self> {
         let mut recent: Vec<Event> = sqlx::query_as(
             "SELECT id, system, level, key, device, text, started_at, ended_at FROM event
              WHERE ended_at IS NULL OR id IN (SELECT id FROM event ORDER BY started_at DESC LIMIT $1) ORDER BY started_at",
@@ -84,6 +101,13 @@ impl EventLog {
             }
         }
         log.recent = recent.into();
+        log.trim();
+        let handled: Vec<(String, String, i64)> = sqlx::query_as("SELECT device, session, seq FROM event_progress").fetch_all(pool).await?;
+        for (device, session, seq) in handled {
+            if let Some(device) = DeviceId::parse(&device) {
+                log.handled.insert(device, (session, seq));
+            }
+        }
         log.definitions.clone_from(&catalog.events);
         log.update_systems(catalog);
         Ok(log)
@@ -107,7 +131,32 @@ impl EventLog {
         }
     }
 
-    pub fn receive(&mut self, link: &DeviceLink, frame: &Frame, is_live: bool, catalog: &Catalog) {
+    fn record(&mut self, record: Record) {
+        if let Some(batch) = &mut self.batch {
+            batch.push(record);
+        } else {
+            self.journal.write(record);
+        }
+    }
+
+    // Returns the journal position that must be on disk before the device may forget this frame.
+    pub fn receive(&mut self, link: &DeviceLink, frame: &Frame, is_live: bool, catalog: &Catalog) -> u64 {
+        // One record covers every event transition in the frame.
+        self.batch = Some(Vec::new());
+        self.apply(link, frame, is_live, catalog);
+        if let Some(mut batch) = self.batch.take()
+            && !batch.is_empty()
+        {
+            if !link.anonymous {
+                batch.push(Record::EventProgress { device: link.device.to_string(), session: link.session.clone(), seq: frame.seq });
+            }
+            self.journal.write_batch(&batch);
+        }
+        // A resend can carry an event that an earlier connection wrote, so each frame of such a device waits.
+        if self.handled.contains_key(&link.device) { self.journal.position() } else { 0 }
+    }
+
+    fn apply(&mut self, link: &DeviceLink, frame: &Frame, is_live: bool, catalog: &Catalog) {
         let received_at = Utc::now();
         for (key, definition) in &frame.channels {
             if let Some(event) = &definition.event {
@@ -119,9 +168,12 @@ impl EventLog {
         if !frame.channels.is_empty() {
             self.update_systems(catalog);
         }
+        if self.definitions.is_empty() || !frame.values.keys().any(|key| self.definitions.contains_key(key)) {
+            return;
+        }
         match self.handled.get_mut(&link.device) {
             Some((session, seq)) if *session == link.session => {
-                if !is_live && frame.seq <= *seq {
+                if frame.seq <= *seq {
                     return;
                 }
                 *seq = frame.seq;
@@ -129,9 +181,6 @@ impl EventLog {
             _ => {
                 self.handled.insert(link.device, (link.session.clone(), frame.seq));
             }
-        }
-        if self.definitions.is_empty() {
-            return;
         }
         let end = sample_time(frame.end());
         for (key, values) in &frame.values {
@@ -153,17 +202,7 @@ impl EventLog {
     }
 
     pub fn add(&mut self, device: Option<DeviceId>, level: Level, text: String) {
-        let now = Utc::now();
-        self.push(Event {
-            id: Uuid::new_v4(),
-            system: PRAXIS.into(),
-            level,
-            key: String::new(),
-            device: device.map(|device| device.to_string()),
-            text,
-            started_at: now,
-            ended_at: Some(now),
-        });
+        self.push(Event::notice(device, level, text));
     }
 
     pub fn start(&mut self, key: &str, device: Option<DeviceId>, system: &str, level: Level, text: String, at: DateTime<Utc>) {
@@ -189,17 +228,14 @@ impl EventLog {
         if let Some(event) = self.recent.iter_mut().find(|event| event.id == id) {
             let ended_at = at.max(event.started_at);
             event.ended_at = Some(ended_at);
-            self.journal.write(Record::EventEnded { id, ended_at });
+            self.record(Record::EventEnded { id, ended_at });
+            self.trim();
         }
         self.mark_changed();
     }
 
-    pub fn forget(&mut self, deletion: &Deletion) -> Vec<Uuid> {
-        self.recent.retain(|event| {
-            event.ended_at.is_none() || event.started_at > deletion.api_time || !deletion.covers(event.device.as_deref(), &event.key)
-        });
-        self.mark_changed();
-        self.active.values().copied().collect()
+    pub fn forget_device(&mut self, device: DeviceId) {
+        self.handled.remove(&device);
     }
 
     pub fn forget_definitions(&mut self, channels: &[String]) {
@@ -210,13 +246,29 @@ impl EventLog {
     }
 
     fn push(&mut self, event: Event) {
-        self.journal.write(Record::EventStarted(event.clone()));
-        self.recent.push_back(event);
+        self.record(Record::EventStarted(event.clone()));
+        self.publish(event);
+    }
+
+    // A warning with a running total arrives again with the same ID.
+    pub fn publish(&mut self, event: Event) {
+        if let Some(earlier) = self.recent.iter_mut().find(|earlier| earlier.id == event.id) {
+            *earlier = event;
+        } else {
+            self.recent.push_back(event);
+            self.trim();
+        }
+        self.mark_changed();
+    }
+
+    fn trim(&mut self) {
         while self.recent.len() > MAX_RECENT {
             let Some(oldest) = self.recent.iter().position(|event| event.ended_at.is_some()) else { break };
             self.recent.remove(oldest);
         }
-        self.mark_changed();
+        if self.recent.capacity() > 4 * MAX_RECENT && self.recent.len() < self.recent.capacity() / 4 {
+            self.recent.shrink_to_fit();
+        }
     }
 
     pub fn snapshot(&mut self) -> serde_json::Result<Arc<Snapshot>> {
@@ -257,8 +309,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_burst_of_alerts_releases_its_history_when_the_alerts_end() {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut log = EventLog::new(Journal::at(directory.clone()).unwrap());
+        for i in 0..MAX_RECENT + 10 {
+            log.start(&i.to_string(), None, PRAXIS, Level::Critical, "Active".into(), Utc::now());
+        }
+        assert_eq!(log.recent.len(), MAX_RECENT + 10);
+        for i in 0..MAX_RECENT + 10 {
+            log.end(&i.to_string(), Utc::now());
+        }
+        assert_eq!(log.recent.len(), MAX_RECENT);
+        assert!(log.recent.iter().all(|event| event.ended_at.is_some()));
+        drop(log);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn an_active_alert_is_never_pushed_out() {
-        let (journal, _records) = Journal::new();
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::at(directory.clone()).unwrap();
         let mut log = EventLog::new(journal);
         for _ in 0..2 {
             log.start("a", None, PRAXIS, Level::Critical, "Old".into(), Utc::now());
@@ -270,5 +340,7 @@ mod tests {
         log.end("a", Utc::now());
         assert!(log.recent[0].ended_at.is_some());
         assert!(log.active.is_empty());
+        drop(log);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

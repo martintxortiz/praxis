@@ -7,7 +7,9 @@ use serde::{
 };
 use uuid::Uuid;
 
-use crate::rules::{DataType, Level, MAX_EVENT_TEXT_LENGTH, MAX_KEY_LENGTH, MAX_SYSTEM_LENGTH, MAX_TEXT_LENGTH, MAX_UNIT_LENGTH};
+use crate::rules::{
+    DataType, Level, MAX_BATCH_SPAN_NS, MAX_EVENT_TEXT_LENGTH, MAX_KEY_LENGTH, MAX_SYSTEM_LENGTH, MAX_TEXT_LENGTH, MAX_UNIT_LENGTH,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct ChannelKey(Arc<str>);
@@ -214,7 +216,7 @@ pub struct EventDefinition {
     pub text: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ChannelDefinition {
     #[serde(default, deserialize_with = "text::<0, MAX_UNIT_LENGTH, _>")]
     pub unit: String,
@@ -223,9 +225,12 @@ pub struct ChannelDefinition {
     pub event: Option<EventDefinition>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Frame {
     pub seq: i64,
+    pub refused: usize,
+    pub replay: bool,
+    pub journal_position: u64,
     pub sent: Option<i64>,
     pub times: Vec<i64>,
     pub values: HashMap<ChannelKey, Vec<Value>>,
@@ -298,7 +303,6 @@ impl Message {
             _ => None,
         };
         if let (Some(seq), Some((times, values))) = (fields.seq, content) {
-            const MAX_BATCH_SPAN_NS: i64 = 7 * 86_400 * 1_000_000_000;
             if seq < 0 || times.iter().any(|time| *time < 0) {
                 return Err("seq and time cannot be negative".into());
             }
@@ -318,7 +322,16 @@ impl Message {
                     return Err(format!("{key}: only a bool channel can be an event"));
                 }
             }
-            return Ok(Self::Frame(Frame { seq, sent: fields.sent, times, values, channels: fields.channels }));
+            return Ok(Self::Frame(Frame {
+                seq,
+                refused: 0,
+                replay: false,
+                journal_position: 0,
+                sent: fields.sent,
+                times,
+                values,
+                channels: fields.channels,
+            }));
         }
         if let Some(commands) = fields.commands {
             return Ok(Self::Commands(commands.into_iter().map(|(key, definition)| (key, definition.data_type)).collect()));

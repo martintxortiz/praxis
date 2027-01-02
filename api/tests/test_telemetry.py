@@ -1,4 +1,5 @@
 import json
+import subprocess
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -6,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import psycopg
 from psycopg.errors import UniqueViolation
-from server import START, DeviceTestCase, setUpModule  # noqa: F401
+from server import PROGRAM, START, DeviceTestCase, setUpModule  # noqa: F401
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
@@ -38,6 +39,7 @@ class TelemetryTests(DeviceTestCase):
         with self.device("2000000001", live_from=2) as device:
             self.send(device, 1, {"s_num": 2})
             self.wait_for_ack(device, 1)
+        self.assertFalse(self.query("SELECT * FROM telemetry_gap WHERE device = '2000000001'"))
 
         history = self.http.get("/channels/s_num/history").json()
         self.assertEqual([sample["value"] for sample in history], [2, 1.5])
@@ -217,20 +219,32 @@ class TelemetryTests(DeviceTestCase):
 
     def test_viewers_get_the_peaks_between_two_messages(self) -> None:
         with self.viewer("k_a") as viewer, self.device("2000000013") as device:
-            for seq in range(400):
-                self.send(device, seq, {"k_a": 500 if seq == 201 else -500 if seq == 207 else 20 + seq % 2})
-            newest = START // 10**6 + 0.456 + 0.399
-            seen: list[list] = []
-            while not seen or seen[-1][0] < newest - 0.0005:
-                message = json.loads(viewer.recv(timeout=5))
-                peaks = message.get("peaks", {}).get("k_a", [])
-                self.assertLessEqual(len(peaks), 2)
-                seen += peaks
-                if "k_a" in message["values"]:
-                    seen.append([message["times"]["k_a"], message["values"]["k_a"]])
-        self.assertTrue({500, -500} <= {value for _, value in seen})
-        self.assertEqual(seen, sorted(seen, key=lambda sample: sample[0]))
-        self.assertLess(len(seen), 400)
+            # Receiving the first value proves that the API has applied the subscription.
+            self.send(device, 0, {"k_a": 20})
+            receive_until(viewer, lambda seen: seen["values"].get("k_a") == 20)
+            values = [500 if index == 201 else -500 if index == 207 else 20 + index % 2 for index in range(400)]
+            for batched in (False, True):
+                first = 401 if batched else 1
+                times = [START + (first + index) * 1000 for index in range(400)]
+                if batched:
+                    device.send(json.dumps({"seq": first, "times": times, "columns": {"k_a": values}}))
+                else:
+                    for index, value in enumerate(values):
+                        self.send(device, first + index, {"k_a": value})
+                seen: list[list] = []
+                while not seen or seen[-1][0] < (times[-1] // 1000) / 1000:
+                    message = json.loads(viewer.recv(timeout=5))
+                    peaks = message.get("peaks", {}).get("k_a", [])
+                    self.assertLessEqual(len(peaks), 2)
+                    seen += peaks
+                    if "k_a" in message["values"]:
+                        seen.append([message["times"]["k_a"], message["values"]["k_a"]])
+                for index in (201, 207, 399):
+                    self.assertIn([(times[index] // 1000) / 1000, values[index]], seen)
+                self.assertEqual(seen, sorted(seen, key=lambda sample: sample[0]))
+                self.assertLess(len(seen), 400)
+                if batched:
+                    self.assertEqual(len(seen), 3)
 
     def test_missing_frames_are_recorded(self) -> None:
         def gaps() -> list[tuple]:
@@ -255,6 +269,66 @@ class TelemetryTests(DeviceTestCase):
             self.wait_for_ack(device, 7)
         self.assertEqual(gaps(), [("a", 2, 3, False), ("a", 7, 3, False), ("c", 0, 3, True)])
 
+    def test_missing_session_still_reports_sequence_and_timestamp_gaps(self) -> None:
+        with self.device("2000000065") as device:
+            self.send(device, 10, {"anonymous": 1})
+            self.send(device, 13, {"anonymous": 2}, START + 10_000)
+            self.wait_for_ack(device, 13)
+        rows = self.query("SELECT first_seq, frames, conflicting_samples FROM telemetry_gap WHERE device = '2000000065' ORDER BY first_seq")
+        self.assertEqual(rows, [(11, 2, None), (13, 1, 1)])
+        warnings = self.query("SELECT text FROM event WHERE device = '2000000065' AND level = 'warning'")
+        for notice in ("no session identifier", "2 frames", "discarded 1 sample"):
+            self.assertTrue(any(notice in text for text, in warnings), warnings)
+
+    def test_replay_without_a_session_checks_the_values_at_each_timestamp(self) -> None:
+        values = {"anon_state": "open", "anon_pressure": 1.5, "anon_none": None}
+        with self.device("2000000067") as device:
+            self.send(device, 8, values)
+            self.wait_for_ack(device, 8)
+        with self.device("2000000067", live_from=9) as device:
+            self.send(device, 8, values | {"anon_state": "closed"})
+            self.wait_for_ack(device, 8)
+        rows = self.query("SELECT first_seq, frames, conflicting_samples FROM telemetry_gap WHERE device = '2000000067'")
+        self.assertEqual(rows, [(8, 0, 1)])
+        self.assertEqual(self.query("SELECT text FROM sample WHERE channel = 'anon_state'"), [("open",)])
+
+    def test_a_replay_cannot_claim_the_future_samples_of_a_connected_device(self) -> None:
+        with self.device("2000000068", session="owner") as owner, self.device("2000000069", live_from=1) as other:
+            self.send(owner, 0, {"exclusive": 1})
+            self.wait_for_ack(owner, 0)
+            times = [START + index * 1000 for index in range(1, 101)]
+            other.send(json.dumps({"seq": 0, "times": times, "columns": {"exclusive": [-1] * 100}}))
+            self.assertIn("2000000068", json.loads(other.recv(timeout=5))["error"])
+            self.wait_for_ack(other, 0)
+            owner.send(json.dumps({"seq": 1, "times": times, "columns": {"exclusive": [1] * 100}}))
+            self.wait_for_ack(owner, 1)
+        self.assertEqual(self.query("SELECT device, count(*), sum(value) FROM sample WHERE channel = 'exclusive' GROUP BY device"),
+                         [("2000000068", 101, 101)])
+        self.assertEqual(self.query("SELECT frames, conflicting_samples FROM telemetry_gap WHERE device = '2000000069'"), [(1, 100)])
+
+    def test_a_single_impossible_time_gives_a_warning_even_during_replay(self) -> None:
+        for device_id, stamp, live_from in (("2000000070", 0, 0), ("2000000071", 7_258_118_400_000_000_000, 1)):
+            with self.device(device_id, session="clock", live_from=live_from) as device:
+                self.send(device, 0, {f"clock_{device_id}": 1}, stamp)
+                self.wait_for_ack(device, 0)
+            self.assertEqual(self.query(f"SELECT count(*) FROM sample WHERE device = '{device_id}'"), [(1,)])
+        notices = "SELECT device FROM event WHERE device IN ('2000000070','2000000071') AND text LIKE '%timestamp that cannot be right' ORDER BY device"
+        self.wait_until(lambda: self.query(notices) == [("2000000070",), ("2000000071",)])
+
+    def test_sparse_old_days_and_duplicate_inserts_leave_recent_chunks_at_one_day(self) -> None:
+        day = 86_400 * 10**9
+        first = (time.time_ns() // day - 5000) * day
+        for session in ("original", "conflict", "conflict"):
+            with self.device("2000000066", live_from=80, session=session) as device:
+                for seq in range(80):
+                    self.send(device, seq, {"sparse": seq}, first + seq * day)
+                self.wait_for_ack(device, 79)
+        self.assertEqual(self.query("SELECT count(*) FROM sample WHERE channel = 'sparse'"), [(80,)])
+        self.assertEqual(self.query("SELECT sum(conflicting_samples) FROM telemetry_gap WHERE device = '2000000066'"), [(80,)])
+        chunks = self.query(f"SELECT count(*) FROM timescaledb_information.chunks WHERE range_end > to_timestamp({first // 10**9}) AND range_start < to_timestamp({first // 10**9} + 80*86400)")
+        self.assertLessEqual(chunks[0][0], 2)
+        self.assertEqual(self.query("SELECT time_interval = interval '1 day' FROM timescaledb_information.dimensions WHERE hypertable_name = 'sample'"), [(True,)])
+
     def test_samples_that_are_already_stored_do_not_stop_new_ones(self) -> None:
         with self.device("2000000015") as device:
             self.send(device, 0, {"r_a": 1, "r_b": "x"})
@@ -267,6 +341,68 @@ class TelemetryTests(DeviceTestCase):
         stored = self.query("SELECT channel, value, text FROM sample WHERE channel LIKE 'r\\_%' ORDER BY channel, time")
         self.assertEqual(stored, [("r_a", 1, None), ("r_a", 3, None), ("r_b", None, "x"), ("r_c", None, None)])
 
+    def test_many_days_of_backlog_use_bounded_transactions(self) -> None:
+        day = 86_400 * 10**9
+        with self.device("2000000061", live_from=24) as backlog, self.device("2000000062") as live, self.connect_database() as db:
+            db.execute("BEGIN")
+            db.execute("LOCK TABLE sample")
+            self.send(backlog, 0, {"day_history": 0}, START - 24 * day)
+            self.wait_until(lambda: self.http.get("/health").json()["queued_samples"] == 1)
+            for seq in range(1, 24):
+                self.send(backlog, seq, {"day_history": seq}, START - (24 - seq) * day)
+            self.send(live, 0, {"day_live": 42})
+            self.wait_until(lambda: self.http.get("/health").json()["queued_samples"] == 25)
+            db.execute("COMMIT")
+            self.wait_for_ack(backlog, 23)
+            self.wait_for_ack(live, 0)
+        # The database sets received to the start time of the transaction.
+        sizes = self.query("SELECT count(DISTINCT time::date) FROM sample WHERE channel IN ('day_history', 'day_live') GROUP BY received")
+        self.assertLessEqual(max(size for size, in sizes), 8)
+        self.assertEqual(self.query("SELECT value FROM sample WHERE channel = 'day_history' ORDER BY time"), [(i,) for i in range(24)])
+        self.assertEqual(self.query("SELECT value FROM sample WHERE channel = 'day_live'"), [(42,)])
+
+    def test_clock_rollback_reports_discarded_frames_once(self) -> None:
+        for live_from in (0, 5):
+            with self.device("2000000063", session="rollback", live_from=live_from) as device:
+                for seq, offset in enumerate((0, 1, 0, 1, 2)):
+                    self.send(device, seq, {"rollback_pressure": seq}, START + offset * 1000)
+                self.wait_for_ack(device, 4)
+            self.assertEqual(self.query("SELECT value FROM sample WHERE channel = 'rollback_pressure' ORDER BY time"), [(0,), (1,), (4,)])
+            self.assertEqual(self.query("SELECT sum(frames) FROM telemetry_gap WHERE device = '2000000063'"), [(2,)])
+
+    def test_one_clock_step_gives_one_warning_with_the_total(self) -> None:
+        def warning(viewer, count: str) -> tuple:
+            event = self.wait_for_event(viewer, lambda event: f"discarded {count} from Device 2000000072" in event["text"])
+            return event["id"], event["start"]
+
+        with self.viewer() as viewer, self.device("2000000072", session="step") as device:
+            for seq, offset in enumerate((0, 1, 2, 0)):
+                self.send(device, seq, {"step_pressure": seq}, START + offset * 1000)
+            first = warning(viewer, "1 sample")
+            self.send(device, 4, {"step_pressure": 4}, START + 1000)
+            self.send(device, 5, {"step_pressure": 5}, START + 2000)
+            self.assertEqual(warning(viewer, "3 samples"), first)
+        gaps = self.query("SELECT first_seq, frames, conflicting_samples FROM telemetry_gap WHERE device = '2000000072' ORDER BY first_seq")
+        self.assertEqual(gaps, [(3, 1, 1), (4, 1, 1), (5, 1, 1)])
+        warnings = self.query("SELECT id::text, text LIKE '%discarded 3 samples%' FROM event WHERE device = '2000000072' AND text LIKE '%discarded%'")
+        self.assertEqual(warnings, [(first[0], True)])
+
+    def test_partial_timestamp_conflicts_count_only_the_discarded_samples(self) -> None:
+        with self.device("2000000064", session="mixed") as device:
+            self.send(device, 0, {"mixed_pressure": 1, "mixed_state": "open"})
+            self.wait_for_ack(device, 0)
+            columns = {"mixed_pressure": [1, 3], "mixed_state": ["closed", "closed"], "mixed_flow": [4, 5]}
+            device.send(json.dumps({"seq": 2, "times": [START + 999, START + 1000], "columns": columns}))
+            self.wait_for_ack(device, 2)
+        gaps = self.query("SELECT first_seq, frames, conflicting_samples FROM telemetry_gap WHERE device = '2000000064' ORDER BY first_seq")
+        self.assertEqual(gaps, [(1, 1, None), (2, 0, 2)])
+        samples = self.query("SELECT channel, value, text FROM sample WHERE device = '2000000064' ORDER BY channel, time")
+        self.assertEqual(samples, [
+            ("mixed_flow", 4, None), ("mixed_flow", 5, None), ("mixed_pressure", 1, None),
+            ("mixed_pressure", 3, None), ("mixed_state", None, "open"), ("mixed_state", None, "closed"),
+        ])
+        self.wait_until(lambda: self.query("SELECT 1 FROM event WHERE device = '2000000064' AND level = 'warning' AND text LIKE '%2 samples%'"))
+
     def test_live_values_continue_while_the_database_fails(self) -> None:
         with self.viewer("f_a") as viewer, self.device("2000000007") as device:
             self.sql("ALTER TABLE sample RENAME TO sample_away")
@@ -278,7 +414,7 @@ class TelemetryTests(DeviceTestCase):
             finally:
                 self.sql("ALTER TABLE sample_away RENAME TO sample")
             self.wait_for_ack(device, 0)
-        self.assertEqual(self.http.get("/health").json() | {"timestamp": ""}, {"status": "ok", "timestamp": "", "is_storing": True, "queued_samples": 0})
+        self.assertEqual(self.http.get("/health").json() | {"timestamp": ""}, {"status": "ok", "timestamp": "", "is_storing": True, "is_journaling": True, "queued_samples": 0})
         self.assertEqual(len(self.http.get("/channels/f_a/history").json()), 1)
 
     def test_slow_history_does_not_stop_other_requests(self) -> None:
@@ -294,6 +430,9 @@ class TelemetryTests(DeviceTestCase):
             self.assertEqual({request.result().status_code for request in waiting}, {200})
 
     def test_health_shows_when_the_database_does_not_answer(self) -> None:
+        def healthy() -> bool:
+            return subprocess.run([PROGRAM, "health"], env=self.settings, timeout=5).returncode == 0
+
         with self.device("2000000016") as device, self.connect_database() as connection:
             connection.execute("BEGIN")
             connection.execute("LOCK TABLE sample")
@@ -302,9 +441,13 @@ class TelemetryTests(DeviceTestCase):
                 time.sleep(1)
             health = self.http.get("/health").json()
             self.assertEqual((health["status"], health["is_storing"]), ("degraded", False))
+            self.assertFalse(healthy())
+            live = subprocess.run([PROGRAM, "live"], env=self.settings, timeout=5, capture_output=True, check=True)
+            self.assertEqual(json.loads(live.stdout)["status"], "degraded")
             connection.execute("COMMIT")
             self.wait_for_ack(device, 6)
         self.assertEqual(self.http.get("/health").json()["status"], "ok")
+        self.assertTrue(healthy())
 
     def test_a_problem_with_the_tree_does_not_stop_samples(self) -> None:
         with self.device("2000000017") as device:
@@ -721,23 +864,24 @@ class TelemetryTests(DeviceTestCase):
 
     def test_lost_data_and_a_wrong_clock_are_events(self) -> None:
         with self.viewer() as viewer, self.device("2000000023", session="a") as device:
-            device.send(json.dumps({"seq": 2, "time": START, "values": {"w_a": 1}, "channels": {"w_a": {"type": "float"}}}))
+            device.send(json.dumps({"seq": 2, "time": START, "values": {"warning_value": 1}, "channels": {"warning_value": {"type": "float"}}}))
             missing = self.wait_for_event(viewer, lambda event: event["text"] == "2 frames of Device 2000000023 did not arrive")
             self.assertEqual(missing["level"], "warning")
-            self.send(device, 3, {"w_a": "text"})
-            self.wait_for_event(viewer, lambda event: "sent values that are not stored: w_a" in event["text"])
+            self.send(device, 3, {"warning_value": "text"})
+            self.wait_for_event(viewer, lambda event: "sent values that are not stored: warning_value" in event["text"])
             with self.connect_database() as connection:
                 connection.execute("BEGIN")
                 connection.execute("LOCK TABLE sample")
                 for seq in range(4, 24, 2):
-                    self.send(device, seq, {"w_a": 1})
+                    self.send(device, seq, {"warning_value": 1})
                 time.sleep(0.5)
                 connection.execute("COMMIT")
             while "error" not in json.loads(device.recv(timeout=5)):
                 pass
             self.wait_for_ack(device, 22)
             gaps = self.query("SELECT count(*) FROM telemetry_gap WHERE device = '2000000023'")
-            self.assertEqual(gaps, [(10,)])
+            self.assertEqual(gaps, [(11,)])
+            self.assertEqual(self.query("SELECT first_seq, conflicting_samples FROM telemetry_gap WHERE device = '2000000023' AND first_seq = 3"), [(3, 1)])
             self.wait_until(lambda: self.query("SELECT count(*) FROM event WHERE text LIKE '%of Device 2000000023 did not arrive'")[0][0] > 1)
             events = self.query("SELECT count(*) FROM event WHERE text LIKE '%of Device 2000000023 did not arrive'")
             self.assertLessEqual(events[0][0], 3, "one for each device and batch, and not for each gap")

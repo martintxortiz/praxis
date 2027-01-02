@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io, mem,
+    mem,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -57,7 +57,7 @@ impl Deletion {
 
     fn describe(&self, app: &App) -> String {
         if self.everything {
-            return "all recorded data".into();
+            return "all recorded samples".into();
         }
         let catalog = app.catalog.get();
         let mut parts: Vec<String> =
@@ -67,7 +67,7 @@ impl Deletion {
             [channel] => parts.push(channel.clone()),
             channels => parts.push(format!("{} channels", channels.len())),
         }
-        format!("the recorded data of {}", parts.join(", "))
+        format!("the recorded samples of {}", parts.join(", "))
     }
 }
 
@@ -307,7 +307,7 @@ async fn delete(app: &App, deletion: &Deletion) -> sqlx::Result<()> {
     let what = deletion.describe(app);
     tracing::info!("Deleting {what}, because {} asked for it", deletion.requested_by);
     lock(&app.hub).forget_values(|device, channel| deletion.covers(Some(&device.to_string()), channel.as_str()));
-    delete_records(app, deletion).await?;
+    delete_old_offsets(app, deletion).await?;
     while has_earlier(&app.pools.storage, deletion.database_time, true).await? {
         time::sleep(POLL).await;
     }
@@ -334,36 +334,18 @@ async fn delete(app: &App, deletion: &Deletion) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn delete_records(app: &App, deletion: &Deletion) -> sqlx::Result<()> {
-    let active = lock(&app.events).forget(deletion);
-    if !app.journal.flush(db::GIVE_UP).await {
-        return Err(io::Error::other("the journal did not finish").into());
-    }
-    let mut transaction = app.pools.storage.begin().await?;
-    let about = |sql| sqlx::query(sql).bind(deletion.everything).bind(&deletion.devices);
-    about("DELETE FROM event WHERE ($1 OR device = ANY($2) OR key = ANY($3)) AND started_at <= $4 AND id <> ALL($5)")
-        .bind(&deletion.channels)
-        .bind(deletion.api_time)
-        .bind(active)
-        .execute(&mut *transaction)
-        .await?;
-    about("DELETE FROM command_log WHERE ($1 OR device = ANY($2) OR key = ANY($3)) AND sent_at <= $4")
-        .bind(&deletion.channels)
-        .bind(deletion.api_time)
-        .execute(&mut *transaction)
-        .await?;
-    about("DELETE FROM telemetry_gap WHERE ($1 OR device = ANY($2)) AND found_at <= $3")
-        .bind(deletion.database_time)
-        .execute(&mut *transaction)
-        .await?;
-    about(
+// Commands, events and loss reports remain available after any deletion, including an archive deletion.
+async fn delete_old_offsets(app: &App, deletion: &Deletion) -> sqlx::Result<()> {
+    sqlx::query(
         "DELETE FROM clock_offset AS old WHERE ($1 OR device = ANY($2)) AND measured_at <= $3
              AND EXISTS (SELECT FROM clock_offset AS newer WHERE newer.device = old.device AND newer.measured_at > old.measured_at)",
     )
+    .bind(deletion.everything)
+    .bind(&deletion.devices)
     .bind(deletion.api_time)
-    .execute(&mut *transaction)
+    .execute(&app.pools.storage)
     .await?;
-    transaction.commit().await
+    Ok(())
 }
 
 async fn has_earlier(pool: &PgPool, moment: DateTime<Utc>, is_writing: bool) -> sqlx::Result<bool> {

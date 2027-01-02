@@ -154,6 +154,21 @@ class AuthTests(ApiTestCase):
         finally:
             self.sql("ALTER TABLE key_away RENAME TO api_key")
 
+    def test_an_uncached_login_must_match_an_unexpired_database_session(self) -> None:
+        client = self.client()
+        token = "7" * 64
+        cookie = {"Cookie": f"praxis_session={token}"}
+        self.sql(f"INSERT INTO user_session VALUES (sha256('{token}'::bytea), 'tester', now() + interval '1 minute')")
+        self.sql("ALTER TABLE user_session RENAME TO session_away")
+        try:  # The refusal ends with the outage.
+            self.assertEqual(client.get("/session", headers=cookie).status_code, 401)
+        finally:
+            self.sql("ALTER TABLE session_away RENAME TO user_session")
+        self.assertEqual(client.get("/session", headers=cookie).status_code, 204)
+        self.assertEqual(client.post("/logout", headers=cookie).status_code, 204)
+        self.sql(f"INSERT INTO user_session VALUES (sha256('{token}'::bytea), 'tester', now() - interval '1 minute')")
+        self.assertEqual(client.get("/session", headers=cookie).status_code, 401)
+
     def test_replacing_a_password_ends_existing_sessions(self) -> None:
         self.manage("add-user", "operator", PASSWORD)
         client = self.client()
@@ -304,7 +319,7 @@ class AuthTests(ApiTestCase):
         self.log_in(self.client(), "admin", ADMIN_PASSWORD)
         before = self.query("SELECT name, password_hash FROM app_user ORDER BY name")
         settings = self.settings | {"PRAXIS_API_ADDRESS": "127.0.0.1:0", "PRAXIS_ADMIN_PASSWORD": "another password for the admin"}
-        second = subprocess.Popen([PROGRAM], env=settings | {"RUST_LOG": "info"}, stdout=subprocess.PIPE, text=True)
+        second = subprocess.Popen([PROGRAM], env=settings | {"RUST_LOG": "info", "PRAXIS_JOURNAL_DIR": settings["PRAXIS_JOURNAL_DIR"] + "/other"}, stdout=subprocess.PIPE, text=True)
         try:
             self.assertTrue(any("Listening" in line for line in second.stdout))
         finally:

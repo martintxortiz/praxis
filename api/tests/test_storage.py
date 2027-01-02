@@ -3,9 +3,11 @@ import subprocess
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from server import PROGRAM, DeviceTestCase, setUpModule  # noqa: F401
+from websockets.sync.client import ClientConnection
 
 DAY = 86_400
 ROWS = 20_000
@@ -99,28 +101,32 @@ class SourceTests(StorageTestCase):
                          (f"{first_day:%Y-%m-%d}T00:00:00Z", f"{last_day:%Y-%m-%d}T00:00:00Z"))
         self.assertEqual(before["simulator"]["end"], f"{last_day.fromtimestamp(last_day.timestamp() - 2 * DAY, last_day.tzinfo):%Y-%m-%d}T00:00:00Z")
 
+        evidence = "SELECT id FROM event WHERE device = '2000000101' UNION ALL SELECT id FROM command_log WHERE device = '2000000101'"
+        ids = set(self.query(evidence))
+        self.assertGreater(len(ids), 1)
         self.assertEqual(self.admin.delete("/data/2000000101").status_code, 202)
         self.assertTrue(self.admin.get("/data").json()["is_busy"])
         after = self.sources()
-        self.assertEqual(after.keys(), {"2000000102", "simulator", "2000000029"})
+        self.assertEqual(after.keys(), before.keys())
         self.assertEqual({device: source["samples"] for device, source in after.items()},
-                         {"2000000102": before["2000000102"]["samples"], "simulator": 3 * ROWS, "2000000029": 0})
+                         {"2000000101": 0, "2000000102": before["2000000102"]["samples"], "simulator": 3 * ROWS, "2000000029": 0})
         self.assertEqual(self.samples("device = '2000000101'"), 0)
         smaller = self.chunks()
         for is_compressed in (True, False):
             self.assertLess(smaller[is_compressed] / sizes[is_compressed], 0.75, (sizes, smaller))
         self.assertAlmostEqual(sum(source["bytes"] for source in after.values()) / sum(smaller.values()), 1, delta=0.15)
-        self.assertEqual(self.query("SELECT DISTINCT device FROM command_log"), [("2000000102",)])
+        self.assertEqual(after["2000000101"]["commands"], 1)
+        self.assertTrue(ids <= set(self.query(evidence)))
 
         about_device = "device = '2000000101'"
-        self.assertEqual(self.query(f"SELECT key FROM event WHERE {about_device}"), [("connection:2000000101",)])
+        self.assertIn(("connection:2000000101",), self.query(f"SELECT key FROM event WHERE {about_device}"))
         self.assertEqual(self.query(f"SELECT count(*) FROM device_session WHERE {about_device}"), [(1,)])
         self.assertEqual(self.query(f"SELECT count(*) FROM clock_offset WHERE {about_device}"), [(1,)])
 
         events = self.events()
-        self.assertEqual([event["end"] for event in events if event["device"] == "2000000101"], [None])
+        self.assertGreater(len([event for event in events if event["device"] == "2000000101"]), 1)
         self.assertGreater(len([event for event in events if event["device"] == "2000000102"]), 1)
-        self.assertEqual(events[-1]["text"], "admin deleted the recorded data of Device 2000000101")
+        self.assertEqual(events[-1]["text"], "admin deleted the recorded samples of Device 2000000101")
         with self.viewer("live_2000000101", "live_2000000102") as viewer:
             values: dict = {}
             while not values:
@@ -142,23 +148,29 @@ class EverythingTests(StorageTestCase):
                 cls.fill(device, f"c_{device}", days_ago)
         cls.compress(3)
 
-    def test_everything_is_deleted_but_the_trees(self) -> None:
+    def test_deleting_all_samples_keeps_the_trees_and_audit_records(self) -> None:
         with self.device("2000000101") as device:
             self.send(device, 0, {"c_2000000101": 1})
             self.wait_for_ack(device, 0)
-        nodes = self.http.get("/nodes").json()
         self.assertEqual(self.sources().keys(), {"2000000101", "simulator", "2000000029"})
+        with self.device("2000000101", session="missing") as device:
+            self.send(device, 2, {"gap_check": 1})
+            self.wait_for_ack(device, 2)
+        nodes = self.http.get("/nodes").json()
+        events = set(self.query("SELECT id FROM event"))
         self.assertEqual(self.admin.delete("/data").status_code, 202)
-        self.assertEqual(self.sources(), {})
+        self.assertTrue(all(source["samples"] == 0 for source in self.sources().values()))
+        self.assertEqual(self.query("SELECT frames FROM telemetry_gap WHERE session = 'missing'"), [(2,)])
+        self.assertTrue(events <= set(self.query("SELECT id FROM event")))
         self.assertEqual((self.samples("true"), self.chunks()), (0, {}))
-        self.assertEqual(self.query("SELECT text FROM event WHERE ended_at IS NOT NULL"), [("admin deleted all recorded data",)])
+        self.wait_until(lambda: ("admin deleted all recorded samples",) in self.query("SELECT text FROM event WHERE ended_at IS NOT NULL"))
         self.assertEqual(self.http.get("/nodes").json(), nodes)
 
         self.fill("simulator", "c_simulator", 3, rows=100)
         self.sql("INSERT INTO deletion (everything, devices, channels, requested_by, api_time) VALUES (false, '{simulator}', '{}', 'admin', now())")
         time.sleep(0.5)
         self.assertEqual(self.samples("true"), 100)
-        other = subprocess.Popen([PROGRAM], env=self.settings | {"PRAXIS_API_ADDRESS": "127.0.0.1:0"}, stdout=subprocess.DEVNULL)
+        other = subprocess.Popen([PROGRAM], env=self.settings | {"PRAXIS_API_ADDRESS": "127.0.0.1:0", "PRAXIS_JOURNAL_DIR": self.settings["PRAXIS_JOURNAL_DIR"] + "/other"}, stdout=subprocess.DEVNULL)
         self.addCleanup(other.wait)
         self.addCleanup(other.terminate)
         self.wait_until(lambda: not self.query("SELECT * FROM deletion"))
@@ -177,42 +189,46 @@ class RecordingTests(StorageTestCase):
         sent: dict[int, float] = {}
         delays: list[float] = []
         is_done = threading.Event()
+        final_seq: int | None = None
 
-        def confirm(device) -> None:
+        def confirm(device: ClientConnection) -> None:
             last = -1
-            while not is_done.is_set() or last < max(sent):
+            while last != final_seq:
                 answer = json.loads(device.recv(timeout=5))
                 for seq in range(last + 1, answer["ack"] + 1):
                     delays.append(time.monotonic() - sent[seq])
                 last = answer["ack"]
 
-        def record(device) -> None:
-            while not is_done.is_set():
+        def record(device: ClientConnection) -> None:
+            nonlocal final_seq
+            while final_seq is None:
                 seq = len(sent)
+                if is_done.is_set():
+                    final_seq = seq
                 sent[seq] = time.monotonic()
                 self.send(device, seq, {"c_live": seq, "c_old_day": seq}, time_ns=time.time_ns())
                 time.sleep(0.005)
 
-        with self.device("2000000103", session="b") as device:
-            tasks = [threading.Thread(target=task, args=(device,)) for task in (record, confirm)]
+        with self.device("2000000103", session="b") as device, ThreadPoolExecutor(2) as pool:
+            tasks = [pool.submit(task, device) for task in (record, confirm)]
+            try:
+                time.sleep(0.5)
+                self.assertTrue(self.sources()["2000000103"]["is_connected"])
+                with self.connect_database() as backup:
+                    backup.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+                    backup.execute("SELECT count(*) FROM sample")
+                    last_before = max(sent)
+                    self.assertEqual(self.admin.delete("/data/2000000103").status_code, 202)
+                    first_after = max(sent) + 1
+                    self.wait_until(lambda: self.samples("channel = 'c_busy'") == 0)
+                    time.sleep(1.5)
+                    self.assertTrue(self.admin.get("/data").json()["is_busy"])
+                source = self.sources()["2000000103"]
+                time.sleep(0.3)
+            finally:
+                is_done.set()
             for task in tasks:
-                task.start()
-            time.sleep(0.5)
-            self.assertTrue(self.sources()["2000000103"]["is_connected"])
-            with self.connect_database() as backup:
-                backup.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
-                backup.execute("SELECT count(*) FROM sample")
-                last_before = max(sent)
-                self.assertEqual(self.admin.delete("/data/2000000103").status_code, 202)
-                first_after = max(sent) + 1
-                self.wait_until(lambda: self.samples("channel = 'c_busy'") == 0)
-                time.sleep(1.5)
-                self.assertTrue(self.admin.get("/data").json()["is_busy"])
-            source = self.sources()["2000000103"]
-            time.sleep(0.3)
-            is_done.set()
-            for task in tasks:
-                task.join()
+                task.result()
 
         stored = {int(value) for (value,) in self.query("SELECT value FROM sample WHERE channel = 'c_live'")}
         self.assertGreaterEqual(stored, set(range(first_after, len(sent))))

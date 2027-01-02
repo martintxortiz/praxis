@@ -75,7 +75,7 @@ pub struct App {
     hub: Mutex<Hub>,
     events: Mutex<EventLog>,
     recorder: Recorder,
-    journal: Journal,
+    journal: Arc<Journal>,
     storage: Storage,
     tree_changed: signals::Sender<()>,
     history_turns: Semaphore,
@@ -92,13 +92,15 @@ struct Health {
     status: &'static str,
     timestamp: DateTime<Utc>,
     is_storing: bool,
+    is_journaling: bool,
     queued_samples: usize,
 }
 
 async fn health(State(app): State<Shared>) -> Json<Health> {
     let is_storing = app.recorder.is_storing();
-    let status = if is_storing { "ok" } else { "degraded" };
-    Json(Health { status, timestamp: Utc::now(), is_storing, queued_samples: app.recorder.queued_samples() })
+    let is_journaling = app.journal.is_healthy();
+    let status = if is_storing && is_journaling { "ok" } else { "degraded" };
+    Json(Health { status, timestamp: Utc::now(), is_storing, is_journaling, queued_samples: app.recorder.queued_samples() })
 }
 
 fn router(app: Shared) -> Router {
@@ -147,8 +149,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     db::migrate(&pools.background).await?;
     auth::create_first_user(&pools.background).await?;
 
-    let (journal, records) = Journal::new();
-    let (recorder, queue) = Recorder::new();
+    let journal = Journal::open()?;
+    journal.drain(&pools.background).await?;
+    let recorder = Recorder::default();
     let auth = AuthStore::load(pools.background.clone()).await?;
     let catalog = CatalogStore::load(pools.background.clone()).await?;
     let events = EventLog::load(journal.clone(), &pools.background, &catalog.get()).await?;
@@ -188,8 +191,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
 
     let mut background = JoinSet::new();
-    background.spawn(recorder::run(Arc::clone(&app), queue));
-    background.spawn(journal::run(app.pools.background.clone(), records));
+    background.spawn(recorder::run(Arc::clone(&app)));
+    background.spawn(Arc::clone(&app.journal).sync());
+    background.spawn(Arc::clone(&app.journal).run(app.pools.background.clone()));
     background.spawn(storage::run(Arc::clone(&app)));
     background.spawn(watch::run(Arc::clone(&app)));
     background.spawn(auth::run(Arc::clone(&app)));
@@ -242,22 +246,30 @@ async fn stop_signal() {
     }
 }
 
-fn is_healthy() -> Result<bool, Box<dyn Error>> {
+fn is_healthy(liveness_only: bool) -> Result<bool, Box<dyn Error>> {
+    #[derive(serde::Deserialize)]
+    struct Report {
+        status: String,
+    }
+
     let limit = Duration::from_secs(3);
     let mut connection = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, address()?.port()).into(), limit)?;
     connection.set_read_timeout(Some(limit))?;
     connection.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
     let mut answer = String::new();
     connection.read_to_string(&mut answer)?;
-    Ok(answer.starts_with("HTTP/1.1 200"))
+    let Some((headers, body)) = answer.split_once("\r\n\r\n") else { return Ok(false) };
+    let report = serde_json::from_str::<Report>(body)?;
+    println!("{body}");
+    Ok(headers.starts_with("HTTP/1.1 200 ") && (liveness_only || report.status == "ok"))
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let _ = dotenvy::dotenv();
     let arguments: Vec<String> = env::args().skip(1).collect();
-    if arguments == ["health"] {
-        return if is_healthy().unwrap_or(false) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    if arguments == ["health"] || arguments == ["live"] {
+        return if is_healthy(arguments == ["live"]).unwrap_or(false) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     tracing_subscriber::fmt().with_ansi(std::io::stdout().is_terminal()).init();
     let ended = if arguments.is_empty() { run().await } else { auth::manage(&arguments).await };

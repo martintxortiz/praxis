@@ -44,23 +44,37 @@ pub struct Channel {
 }
 
 pub async fn latest_samples(pool: &PgPool) -> sqlx::Result<Vec<Channel>> {
-    // Steps through the index, one lookup per channel. DISTINCT ON reads every sample that was ever stored.
-    sqlx::query_as(
-        "WITH RECURSIVE known AS (
-             (SELECT channel FROM sample ORDER BY channel DESC LIMIT 1)
-             UNION ALL
-             SELECT (SELECT sample.channel FROM sample WHERE sample.channel < known.channel ORDER BY sample.channel DESC LIMIT 1)
-             FROM known WHERE known.channel IS NOT NULL
-         )
-         SELECT last.* FROM known CROSS JOIN LATERAL (
-             SELECT channel AS key, device, time, value, text FROM sample
-             WHERE channel = known.channel ORDER BY time DESC LIMIT 1
-         ) AS last
-         WHERE known.channel IS NOT NULL
-         ORDER BY last.key DESC",
+    // Plan each range separately. A database with thousands of old chunks can exhaust the lock
+    // table before the first row of an unrestricted query, including when the API starts.
+    let ranges: Vec<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT min(range_start), max(range_end) FROM (
+             SELECT range_start, range_end, (row_number() OVER (ORDER BY range_start) - 1) / 128 AS part
+             FROM timescaledb_information.chunks WHERE hypertable_schema = current_schema() AND hypertable_name = 'sample'
+         ) AS chunks GROUP BY part ORDER BY part DESC",
     )
     .fetch_all(pool)
-    .await
+    .await?;
+    let mut latest = std::collections::BTreeMap::new();
+    for (start, end) in ranges {
+        // Step through the index once per channel instead of scanning the entire range.
+        let rows: Vec<Channel> = sqlx::query_as(
+            "WITH RECURSIVE known AS (
+                 (SELECT channel FROM sample WHERE time >= $1 AND time < $2 ORDER BY channel DESC LIMIT 1)
+                 UNION ALL
+                 SELECT (SELECT channel FROM sample WHERE time >= $1 AND time < $2 AND channel < known.channel ORDER BY channel DESC LIMIT 1)
+                 FROM known WHERE known.channel IS NOT NULL
+             )
+             SELECT last.* FROM known CROSS JOIN LATERAL (
+                 SELECT channel AS key, device, time, value, text FROM sample
+                 WHERE time >= $1 AND time < $2 AND channel = known.channel ORDER BY time DESC LIMIT 1
+             ) AS last WHERE known.channel IS NOT NULL",
+        )
+        .bind(start).bind(end).persistent(false).fetch_all(pool).await?;
+        for row in rows {
+            latest.entry(row.key.clone()).or_insert(row);
+        }
+    }
+    Ok(latest.into_values().rev().collect())
 }
 
 pub async fn list_channels(State(app): State<Shared>) -> ApiResult<Json<Vec<Channel>>> {

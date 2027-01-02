@@ -131,7 +131,7 @@ class ArchiveTests(DeviceTestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.1)
 
-    def test_the_event_of_a_removed_channel_is_forgotten(self) -> None:
+    def test_removing_a_channel_ends_its_event_and_keeps_the_record(self) -> None:
         def systems() -> list[str]:
             with self.viewer() as viewer:
                 while "systems" not in (message := json.loads(viewer.recv(timeout=5))):
@@ -148,7 +148,7 @@ class ArchiveTests(DeviceTestCase):
         self.wait_until(lambda: "Fuel tank" not in systems())
         self.assertEqual(self.delete(node, with_data=True).status_code, 204)
         self.assertNotIn("Fuel tank", systems())
-        self.wait_until(lambda: not self.query("SELECT * FROM event WHERE key = 'e_hot'"))
+        self.wait_until(lambda: self.query("SELECT ended_at IS NOT NULL FROM event WHERE key = 'e_hot'") == [(True,)])
         with self.device("2000000205") as device:
             device.send(json.dumps({"seq": 1, "time": START + 1000, "values": {"e_hot": True}, "channels": {"e_hot": event}}))
             self.wait_for_ack(device, 1)

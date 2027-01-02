@@ -66,7 +66,7 @@ impl ClockWatch {
         }
         self.recorded_ms = Some(offset_ms);
         let now = Utc::now();
-        app.journal.write(Record::ClockOffset { device: self.device, measured_at: now, offset_ms });
+        app.journal.write(Record::ClockOffset { device: self.device.to_string(), measured_at: now, offset_ms });
         if offset_ms.abs() >= WARN_MS {
             tracing::warn!("The clock of device {} is off by {:.1} seconds", self.device, offset_ms / 1000.0);
             self.start_alert(app);

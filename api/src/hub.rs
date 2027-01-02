@@ -30,11 +30,20 @@ pub struct LastMessage {
     ms: u64,
 }
 
+// A frame that is in the database. Its events are safe once the journal is on disk up to the position.
+#[derive(Clone, Copy)]
+pub struct Stored {
+    pub seq: i64,
+    pub journal_position: u64,
+}
+
 pub struct DeviceLink {
     pub device: DeviceId,
     pub session: String,
+    pub anonymous: bool,
     pub outbox: mpsc::Sender<Outgoing>,
-    pub stored: watch::Sender<Option<i64>>,
+    pub stored: watch::Sender<Option<Stored>>,
+    pub storage_error: watch::Sender<bool>,
     pub round_trip: RoundTrip,
     received: Mutex<(u64, Instant)>,
     pending: Mutex<Option<Pending>>,
@@ -42,11 +51,16 @@ pub struct DeviceLink {
 
 impl DeviceLink {
     pub fn new(device: DeviceId, session: String, outbox: mpsc::Sender<Outgoing>) -> Self {
+        let anonymous = session.is_empty();
+        // Clients can supply at most 64 characters. A local identity can never match one of theirs.
+        let session = if anonymous { format!("connection without a session identifier: {}", Uuid::new_v4()) } else { session };
         Self {
             device,
             session,
+            anonymous,
             outbox,
             stored: watch::Sender::new(None),
+            storage_error: watch::Sender::new(false),
             round_trip: RoundTrip::default(),
             received: Mutex::new((0, Instant::now())),
             pending: Mutex::new(Some(HashMap::new())),
@@ -81,6 +95,11 @@ impl DeviceLink {
         if let Some(pending) = lock(&self.pending).as_mut() {
             pending.remove(&command);
         }
+    }
+
+    #[cfg(test)]
+    pub fn pending_count(&self) -> usize {
+        lock(&self.pending).as_ref().map_or(0, HashMap::len)
     }
 
     pub fn finish(&self, command: Uuid, result: CommandResult) -> Result<(), CommandResult> {
@@ -228,6 +247,9 @@ impl Hub {
     ) -> Option<String> {
         let mut problems = Vec::new();
         let mut report = |key: &ChannelKey, problem: String| {
+            if reported.len() >= 1024 {
+                reported.clear();
+            }
             if reported.insert(key.clone()) {
                 problems.push(format!("{key}: {problem}"));
             }
@@ -370,6 +392,10 @@ impl Hub {
         self.connections.iter().map(|(device, count)| (*device, *count > 0)).collect()
     }
 
+    pub fn forget_disconnected(&mut self, removed: impl Fn(DeviceId) -> bool) {
+        self.connections.retain(|id, count| *count > 0 || !removed(*id));
+    }
+
     pub fn join(&mut self, link: &DeviceLink) {
         *self.connections.entry(link.device).or_default() += 1;
     }
@@ -428,7 +454,16 @@ mod tests {
         hub.show(&viewer, &HashSet::new(), &one);
         for (seq, value) in [(0, 1.0), (1, 9.0), (2, 1.0)] {
             let values = HashMap::from([(key.clone(), vec![Value::Number(value)])]);
-            let mut frame = Frame { seq, sent: None, times: vec![seq], values, channels: HashMap::new() };
+            let mut frame = Frame {
+                seq,
+                refused: 0,
+                replay: false,
+                journal_position: 0,
+                sent: None,
+                times: vec![seq],
+                values,
+                channels: HashMap::new(),
+            };
             hub.accept(&link, &mut frame, Journey::default(), true, &mut HashSet::new());
         }
         hub.show(&viewer, &one, &two);
@@ -438,6 +473,22 @@ mod tests {
         hub.show(&viewer, &two, &one);
         let shown_again = viewer.take_changes();
         assert_eq!((&shown_again[&key].newest.value, shown_again[&key].newest.journey), (&Value::Number(1.0), None));
+    }
+
+    #[test]
+    fn discarded_connections_do_not_accumulate() {
+        let mut hub = Hub::default();
+        let (outbox, _) = mpsc::channel(1);
+        let device = DeviceId::parse("1000000001").unwrap();
+        let link = Arc::new(DeviceLink::new(device, String::new(), outbox));
+        hub.join(&link);
+        hub.forget_disconnected(|_| true);
+        assert_eq!(hub.devices(), [(device, true)]);
+        hub.leave(&link);
+        hub.forget_disconnected(|_| false);
+        assert_eq!(hub.devices(), [(device, false)]);
+        hub.forget_disconnected(|_| true);
+        assert!(hub.devices().is_empty());
     }
 
     #[test]
@@ -459,6 +510,9 @@ mod tests {
 
         let mut frame = Frame {
             seq: 1,
+            refused: 0,
+            replay: false,
+            journal_position: 0,
             sent: None,
             times: vec![10, 20, 30],
             values: HashMap::from([(key.clone(), vec![Value::Number(1.0), Value::Number(9.0), Value::Number(3.0)])]),
@@ -473,6 +527,9 @@ mod tests {
 
         let mut batch = Frame {
             seq: 2,
+            refused: 0,
+            replay: false,
+            journal_position: 0,
             sent: None,
             times: vec![40, 50, 60, 70],
             values: HashMap::from([(key.clone(), vec![Value::Number(2.0), Value::Number(12.0), Value::Number(0.5), Value::Number(5.0)])]),

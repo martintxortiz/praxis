@@ -92,15 +92,26 @@ pub async fn send_command(
 
     let id = Uuid::new_v4();
     let sent_at = Utc::now();
+    let mut records = Vec::with_capacity(targets.len());
     for &(device, ref link) in &targets {
         let (outcome, error) = match link {
             Ok(_) => (Outcome::Unknown, None),
             Err(problem) => (Outcome::Failed, Some(problem.clone())),
         };
         let (key, value, priority, sender) = (key.clone(), value.clone(), command.priority, login.user.clone());
-        if !app.journal.write(Record::CommandSent { id, device, key, value, priority, sender, sent_at, outcome, error }) {
-            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Could not record the command. Nothing was sent."));
+        records.push(Record::CommandSent { id, device: device.to_string(), key, value, priority, sender, sent_at, outcome, error });
+    }
+    // A broadcast has one durability boundary. Do not send to any target before the sync succeeds.
+    let refusal = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Could not record the command. Nothing was sent.");
+    if app.journal.has_loss() || !app.journal.write_batch(&records) {
+        return Err(refusal());
+    }
+    if !app.journal.wait_synced().await {
+        for &(device, _) in targets.iter().filter(|(_, link)| link.is_ok()) {
+            let error = Some("Praxis could not save the command on disk. Nothing was sent".into());
+            app.journal.write(Record::CommandEnded { id, device: device.to_string(), outcome: Outcome::Failed, error, answered_at: None });
         }
+        return Err(refusal());
     }
     if targets.iter().all(|(_, link)| link.is_err()) {
         let refusals: Vec<String> = targets
@@ -170,18 +181,27 @@ async fn execute(app: &App, id: Uuid, link: &DeviceLink, message: String) -> (Ou
         Ok(result) => (read_result(result), Some(Utc::now())),
         Err(problem) => ((Outcome::Unknown, Some(problem.into())), None),
     };
-    app.journal.write(Record::CommandEnded { id, device: link.device, outcome, error: error.clone(), answered_at });
+    if !app.journal.write(Record::CommandEnded { id, device: link.device.to_string(), outcome, error: error.clone(), answered_at }) {
+        return (Outcome::Unknown, Some("The command may have run. Praxis could not save its result on disk".into()));
+    }
     (outcome, error)
 }
 
 async fn ask(id: Uuid, link: &DeviceLink, json: String) -> Result<CommandResult, &'static str> {
+    // Dropping the HTTP request also drops this future, even while the device is still connected.
+    struct Pending<'a>(&'a DeviceLink, Uuid);
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            self.0.forget_result(self.1);
+        }
+    }
     let mut result = link.expect_result(id).ok_or(LOST)?;
+    let _pending = Pending(link, id);
     let answer = time::timeout(TIMEOUT, async {
         link.outbox.send(Outgoing::Command { json, start_by: Instant::now() + START_WITHIN }).await.map_err(|_| LOST)?;
         (&mut result).await.map_err(|_| LOST)
     })
     .await;
-    link.forget_result(id);
     answer.unwrap_or_else(|_| {
         result.close();
         result.try_recv().map_err(|_| "did not answer in time")
@@ -196,7 +216,7 @@ pub fn receive_result(app: &App, link: &DeviceLink, result: CommandResult) {
     if let Err(result) = link.finish(id, result) {
         tracing::warn!("Device {} answered a command that nobody waits for anymore: {id}", link.device);
         let (outcome, error) = read_result(result);
-        app.journal.write(Record::CommandEnded { id, device: link.device, outcome, error, answered_at: Some(Utc::now()) });
+        app.journal.write(Record::CommandEnded { id, device: link.device.to_string(), outcome, error, answered_at: Some(Utc::now()) });
     }
 }
 
@@ -235,4 +255,23 @@ pub async fn list_commands(State(app): State<Shared>, Query(filter): Query<Comma
     .fetch_all(&app.pools.requests)
     .await?;
     Ok(Json(records))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelling_a_request_releases_its_pending_result() {
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let link = DeviceLink::new(DeviceId::parse("1000000001").unwrap(), "run".into(), sender);
+        let mut request = Box::pin(ask(Uuid::new_v4(), &link, String::new()));
+        tokio::select! {
+            _ = &mut request => panic!("the device has not answered"),
+            Some(_) = receiver.recv() => {}
+        }
+        assert_eq!(link.pending_count(), 1);
+        drop(request);
+        assert_eq!(link.pending_count(), 0);
+    }
 }

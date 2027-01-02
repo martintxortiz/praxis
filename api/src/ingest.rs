@@ -27,7 +27,7 @@ use crate::{
     clock::ClockWatch,
     commands,
     http::{ApiError, ApiResult, Path, Query},
-    hub::{DeviceLink, Outgoing},
+    hub::{DeviceLink, Outgoing, Stored},
     journey::Transit,
     lock,
     protocol::{self, ChannelKey, DeviceId, Frame, Message},
@@ -89,6 +89,13 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
     tracing::info!("Device {device} connected");
     lock(&app.events).add(Some(device), Level::Info, format!("{} connected", app.catalog.get().device_name(device)));
 
+    if link.anonymous {
+        lock(&app.events).add(
+            Some(device),
+            Level::Warning,
+            format!("Device {device} sent no session identifier. Praxis can check sequence gaps only within this connection. An identical sample marked for replay may be a resend"),
+        );
+    }
     let (mut sink, mut stream) = socket.split();
     let mut session = Session {
         app: &app,
@@ -97,11 +104,12 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
         clock: ClockWatch::new(device),
         transit: Transit::new(),
         reported: HashSet::new(),
-        skips_storing: false,
     };
+    let mut storage_error = link.storage_error.subscribe();
     let problem = tokio::select! {
         ended = session.receive(&mut stream) => ended.err(),
-        () = send(&mut sink, &link, outgoing) => None,
+        _ = storage_error.wait_for(|failed| *failed) => Some("could not read temporary telemetry"),
+        () = send(&app, &mut sink, &link, outgoing) => None,
         () = app.auth.until_refused(|access| access.has_key(&key)) => Some("has a key that was replaced or removed"),
     };
     session.clock.record(&app);
@@ -113,7 +121,7 @@ async fn serve(app: Shared, socket: WebSocket, device: DeviceId, key: Hash, quer
     }
 }
 
-async fn send(sink: &mut SplitSink<WebSocket, Packet>, link: &DeviceLink, mut outgoing: mpsc::Receiver<Outgoing>) {
+async fn send(app: &App, sink: &mut SplitSink<WebSocket, Packet>, link: &DeviceLink, mut outgoing: mpsc::Receiver<Outgoing>) {
     #[derive(Serialize)]
     #[serde(rename_all = "lowercase")]
     enum Answer {
@@ -121,6 +129,10 @@ async fn send(sink: &mut SplitSink<WebSocket, Packet>, link: &DeviceLink, mut ou
         Error(String),
     }
     let mut stored = link.stored.subscribe();
+    // The receive task may have queued the first frame before the send task started.
+    stored.mark_changed();
+    let mut synced = app.journal.synced();
+    let mut waiting: Option<Stored> = None;
     let mut ping_check = time::interval(PING_CHECK);
     ping_check.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     loop {
@@ -140,10 +152,18 @@ async fn send(sink: &mut SplitSink<WebSocket, Packet>, link: &DeviceLink, mut ou
                 }
                 continue;
             }
-            Ok(()) = stored.changed() => match *stored.borrow_and_update() {
-                Some(seq) => serde_json::to_string(&Answer::Ack(seq)),
-                None => continue,
-            },
+            // Finish one confirmation before reading the next, or a steady flow of events would postpone all of them.
+            Ok(()) = stored.changed(), if waiting.is_none() => {
+                waiting = *stored.borrow_and_update();
+                synced.mark_changed();
+                continue;
+            }
+            // The device keeps its copy of an event frame until the disk has the event.
+            Ok(()) = synced.changed(), if waiting.is_some() => {
+                let position = *synced.borrow_and_update();
+                let Some(frame) = waiting.take_if(|frame| frame.journal_position <= position) else { continue };
+                serde_json::to_string(&Answer::Ack(frame.seq))
+            }
         };
         let Ok(answer) = answer else { continue };
         if sink.send(Packet::Text(answer.into())).await.is_err() {
@@ -159,7 +179,6 @@ struct Session<'a> {
     clock: ClockWatch,
     transit: Transit,
     reported: HashSet<ChannelKey>,
-    skips_storing: bool,
 }
 
 impl Session<'_> {
@@ -182,11 +201,11 @@ impl Session<'_> {
             };
             let Some(text) = time::timeout(SILENCE, next).await.map_err(|_| "went silent")?? else { return Ok(()) };
             self.link.count_message();
-            time::timeout(SILENCE, self.handle(&text)).await.map_err(|_| "had to wait too long for the database")??;
+            self.handle(&text)?;
         }
     }
 
-    async fn handle(&mut self, text: &str) -> Result<(), &'static str> {
+    fn handle(&mut self, text: &str) -> Result<(), &'static str> {
         let received_at = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
         let device = self.link.device;
         if text.len() > MAX_FRAME_CHARS && text.chars().count() > MAX_FRAME_CHARS {
@@ -195,10 +214,10 @@ impl Session<'_> {
             return Ok(());
         }
         match Message::parse(text) {
-            Ok(Message::Frame(frame)) => return self.handle_frame(frame, received_at).await,
+            Ok(Message::Frame(frame)) => return self.handle_frame(frame, received_at),
             Ok(Message::Commands(commands)) => {
                 lock(&self.app.hub).accept_commands(self.link, commands.clone());
-                self.skips_storing |= !self.app.recorder.try_add_commands(self.link, commands);
+                self.app.recorder.add_commands(self.link, commands).map_err(|error| self.storage_error(error))?;
             }
             Ok(Message::Result(result)) => commands::receive_result(self.app, self.link, result),
             Err(problem) => {
@@ -210,11 +229,14 @@ impl Session<'_> {
         Ok(())
     }
 
-    async fn handle_frame(&mut self, mut frame: Frame, received_at: i64) -> Result<(), &'static str> {
+    fn handle_frame(&mut self, mut frame: Frame, received_at: i64) -> Result<(), &'static str> {
         let device = self.link.device;
         let is_live = frame.seq >= self.live_from;
+        frame.replay = !is_live;
+        let incoming = frame.samples();
         let journey = self.transit.add(frame.end(), frame.sent, received_at);
         let refusal = lock(&self.app.hub).accept(self.link, &mut frame, journey, is_live, &mut self.reported);
+        frame.refused = incoming - frame.samples();
         let catalog = self.app.catalog.get();
         if let Some(refusal) = refusal {
             tracing::error!("Device {device} sent values that are not stored: {refusal}");
@@ -224,20 +246,21 @@ impl Session<'_> {
                 Level::Warning,
                 format!("{} sent values that are not stored: {start}", catalog.device_name(device)),
             );
-            self.answer(refusal);
+            self.answer(start);
         }
-        lock(&self.app.events).receive(self.link, &frame, is_live, &catalog);
+        frame.journal_position = lock(&self.app.events).receive(self.link, &frame, is_live, &catalog);
         self.clock.check_bounds(self.app, frame.start(), frame.end(), received_at);
-        if !is_live {
-            self.app.recorder.add(self.link, frame).await;
-            return Ok(());
+        if is_live {
+            self.clock.add(self.app, frame.end(), received_at);
         }
-        self.clock.add(self.app, frame.end(), received_at);
-        self.skips_storing = self.skips_storing || !self.app.recorder.try_add(self.link, frame);
-        if self.skips_storing && self.app.recorder.has_caught_up() {
-            return Err("has to resend what could not be stored");
-        }
-        Ok(())
+        self.app.recorder.add(self.link, frame).map_err(|error| self.storage_error(error))
+    }
+
+    fn storage_error(&self, error: std::io::Error) -> &'static str {
+        let device = self.link.device;
+        tracing::error!("Could not buffer data from device {device}: {error}");
+        lock(&self.app.events).add(Some(device), Level::Critical, format!("Praxis could not buffer data from device {device} on disk"));
+        "could not buffer telemetry on disk"
     }
 
     fn answer(&self, problem: String) {

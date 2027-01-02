@@ -190,6 +190,19 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([time_ns for part in parts for time_ns in part["times"]], list(range(start, start + count * 10_000, 10_000)))
         self.assertEqual([value for part in parts for value in part["columns"]["p"]], [i / 7 for i in range(count)])
 
+    def test_a_batch_spanning_more_than_a_week_keeps_every_reading(self) -> None:
+        device = Device(2000000001, NOWHERE)
+        device.create_channel("pressure")
+        start = 1_767_225_600_000_000_000
+        week = 7 * 86_400 * 10**9
+        times = [start, start + week, start + week + 1000, start + 2 * week]
+        device.push_batch({"pressure": [1, 2, 3, 4]}, timestamps_ns=times)
+        first, second = frames(device)
+        self.assertEqual((first["seq"], first["times"], first["columns"]["pressure"]), (0, times[:2], [1, 2]))
+        self.assertEqual((second["seq"], second["times"], second["columns"]["pressure"]), (1, times[2:], [3, 4]))
+        self.assertIn("pressure", first["channels"])
+        self.assertEqual(second["channels"], {})
+
     def test_a_full_buffer_loses_the_oldest(self) -> None:
         with patch("praxis_device.buffer.MAX_MEMORY_BYTES", 50_000):
             device = Device(2000000001, NOWHERE)

@@ -53,6 +53,8 @@ services:
     restart: unless-stopped
     expose:
       - "8000"
+    volumes:
+      - api_journal:/var/lib/praxis
     depends_on:
       db:
         condition: service_healthy
@@ -70,7 +72,8 @@ services:
         max-size: "100m"
         max-file: "50"
     healthcheck:
-      test: ["CMD", "/praxis-api", "health"]
+      # Keep the proxy connected during a database outage. Use /praxis-api health to check storage.
+      test: ["CMD", "/praxis-api", "live"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -102,4 +105,5 @@ services:
 
 volumes:
   timescaledb_data:
+  api_journal:
   backups:

@@ -3,6 +3,7 @@ import json
 import os
 import socket
 import subprocess
+import tempfile
 import time
 import unittest
 from contextlib import contextmanager
@@ -29,6 +30,7 @@ def setUpModule() -> None:
 
 
 class ApiTestCase(unittest.TestCase):
+    api: subprocess.Popen[bytes]
     admin_url: str
     database_url: str
     settings: dict[str, str]
@@ -50,14 +52,17 @@ class ApiTestCase(unittest.TestCase):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             cls.address = f"127.0.0.1:{free.getsockname()[1]}"
+        journal = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(journal.cleanup)
         cls.settings = os.environ | {
+            "PRAXIS_JOURNAL_DIR": journal.name,
             "DATABASE_URL": cls.database_url,
             "PRAXIS_API_ADDRESS": cls.address,
             "PRAXIS_ADMIN_PASSWORD": ADMIN_PASSWORD,
             "PRAXIS_ALLOW_SHORT_PASSWORDS": "",
             "RUST_LOG": "off",
         }
-        api = subprocess.Popen([PROGRAM], env=cls.settings, stdout=subprocess.DEVNULL)
+        api = cls.api = subprocess.Popen([PROGRAM], env=cls.settings, stdout=subprocess.DEVNULL)
         cls.addClassCleanup(api.wait)
         cls.addClassCleanup(api.terminate)
         cls.http = httpx.Client(base_url=f"http://{cls.address}/api/v1")
@@ -134,8 +139,8 @@ class DeviceTestCase(ApiTestCase):
                 time.sleep(0.2)
         raise AssertionError("The API did not read the key")
 
-    def wait_until(self, is_done) -> None:
-        deadline = time.monotonic() + 5
+    def wait_until(self, is_done, seconds: float = 5) -> None:
+        deadline = time.monotonic() + seconds
         while not is_done():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)

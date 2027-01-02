@@ -3,7 +3,7 @@ use std::{
     env,
     error::Error,
     io,
-    sync::{LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::{Duration, Instant},
 };
 
@@ -29,6 +29,8 @@ use crate::{
 };
 
 const COOKIE: &str = "praxis_session";
+// A viewer may leave without logging out. Keep active connections and a bounded set of idle tokens.
+const IDLE_SESSIONS: usize = 128;
 const SESSION: TimeDelta = TimeDelta::days(30);
 const BROWSER_COOKIE: &str = "praxis_browser";
 const BROWSER: TimeDelta = TimeDelta::days(400);
@@ -37,7 +39,7 @@ const MAX_PASSWORD_LENGTH: usize = 1024;
 const REFRESH: Duration = Duration::from_secs(5);
 const CHECK: Duration = Duration::from_secs(1);
 const FIRST_USER: &str = "admin";
-const USAGE: &str = "Use one of: health, add-user NAME, remove-user NAME, add-key NAME, remove-key NAME";
+const USAGE: &str = "Use one of: health, live, add-user NAME, remove-user NAME, add-key NAME, remove-key NAME";
 
 static STRANGER_TURN: Semaphore = Semaphore::const_new(1);
 static KNOWN_TURN: Semaphore = Semaphore::const_new(1);
@@ -93,6 +95,7 @@ fn browser_token(password_hash: &str) -> String {
 pub struct Login {
     pub user: String,
     token: Hash,
+    _session: Arc<Session>,
 }
 
 struct Session {
@@ -101,16 +104,20 @@ struct Session {
 }
 
 pub struct Access {
-    sessions: HashMap<Hash, Session>,
+    sessions: HashMap<Hash, Arc<Session>>,
     browsers: HashMap<String, Hash>,
     keys: HashSet<Hash>,
 }
 
 impl Access {
-    async fn load_sessions(pool: &PgPool) -> sqlx::Result<HashMap<Hash, Session>> {
-        let sessions: Vec<(Hash, String, DateTime<Utc>)> =
-            sqlx::query_as("SELECT token_hash, user_name, expires_at FROM user_session").fetch_all(pool).await?;
-        Ok(sessions.into_iter().map(|(token, user, expires_at)| (token, Session { user, expires_at })).collect())
+    async fn load_sessions(pool: &PgPool) -> sqlx::Result<HashMap<Hash, Arc<Session>>> {
+        let sessions: Vec<(Hash, String, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT token_hash, user_name, expires_at FROM user_session WHERE expires_at > now() ORDER BY expires_at DESC LIMIT $1",
+        )
+        .bind(IDLE_SESSIONS as i64)
+        .fetch_all(pool)
+        .await?;
+        Ok(sessions.into_iter().map(|(token, user, expires_at)| (token, Arc::new(Session { user, expires_at }))).collect())
     }
 
     async fn load_browsers(pool: &PgPool) -> sqlx::Result<HashMap<String, Hash>> {
@@ -123,12 +130,31 @@ impl Access {
         Ok(keys.into_iter().collect())
     }
 
-    fn session(&self, token: &Hash) -> Option<&Session> {
+    fn session(&self, token: &Hash) -> Option<&Arc<Session>> {
         self.sessions.get(token).filter(|session| session.expires_at > Utc::now())
     }
 
     fn login(&self, token: Hash) -> Option<Login> {
-        Some(Login { user: self.session(&token)?.user.clone(), token })
+        let session = self.session(&token)?;
+        Some(Login { user: session.user.clone(), token, _session: Arc::clone(session) })
+    }
+
+    fn trim_idle(&mut self) {
+        if self.sessions.len() <= IDLE_SESSIONS {
+            return;
+        }
+        let mut idle: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| Arc::strong_count(session) == 1)
+            .map(|(key, session)| (session.expires_at, *key))
+            .collect();
+        if idle.len() > IDLE_SESSIONS {
+            idle.sort_unstable_by(|a, b| b.cmp(a));
+            for (_, key) in idle.into_iter().skip(IDLE_SESSIONS) {
+                self.sessions.remove(&key);
+            }
+        }
     }
 
     pub fn has_login(&self, login: &Login) -> bool {
@@ -165,10 +191,36 @@ impl AuthStore {
         self.current.write().unwrap_or_else(PoisonError::into_inner)
     }
 
+    async fn login(&self, token: Hash) -> Option<Login> {
+        if let Some(login) = self.get().login(token) {
+            return Some(login);
+        }
+        // A cache miss must never authorize a request if the database cannot check the token.
+        let _turn = self.turn.lock().await;
+        let stored = sqlx::query_as("SELECT user_name, expires_at FROM user_session WHERE token_hash = $1 AND expires_at > now()")
+            .bind(token.as_slice())
+            .fetch_optional(&self.pool);
+        let (user, expires_at) = db::limit(GIVE_UP, stored).await.ok()??;
+        let mut access = self.write();
+        access.sessions.insert(token, Arc::new(Session { user, expires_at }));
+        let login = access.login(token);
+        access.trim_idle();
+        login
+    }
+
     async fn refresh_sessions(&self) {
         let _turn = self.turn.lock().await;
-        match db::limit(GIVE_UP, Access::load_sessions(&self.pool)).await {
-            Ok(sessions) => self.write().sessions = sessions,
+        let tokens: Vec<Hash> = self.get().sessions.keys().copied().collect();
+        let valid = sqlx::query_scalar::<_, Hash>("SELECT token_hash FROM user_session WHERE token_hash = ANY($1) AND expires_at > now()")
+            .bind(tokens.iter().map(Hash::as_slice).collect::<Vec<_>>())
+            .fetch_all(&self.pool);
+        match db::limit(GIVE_UP, valid).await {
+            Ok(valid) => {
+                let valid: HashSet<_> = valid.into_iter().collect();
+                let mut access = self.write();
+                access.sessions.retain(|token, _| valid.contains(token));
+                access.trim_idle();
+            }
             Err(error) => tracing::error!("Could not read the sessions: {error}"),
         }
     }
@@ -219,9 +271,9 @@ pub fn api_key(headers: &HeaderMap) -> Option<Hash> {
 }
 
 pub async fn require_login(State(app): State<Shared>, mut request: Request, next: Next) -> ApiResult<Response> {
-    let login = cookie_token(request.headers(), COOKIE)
-        .and_then(|token| app.auth.get().login(token))
-        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Log in first"))?;
+    let refused = || ApiError::new(StatusCode::UNAUTHORIZED, "Log in first");
+    let token = cookie_token(request.headers(), COOKIE).ok_or_else(refused)?;
+    let login = app.auth.login(token).await.ok_or_else(refused)?;
     request.extensions_mut().insert(login);
     let mut response = next.run(request).await;
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -289,7 +341,9 @@ pub async fn login(State(app): State<Shared>, headers: HeaderMap, Json(input): J
     }
     lock(&app.auth.attempts).by_login.remove(&(name.clone(), is_known));
     tracing::info!("{name} logged in");
-    app.auth.write().sessions.insert(token_hash, Session { user: name, expires_at });
+    let mut access = app.auth.write();
+    access.sessions.insert(token_hash, Arc::new(Session { user: name, expires_at }));
+    access.trim_idle();
     Ok(set_cookies(&headers, [(COOKIE, &token, SESSION), (BROWSER_COOKIE, &browser_token(&password_hash), BROWSER)]))
 }
 
@@ -547,8 +601,24 @@ mod tests {
     }
 
     #[test]
+    fn idle_logins_do_not_accumulate_or_evict_an_active_viewer() {
+        let mut access = Access { sessions: HashMap::new(), browsers: HashMap::new(), keys: HashSet::new() };
+        for index in 0..IDLE_SESSIONS * 2 {
+            let session = Session { user: "test".into(), expires_at: Utc::now() + TimeDelta::seconds(60 + index as i64) };
+            access.sessions.insert(hash(&index.to_string()), Arc::new(session));
+        }
+        let viewer = access.login(hash("0")).unwrap();
+        access.trim_idle();
+        assert_eq!(access.sessions.len(), IDLE_SESSIONS + 1);
+        assert!(access.has_login(&viewer));
+        drop(viewer);
+        access.trim_idle();
+        assert_eq!(access.sessions.len(), IDLE_SESSIONS);
+    }
+
+    #[test]
     fn an_expired_session_has_no_access() {
-        let session = |seconds| Session { user: "alice".into(), expires_at: Utc::now() + TimeDelta::seconds(seconds) };
+        let session = |seconds| Arc::new(Session { user: "alice".into(), expires_at: Utc::now() + TimeDelta::seconds(seconds) });
         let sessions = HashMap::from([(hash("new"), session(60)), (hash("old"), session(-1))]);
         let access = Access { sessions, browsers: HashMap::new(), keys: HashSet::new() };
         assert_eq!(access.login(hash("new")).unwrap().user, "alice");

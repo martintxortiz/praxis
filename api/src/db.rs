@@ -8,7 +8,7 @@ use tokio::time;
 
 use crate::rules::Tree;
 
-const MIGRATIONS: [(&str, &str); 10] = [
+const MIGRATIONS: [(&str, &str); 12] = [
     ("0001", include_str!("../migrations/0001_nodes_and_samples.sql")),
     ("0002", include_str!("../migrations/0002_command_log_and_clock_offset.sql")),
     ("0003", include_str!("../migrations/0003_device_session_and_telemetry_gap.sql")),
@@ -19,6 +19,8 @@ const MIGRATIONS: [(&str, &str); 10] = [
     ("0008", include_str!("../migrations/0008_api_key.sql")),
     ("0009", include_str!("../migrations/0009_deletion.sql")),
     ("0010", include_str!("../migrations/0010_indexes.sql")),
+    ("0011", include_str!("../migrations/0011_telemetry_conflicts.sql")),
+    ("0012", include_str!("../migrations/0012_event_progress.sql")),
 ];
 const MIGRATION_LOCK: i64 = 7_243_392_201;
 
